@@ -12022,6 +12022,7 @@ async function openTentativeConfirmInfoModal(lead) {
 const agreementOn = () => !!MESSAGE_TEMPLATES.agreement_v2;
 function requirementsText(lead, food, pageLink, travel) {
   const main = comboMain(lead) || lead, m = eventMoney(main);
+  const hasFee = Number(m.primary.final_amount || m.primary.quote_amount || 0) > 0; // no fee entered: say nothing about money
   const need = Agreement.rows({ ...lead, rate_inclusions: main.rate_inclusions, rate_type: main.rate_type }, food);
   // Booked in the travel schedule: no longer asked of the client.
   const ready = (r) => !!travel && ((r.id === "travel" && travel.all) || (r.id === "hotel" && travel.stayBooked));
@@ -12031,7 +12032,7 @@ function requirementsText(lead, food, pageLink, travel) {
   const R = (s) => s.replace(/Rs\. /g, "₹").replace(/the Client pays/g, "you pay").replace(/with TOL before/g, "with us before");
   return [
     `Hi ${leadFirstName(lead) || "there"}, here is a clear checklist for your ${packageName(lead.event_type)} with Together, Out Loud on *${comboDates(lead).map((d) => fmtDate(d.date)).join(" and ")}*${lead.city ? ` in ${lead.city}` : ""}, so nothing is missed.`,
-    `*💰 PAYMENT*\nTotal: ${inr(m.total)}\nReceived: ${inr(m.received)}\n*Balance: ${inr(Math.max(0, m.balance))}*${food && !food.final ? " (includes an estimate for food while travelling, corrected to the actual bills)" : ""}\n${m.balance > 0 ? Agreement.PAY_BY : "Fully paid, thank you!"}`,
+    !hasFee ? "" : `*💰 PAYMENT*\nTotal: ${inr(m.total)}\nReceived: ${inr(m.received)}\n*Balance: ${inr(Math.max(0, m.balance))}*${food && !food.final ? " (includes an estimate for food while travelling, corrected to the actual bills)" : ""}\n${m.balance > 0 ? Agreement.PAY_BY : "Fully paid, thank you!"}`,
     `*🙋 PLEASE ARRANGE*\n${yours.map((r) => `• *${r.item}:* ${R(r.detail)}${part(r)}`).join("\n")}`,
     paid.length ? `*🧾 YOU PAY, WE ARRANGE*\n${paid.map((r) => `• *${r.item}:* ${R(r.detail)}`).join("\n")}` : "",
     done.length ? `*👍 ALREADY BOOKED*\n${done.map((r) => `• ${r.item}`).join("\n")}` : "",
