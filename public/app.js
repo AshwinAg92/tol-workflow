@@ -12295,7 +12295,9 @@ async function openConfirmationMessageModal(lead) {
   const ml = comboMain(lead) || lead; // a combo's price and payments sit on its main date
   const finalAmount = ml.final_amount || ml.quote_amount || 0;
   const received = ml.received || 0;
-  const outstanding = finalAmount - received;
+  // The same balance as the agreement: costs billed to the client (e.g. food while travelling) are part of what they owe.
+  const extraDue = Number(ml.reimbursement_due || 0);
+  const outstanding = Math.max(0, finalAmount - received + extraDue);
   const isPheras = lead.event_type === "pheras";
   const amountLine = ml.final_amount ? `\nTotal: ₹${Number(ml.final_amount).toLocaleString("en-IN")}` : "";
   const tpl = MESSAGE_TEMPLATES.confirmed || TEMPLATE_META.confirmed.default;
@@ -12347,6 +12349,7 @@ async function openConfirmationMessageModal(lead) {
     message = message.replace(/^Duration:.*\n?/m, "");
   }
   message = message.replace(/^[^\n]*(Occasion|Location):[ \t]*\n/gm, "");
+  if (extraDue > 0 && finalAmount) message = message.replace(/^(Outstanding:.*)$/m, (l) => `${l} (includes ${inr(extraDue)} for costs billed to you)`);
   // The stage introduction goes with the agreement, before the sign-off.
   const introBlock = `🎤 Stage introduction — please have your host or emcee announce this just before we come on stage:\n${stageIntroLink(lead)}`;
   const introAt = message.match(/\n(We look forward|Warm regards,)/);
