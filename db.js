@@ -1105,6 +1105,9 @@ async function setup() {
   // When check-ins and ratings started — nothing before this is ever marked missed or asked for.
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('checkin_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('ratings_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
+  // Travel food billed to the client: {people, meals, rate, final}. An estimate until the actual bills are entered.
+  await pool.query("ALTER TABLE payments ADD COLUMN IF NOT EXISTS food TEXT");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS payments_one_food ON payments(lead_id) WHERE food IS NOT NULL");
   // Stage introductions: the approved wording, switched on once (anything already saved in Settings is kept).
   {
     const { STAGE_INTRO_DEFAULT, STAGE_INTRO_SHRADDHANJALI_DEFAULT } = require("./config");

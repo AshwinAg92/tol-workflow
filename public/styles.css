@@ -661,3 +661,9 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
   .icon-btn { min-width:36px; min-height:36px; }
 }
 @media (prefers-reduced-motion: reduce) { .screen-loading { animation:none; } }
+
+/* Food while travelling */
+.tf-box { padding:12px; margin-bottom:14px; }
+.tf-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+.tf-warn { background:#FBF1E4; color:#8A5A1F; border-radius:8px; padding:6px 10px; margin-bottom:8px; }
+.tf-actual { margin-top:12px; padding-top:10px; border-top:1px solid var(--hairline); }

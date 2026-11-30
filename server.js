@@ -28,6 +28,7 @@ const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const Agreement = require("./public/agreement.js");
 const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const nodemailer = require("nodemailer");
@@ -173,7 +174,7 @@ function requireCapability(capability) {
 const canSeeMoney = (user) => userHasSection(user, "accounts");
 // Money on a lead row (what the client budgeted / was quoted / pays). Anyone without
 // Accounts access (a manager, say) never receives these, whichever endpoint asks.
-const LEAD_MONEY_FIELDS = ["quote_amount", "final_amount", "budget", "advance", "advance_date", "received", "reimbursement_due", "refund_due", "refund_paid", "cancel_retained"];
+const LEAD_MONEY_FIELDS = ["quote_amount", "final_amount", "budget", "advance", "advance_date", "received", "reimbursement_due", "refund_due", "refund_paid", "cancel_retained", "food_estimate"];
 function stripLeadMoney(l, user) {
   if (!l || canSeeMoney(user)) return l;
   const o = { ...l };
@@ -373,7 +374,7 @@ app.use("/api", (req, res, next) => {
 // app.js and index.html change on every deploy but have no cache-busting
 // filename (no hash in the URL), so browsers were caching stale copies for
 // days — this forces a fresh fetch every time, ending that recurring issue.
-app.use(["/app.js", "/save-feedback.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
+app.use(["/app.js", "/save-feedback.js", "/agreement.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
   // "no-cache" = always ask the server, but reply 304 (no body) when unchanged — still never stale, far less to download.
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   next();
@@ -1152,11 +1153,12 @@ app.patch("/api/pricing", requireAuth, requireAdmin, async (req, res) => {
 // ---------- Leads ----------
 app.get("/api/leads", requireAuth, async (req, res) => {
   const ask = (sql) => pool.query(sql).then((r) => r.rows);
-  const [rows, paymentSums, dueReimbursementSums, refundSums, lastQuoted, teamCounts, travelCounts] = await Promise.all([
+  const [rows, paymentSums, dueReimbursementSums, refundSums, foodEstimates, lastQuoted, teamCounts, travelCounts] = await Promise.all([
     ask("SELECT * FROM leads ORDER BY created_at DESC"),
     ask("SELECT lead_id, COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'received' AND type = 'payment' GROUP BY lead_id"),
     ask("SELECT lead_id, COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'client_reimbursement' AND status = 'due' GROUP BY lead_id"),
     ask("SELECT lead_id, status, COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'refund' GROUP BY lead_id, status"),
+    ask("SELECT lead_id, amount FROM payments WHERE food IS NOT NULL AND food LIKE '%\"final\":false%'"),
     ask("SELECT lead_id, MAX(created_at) AS last_quoted_at, COUNT(*) AS quote_count FROM quotes GROUP BY lead_id"),
     ask("SELECT lead_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'accepted') AS accepted, COUNT(*) FILTER (WHERE status = 'declined') AS declined FROM event_assignments GROUP BY lead_id"),
     // A trip made of several legs (same group_id) counts once: booked / done only when every leg is.
@@ -1233,6 +1235,7 @@ app.get("/api/leads", requireAuth, async (req, res) => {
     reimbursement_due: dueReimbursementByLead[l.id] || 0,
     refund_due: refundDueByLead[l.id] || 0,
     refund_paid: refundPaidByLead[l.id] || 0,
+    food_estimate: Number((foodEstimates.find((x) => x.lead_id === l.id) || {}).amount || 0),
     last_quoted_at: lastQuotedByLead[l.id]?.last_quoted_at || null,
     quote_count: lastQuotedByLead[l.id]?.quote_count || 0,
   }));
@@ -4513,6 +4516,40 @@ app.get("/api/leads/:id/payments", requireAuth, requireSection("accounts"), asyn
   res.json(rows);
 });
 
+// Travel food: people x meals x rate goes on the client's balance as an estimate; the actual bills replace it later.
+// One entry per booking (a combo's sits on its main date), so it can never be charged twice.
+app.get("/api/leads/:id/travel-food", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const ids = await comboLeadIds(req.params.id), main = await comboMainId(req.params.id);
+  const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [main])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Lead not found" });
+  const n = (await pool.query(`SELECT (SELECT COUNT(DISTINCT team_id) FROM event_assignments WHERE lead_id = ANY($1) AND status <> 'declined')
+    + (SELECT COUNT(*) FROM temp_artists WHERE lead_id = ANY($1) AND migrated_assignment_id IS NULL) AS n`, [ids])).rows[0].n;
+  const billed = (await pool.query("SELECT COALESCE(SUM(amount), 0)::int AS n FROM payments WHERE lead_id = $1 AND type = 'client_reimbursement' AND food IS NULL AND notes ~* '(food|meal|lunch|dinner|breakfast|snack)'", [main])).rows[0].n;
+  const entry = Agreement.foodOf((await pool.query("SELECT id, amount, food FROM payments WHERE lead_id = $1 AND food IS NOT NULL", [main])).rows);
+  res.json({ entry, lineup: Number(n), suggested: Math.max(Number(n), Agreement.teamSize(lead) || 0) || "", rate: Agreement.MEAL_RATE, included: Agreement.inc(lead).includes("food"), noTravel: !!lead.no_travel, otherFood: billed });
+});
+app.put("/api/leads/:id/travel-food", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const main = await comboMainId(req.params.id);
+  const lead = (await pool.query("SELECT id, name, stage FROM leads WHERE id = $1", [main])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Lead not found" });
+  const old = (await pool.query("SELECT * FROM payments WHERE lead_id = $1 AND food IS NOT NULL", [main])).rows[0];
+  const whole = (v, max) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n <= max ? n : null; };
+  const people = whole(req.body.people, 100), meals = whole(req.body.meals, 60), rate = whole(req.body.rate, 10000);
+  if (!people || !meals || !rate) return res.status(400).json({ error: "Enter the number of people, the number of meals each, and the rate, as whole numbers." });
+  const final = req.body.actual !== undefined && req.body.actual !== null && req.body.actual !== "";
+  const actual = final ? Math.round(Number(req.body.actual)) : null;
+  if (final && !(actual > 0 && actual <= 5000000)) return res.status(400).json({ error: "Enter the total of the actual bills." });
+  if (old && old.status !== "due") return res.status(400).json({ error: "This was already settled as a separate receipt. Remove it under Reimbursements first." });
+  const amount = final ? actual : people * meals * rate;
+  const notes = final ? "Food while travelling (actual bills)" : `Food while travelling (estimate): ${people} people x ${meals} meals x Rs. ${rate}`;
+  const food = JSON.stringify({ people, meals, rate, final });
+  if (old) await pool.query("UPDATE payments SET amount = $1, notes = $2, food = $3 WHERE id = $4", [amount, notes, food, old.id]);
+  else await pool.query(`INSERT INTO payments (id, lead_id, amount, payment_date, payment_mode, notes, type, status, created_at, food)
+    VALUES ($1,$2,$3,$4,NULL,$5,'client_reimbursement','due',$6,$7) ON CONFLICT (lead_id) WHERE food IS NOT NULL DO UPDATE SET amount = EXCLUDED.amount, notes = EXCLUDED.notes, food = EXCLUDED.food`, [uuid(), main, amount, todayIST(), notes, new Date().toISOString(), food]);
+  logActivity(req, `Travel food ${final ? "actual bills" : "estimate"} for ${lead.name}: ₹${amount.toLocaleString("en-IN")}${old ? ` (was ₹${Number(old.amount).toLocaleString("en-IN")})` : ""}`, main);
+  res.json({ amount, was: old ? Number(old.amount) : 0 });
+});
+
 app.post("/api/leads/:id/payments", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const eventId = req.params.id; // the date it happened on (a combo's payments still sit on its main date)
   req.params.id = await comboMainId(req.params.id); // a combo's payments always sit on its main date
@@ -4785,6 +4822,7 @@ app.get("/api/leads/:id/payers", requireAuth, requireSection("accounts"), requir
 app.patch("/api/payments/:id/reimbursement", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const p = (await pool.query("SELECT * FROM payments WHERE id = $1 AND type = 'client_reimbursement'", [req.params.id])).rows[0];
   if (!p) return res.status(404).json({ error: "Reimbursement not found" });
+  if (p.food) return res.status(400).json({ error: "Change this in the Food while travelling box." });
   const ex = p.expense_id ? (await pool.query("SELECT * FROM expenses WHERE id = $1 AND category = 'reimbursement'", [p.expense_id])).rows[0] : null;
   const amount = req.body.amount !== undefined ? Math.round(Number(req.body.amount)) : Number(p.amount);
   if (!(amount > 0)) return res.status(400).json({ error: "Enter the amount." });
@@ -6133,6 +6171,7 @@ app.get("/event/:token", async (req, res) => {
   const first = String(lead.first_name || lead.name || "").trim().split(/\s+/)[0];
   const occ = lead.occasion === "Other" ? lead.occasion_other : lead.occasion;
   const stageIntro = await stageIntroText(lead.event_type);
+  const agreed = (await pool.query("SELECT 1 FROM message_templates WHERE key = 'agreement_v2'")).rows.length > 0;
   const rows = (isCombo
     ? [...dates.map((d) => [fmtWall(String(d.date).slice(0, 10)), [packageName(d.event_type), d.pcs ? `${d.pcs} musicians` : "", d.duration].filter(Boolean).join(" · ")]),
        ["City", lead.city], ["Occasion", occ], ["Guests", lead.guest_range]]
@@ -6149,6 +6188,7 @@ app.get("/event/:token", async (req, res) => {
     <h2>Event</h2>
     <div class="c">${rows.map(([k, x]) => `<div class="r"><span>${k}</span><span>${escHtml(x)}</span></div>`).join("")}
       <div class="m" style="margin-top:8px">Something not right? Tell us in the messages below.</div></div>
+    ${agreed ? `<h2>Who arranges what</h2><div class="c">${Agreement.rows(lead, null).map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b><span style="white-space:nowrap;color:${r.arranges === "Client" ? "#A6432B" : "#1C7A80"}"><b>${r.arranges === "Client" ? "You arrange" : r.pays === "Client" ? "You pay" : "Included"}</b></span></div><div class="m">${escHtml(r.detail.replace(/the Client pays/g, "you pay").replace(/by the Client/g, "by you"))}</div></div>`).join("")}<div style="padding-top:10px"><b>Payment:</b> ${escHtml(Agreement.PAY_BY)}</div></div>` : ""}
     <h2>Venue &amp; timing</h2>
     <form class="c" id="cpForm" onsubmit="return false">
       <label for="cpVenue">Venue name &amp; full address <span class="m">(a Google Maps link is fine too)</span></label>

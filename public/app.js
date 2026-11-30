@@ -6004,16 +6004,18 @@ async function openLeadPaymentsModal(leadId) {
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
 
   // Artists on this event's line-up (every date of a combo) — the only ones who can have paid a cost for it.
-  let payers = [];
+  let payers = [], tFood = null;
   const [payments, expenses] = await Promise.all([
     api(`/api/leads/${leadId}/payments`),
     api(`/api/expenses?leadId=${leadId}`),
     api(`/api/leads/${leadId}/payers`).then((r) => { payers = r; }).catch(() => {}),
+    api(`/api/leads/${leadId}/travel-food`).then((r) => { tFood = r; }).catch(() => {}),
   ]);
   let editingReimbId = null;
   const redraw = async () => {
     await refreshLeads();
-    const [p2, e2] = await Promise.all([api(`/api/leads/${leadId}/payments`), api(`/api/expenses?leadId=${leadId}`)]);
+    const [p2, e2, f2] = await Promise.all([api(`/api/leads/${leadId}/payments`), api(`/api/expenses?leadId=${leadId}`), api(`/api/leads/${leadId}/travel-food`).catch(() => null)]);
+    tFood = f2;
     draw(p2, e2);
   };
   draw(payments, expenses);
@@ -6077,12 +6079,32 @@ async function openLeadPaymentsModal(leadId) {
               ${owed ? `<div class="small" style="margin-top:2px;">💸 ${owed}</div>` : ""}
             </div>
             <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
-              <button class="btn-ghost re-edit" data-id="${p.id}" style="font-size:12px; padding:3px 9px;">Edit</button>
+              ${p.food ? "" : `<button class="btn-ghost re-edit" data-id="${p.id}" style="font-size:12px; padding:3px 9px;">Edit</button>`}
               <button class="icon-btn" data-delete-payment="${p.id}" title="Remove">${ICON_X}</button>
             </span>
           </div>`;
     };
     const payerList = payers;
+    // Food while travelling: an estimate on the client's balance first, the actual bills after the trip.
+    const foodBox = () => {
+      if (!tFood || !(CURRENT_USER?.accessLevel === "admin")) return "";
+      const e = tFood.entry;
+      return `<div class="section-label">🍽 Food while travelling</div>
+      <div class="card tf-box">
+        ${tFood.included ? `<div class="small tf-warn">⚠ Food is ticked as included in this event's fee. Only add it if you've agreed otherwise with the client.</div>` : ""}
+        ${tFood.noTravel ? `<div class="small tf-warn">⚠ This event is marked "no travel needed".</div>` : ""}
+        ${tFood.otherFood ? `<div class="small tf-warn">⚠ ${inr(tFood.otherFood)} of food is already billed separately under Reimbursements. Check you aren't charging it twice.</div>` : ""}
+        ${e ? `<div style="margin-bottom:8px;"><b class="mono">${inr(e.amount)}</b> <span class="perf-pill" style="color:${e.final ? "#1C7A80" : "#B6752C"};">${e.final ? "Actual bills" : "Estimate"}</span><div class="muted small">${e.people} people × ${e.meals} meals × ${inr(e.rate)} = ${inr(e.people * e.meals * e.rate)} estimated${e.final ? "" : " · on the client's balance now"}</div></div>` : `<div class="muted small" style="margin-bottom:8px;">People × meals × rate is added to the client's balance as an estimate. After the trip, enter the actual bills and the balance corrects itself.</div>`}
+        <div class="tf-grid">
+          <div><label for="tfPeople">People</label><input id="tfPeople" type="number" min="1" inputmode="numeric" value="${e ? e.people : tFood.suggested}" /></div>
+          <div><label for="tfMeals">Meals each</label><input id="tfMeals" type="number" min="1" inputmode="numeric" value="${e ? e.meals : ""}" placeholder="e.g. 4" /></div>
+          <div><label for="tfRate">₹ per meal</label><input id="tfRate" type="number" min="1" inputmode="numeric" value="${e ? e.rate : tFood.rate}" /></div>
+        </div>
+        <div class="small" id="tfSum" style="margin:6px 0;"></div>
+        <button class="btn-primary" id="tfSave">${e ? (e.final ? "Go back to the estimate" : "Update estimate") : "Add to balance"}</button>
+        ${e ? `<div class="tf-actual"><label for="tfActual">Total of actual bills ₹</label><div style="display:flex; gap:8px;"><input id="tfActual" type="number" min="1" inputmode="numeric" value="${e.final ? e.amount : ""}" /><button class="btn-ghost" id="tfActualSave">${e.final ? "Update" : "Use actual bills"}</button></div></div>` : ""}
+      </div>`;
+    };
     body.innerHTML = `
       <div class="dash-stats" style="grid-template-columns:repeat(3,1fr); margin-bottom:8px; gap:8px;">
         <div class="card summary-card summary-card-compact"><div class="muted">Total</div><div class="mono big">${inr(grandTotal)}</div></div>
@@ -6099,6 +6121,7 @@ async function openLeadPaymentsModal(leadId) {
         </div>` : ""}
       ${hasAccountsAccess() ? `<button class="btn-ghost full" id="lpShareLedgerBtn" style="margin-bottom:14px;">📄 Share ledger PDF on WhatsApp</button>` : ""}
 
+      ${foodBox()}
       <div class="section-label">Payments received</div>
       <div style="margin-bottom:10px;">
         ${allReceipts.length === 0 ? `<p class="muted small">No payments recorded yet.</p>` : allReceipts.map((p) => `
@@ -6148,6 +6171,20 @@ async function openLeadPaymentsModal(leadId) {
       <button class="btn-primary full" id="lpAddBtn" style="margin-top:10px;">Add</button>
     `;
 
+    if (body.querySelector("#tfSave")) {
+      const n = (id) => Number(body.querySelector(id).value);
+      const show = () => { const t = n("#tfPeople") * n("#tfMeals") * n("#tfRate"); body.querySelector("#tfSum").innerHTML = t > 0 ? `${n("#tfPeople")} × ${n("#tfMeals")} × ${inr(n("#tfRate"))} = <b>${inr(t)}</b>` : "Enter the meals on the way there and back."; };
+      ["#tfPeople", "#tfMeals", "#tfRate"].forEach((id) => body.querySelector(id).addEventListener("input", show));
+      show();
+      const save = async (btn, actual) => {
+        if (tFood.included && !tFood.entry && !confirm("Food is included in this event's fee. Charge travel food to the client anyway?")) return;
+        btn.disabled = true;
+        try { await api(`/api/leads/${leadId}/travel-food`, { method: "PUT", body: JSON.stringify({ people: n("#tfPeople"), meals: n("#tfMeals"), rate: n("#tfRate"), actual }) }); await redraw(); }
+        catch (err) { alert(err.message); btn.disabled = false; }
+      };
+      body.querySelector("#tfSave").addEventListener("click", (ev) => save(ev.currentTarget, null));
+      body.querySelector("#tfActualSave")?.addEventListener("click", (ev) => { if (!(n("#tfActual") > 0)) return alert("Enter the total of the bills."); save(ev.currentTarget, n("#tfActual")); });
+    }
     const typeSelect = body.querySelector("#lpType");
     const notesInput = body.querySelector("#lpNotes");
     const modeSelect = body.querySelector("#lpMode");
@@ -6226,6 +6263,7 @@ async function openLeadPaymentsModal(leadId) {
           const [freshPayments, freshExpenses] = await Promise.all([
             api(`/api/leads/${leadId}/payments`), api(`/api/expenses?leadId=${leadId}`),
           ]);
+          tFood = await api(`/api/leads/${leadId}/travel-food`).catch(() => null);
           draw(freshPayments, freshExpenses);
         } catch (err) {
           alert(err.message);
@@ -6406,6 +6444,7 @@ function eventHubHtml(lead) {
         ${m.balance > 0 && lead.stage === "Confirmed" && due ? `<div class="muted small">Balance due by ${fmtDate(due)}</div>` : ""}
         <div class="ev-actions">
           <button class="btn-primary" type="button" data-ev="payments">💰 Payments &amp; receipts</button>
+          ${CURRENT_USER?.accessLevel === "admin" && !lead.no_travel ? `<button class="btn-ghost" type="button" data-ev="payments2">🍽 Travel food</button>` : ""}
           ${m.balance > 0 && phone ? `<button class="btn-ghost" type="button" data-ev="remind">💬 Remind client</button>` : ""}
         </div>
       </div>`;
@@ -6416,6 +6455,7 @@ function eventHubHtml(lead) {
     hasLeadsAccess() ? `<button class="btn-ghost" type="button" data-ev="rider">🎛 Tech rider</button>` : "",
     hasLeadsAccess() ? `<button class="btn-ghost" type="button" data-ev="documents">📄 Documents</button>` : "",
     hasAccountsAccess() && lead.stage !== "Cancelled" ? `<button class="btn-ghost" type="button" data-ev="bank">💳 Bank details &amp; UPI QR</button>` : "",
+    booked && agreementOn() && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="needs">📋 Send requirements</button>` : "",
     booked && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client event page</button>` : "",
     `<button class="btn-ghost" type="button" data-ev="chat">💬 Event chat</button>`,
     lead.stage === "Completed" && hasLeadsAccess() && phone ? `<button class="btn-ghost" type="button" data-ev="thanks">${lead.thanked_at ? "🙏 Thanked ✓ — send again" : "🙏 Thank client"}</button>` : "",
@@ -6469,6 +6509,8 @@ function wireEventHub(root, lead) {
   on("detail", open(() => openLeadDetailModal(lead)));
   on("edit", open(() => openEditLeadModal(lead.id)));
   on("payments", open(() => openLeadPaymentsModal(lead.id)));
+  on("payments2", open(() => openLeadPaymentsModal(lead.id)));
+  on("needs", open(() => openRequirementsModal(lead)));
   on("remind", () => sendBalanceReminder(lead, eventMoney(lead).balance));
   on("confirmation", open(() => openConfirmationMessageModal(lead)));
   on("rider", open(() => openTechRiderModal(lead)));
@@ -9933,6 +9975,11 @@ function todaySections(teamPay, wrapups, claims, cancelWins) {
   const sections = [];
   if (hasLeadsAccess()) sections.push({ id: "followups", icon: "💬", title: "Follow-ups due", clear: "Every lead has been followed up.", rows: todayFollowUps() });
   if (LEADS.some((l) => "final_amount" in l)) sections.push({ id: "payments", icon: "₹", title: "Payments to chase", clear: "No payments to chase.", rows: todayPayments(todayStr, inDays(14)) });
+  if (CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess()) {
+    const rows = LEADS.filter((l) => l.food_estimate > 0 && comboDates(l).every((d) => d.date < todayYmd()) && l.stage !== "Cancelled")
+      .map((l) => ({ lead: l, detail: `${inr(l.food_estimate)} is still an estimate`, tone: "warn" }));
+    if (rows.length) sections.push({ id: "food", icon: "🍽", title: "Enter food bills", clear: "", rows });
+  }
   if (teamPay) sections.push({ id: "artistpay", icon: "💸", title: "Artists to pay", clear: "Every artist is paid up.", rows: todayArtistsToPay(teamPay) });
   if (cancelWins) sections.push({ id: "cancelwin", icon: "🎫", title: "Ticket cancellation closing", hint: "next 3 days", clear: "No cancellation windows closing.", rows: todayCancelWindows(cancelWins) });
   if (claims) sections.push({ id: "claims", icon: "🧾", title: "Reimbursements to check", hint: "from artists", clear: "No claims waiting.", rows: claims.filter((c) => LEADS.some((l) => l.id === c.lead_id)).map((c) => ({ lead: LEADS.find((l) => l.id === c.lead_id), detail: `${inr(c.amount)} · ${String(c.head || "").replace(/^Reimbursement — /, "")}${(c.receipts || []).length ? " · 📎" : " · no slip"}`, tone: "warn" })) });
@@ -11955,6 +12002,45 @@ async function openTentativeConfirmInfoModal(lead) {
   });
 }
 
+// The new agreement and requirements message stay off until their wording is approved.
+const agreementOn = () => !!MESSAGE_TEMPLATES.agreement_v2;
+function requirementsText(lead, food, pageLink) {
+  const main = comboMain(lead) || lead, m = eventMoney(main);
+  const need = Agreement.rows({ ...lead, rate_inclusions: main.rate_inclusions, rate_type: main.rate_type }, food);
+  const yours = need.filter((r) => r.arranges === "Client"), ours = need.filter((r) => r.arranges === "TOL" && r.pays !== "Client"), paid = need.filter((r) => r.arranges === "TOL" && r.pays === "Client");
+  const miss = Agreement.missing({ ...lead, rate_inclusions: main.rate_inclusions, rate_type: main.rate_type });
+  const R = (s) => s.replace(/Rs\. /g, "₹").replace(/the Client pays/g, "you pay").replace(/with TOL before/g, "with us before");
+  return [
+    `Hi ${leadFirstName(lead) || "there"}, here is a clear checklist for your ${packageName(lead.event_type)} with Together, Out Loud on *${comboDates(lead).map((d) => fmtDate(d.date)).join(" and ")}*${lead.city ? ` in ${lead.city}` : ""}, so nothing is missed.`,
+    `*💰 PAYMENT*\nTotal: ${inr(m.total)}\nReceived: ${inr(m.received)}\n*Balance: ${inr(Math.max(0, m.balance))}*${food && !food.final ? " (includes an estimate for food while travelling, corrected to the actual bills)" : ""}\n${m.balance > 0 ? Agreement.PAY_BY : "Fully paid, thank you!"}`,
+    `*🙋 PLEASE ARRANGE*\n${yours.map((r) => `• *${r.item}:* ${R(r.detail)}`).join("\n")}`,
+    paid.length ? `*🧾 YOU PAY, WE ARRANGE*\n${paid.map((r) => `• *${r.item}:* ${R(r.detail)}`).join("\n")}` : "",
+    ours.length ? `*✅ INCLUDED IN OUR FEE*\n${ours.map((r) => `• ${r.item}`).join("\n")}` : "",
+    miss.length ? `*📝 WE STILL NEED FROM YOU*\n${miss.map((x) => `• ${x}`).join("\n")}` : "",
+    pageLink ? `Please fill these in here (it takes 2 minutes):\n${pageLink}` : "",
+    "Please reply *OK* if everything is clear, or tell us what you'd like to discuss. 🙏\n\nTogether, Out Loud",
+  ].filter(Boolean).join("\n\n");
+}
+async function openRequirementsModal(lead) {
+  const root = document.getElementById("modalRoot");
+  const main = comboMain(lead) || lead;
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:620px; max-width:96vw;"><div class="modal-head"><h3>Requirements for ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body"><p class="muted small" style="margin-top:0;">Payment, who arranges what, and what they still haven't told us. Edit anything before sending.</p><textarea id="rqText" rows="18" style="width:100%; font-size:15px;">Preparing…</textarea></div>
+    <div class="modal-foot"><button class="btn-ghost" id="rqClose">Close</button><button class="btn-primary" id="rqSend" disabled>💬 WhatsApp</button></div></div></div>`;
+  const close = () => { root.innerHTML = ""; };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#rqClose").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const [food, page] = await Promise.all([api(`/api/leads/${main.id}/travel-food`).then((r) => r.entry).catch(() => null), api(`/api/leads/${main.id}/client-page`).catch(() => null)]);
+  const ta = root.querySelector("#rqText");
+  if (!ta) return;
+  ta.value = requirementsText(lead, food, page && page.token ? `${window.location.origin}/event/${page.token}` : "");
+  const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const btn = root.querySelector("#rqSend");
+  btn.disabled = !digits;
+  btn.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(ta.value)}`));
+}
+
 // ---------- Booking-confirmation PDF (the link in the short confirmation message) ----------
 // Everything that used to make the WhatsApp message long — event details, the client's own notes, fees, terms — lives here.
 function confirmationTermsLines(lead) {
@@ -11977,7 +12063,8 @@ function stageIntroFor(lead) {
 }
 const stageIntroLink = (lead) => `${window.location.origin}/stage-intro/${encodeURIComponent(lead.event_type || "")}`;
 // A contract-style booking agreement. The WhatsApp message stays short; this carries every detail.
-async function buildConfirmationPdfBase64(lead) {
+async function buildConfirmationPdfBase64(lead, opts = {}) {
+  if (agreementOn() || opts.newDraft) return buildAgreementPdfBase64(lead, opts);
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ compress: true });
   const ml = comboMain(lead) || lead; // a combo's price and payments sit on its main date
@@ -12099,6 +12186,92 @@ async function buildConfirmationPdfBase64(lead) {
     doc.text("Together, Out Loud  |  togetheroutloud.in", marginX, 289);
     doc.text(`Page ${n} of ${pages}  |  Ref ${ref}`, pageWidth - marginX, 289, { align: "right" });
   }
+  return doc.output("datauristring").split(",")[1];
+}
+// The clear version: money, then one table of who arranges and who pays for each thing, then what we need from the client.
+async function buildAgreementPdfBase64(lead, opts = {}) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ compress: true });
+  const ml = comboMain(lead) || lead, dates = comboDates(lead);
+  const payments = opts.payments || await api(`/api/leads/${ml.id}/payments`);
+  const terms = { ...lead, rate_inclusions: ml.rate_inclusions, rate_type: ml.rate_type };
+  const food = Agreement.foodOf(payments), rows = Agreement.rows(terms, food);
+  const fee = Number(ml.final_amount || ml.quote_amount || 0);
+  const extras = payments.filter((p) => p.type === "client_reimbursement"), extraSum = extras.reduce((s, p) => s + Number(p.amount), 0);
+  const received = payments.filter((p) => p.type === "payment" || (p.type === "client_reimbursement" && p.status === "received")).reduce((s, p) => s + Number(p.amount), 0);
+  const balance = Math.max(0, fee + extraSum - received);
+  const isPheras = lead.event_type === "pheras";
+  const ref = `TOL-${String(lead.date || "").replace(/-/g, "")}-${String(lead.id || "").replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase()}`;
+  const { pageWidth, marginX } = await pdfLetterhead(doc, "BOOKING AGREEMENT", "Together, Out Loud - Performance booking confirmation");
+  const W = pageWidth - marginX * 2, C = PDF_COLORS;
+  const clean = (s) => String(s == null ? "" : s).replace(/₹/g, "Rs. ").replace(/[\u2012-\u2015]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, "...").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "");
+  let y = 40, clause = 0;
+  const ensure = (h) => { if (y + h > 276) { doc.addPage(); y = 20; } };
+  const font = (size, bold, color = C.dark) => { doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setFontSize(size); doc.setTextColor(...color); };
+  const text = (s, x, w, { size = 9.8, bold = false, color = C.dark, gap = 4.8 } = {}) => { font(size, bold, color); doc.splitTextToSize(clean(s), w).forEach((ln) => { ensure(gap); font(size, bold, color); doc.text(ln, x, y); y += gap; }); };
+  const section = (t) => { ensure(24); clause += 1; y += 2.5; doc.setFont("times", "bold"); doc.setFontSize(12.5); doc.setTextColor(...C.rust); doc.text(`${clause}.  ${t.toUpperCase()}`, marginX, y); doc.setDrawColor(...C.line); doc.setLineWidth(0.3); doc.line(marginX, y + 2, pageWidth - marginX, y + 2); y += 8; };
+  const kv = (list) => list.filter(([, v]) => v && String(v).trim()).forEach(([k, v]) => { font(10, false); const ls = doc.splitTextToSize(clean(v), W - 48); ensure(ls.length * 4.8 + 1); font(9, true, C.muted); doc.text(k.toUpperCase(), marginX + 2, y); font(10, false); ls.forEach((l, i) => doc.text(l, marginX + 46, y + i * 4.8)); y += ls.length * 4.8 + 1; });
+  font(9, false, C.muted); doc.text(`Reference: ${ref}`, marginX, y); doc.text(`Issued: ${fmtDate(todayYmd())}`, pageWidth - marginX, y, { align: "right" }); y += 8;
+  text(`This agreement is between Together, Out Loud ("TOL") and the Client named below. Please read sections ${(lead.details || "").trim() ? "3 and 4" : "2 and 3"} carefully: they say what is to be paid, and who arranges and pays for each thing.`, marginX, W);
+  section("Client and event");
+  kv([["Client", lead.name], ["Contact", [lead.phone, lead.email].filter(Boolean).join("  |  ")], ["Experience", packageName(lead.event_type)], ["Occasion", occasionLabel(lead)], ["Guests", lead.guest_range],
+    ["Team", Agreement.teamSize(lead) && !isPheras ? `${lead.pcs} musicians + 2 crew = ${Agreement.teamSize(lead)} people` : lead.pcs ? `${lead.pcs} musicians + 2 crew` : ""],
+    ...dates.map((d, i) => [dates.length > 1 ? `Date ${i + 1}` : "Date", [fmtDate(d.date), dates.length > 1 ? packageName(d.event_type) : "", d.event_time ? `event ${fmtTimeHM(d.event_time)}` : "", d.soundcheck_time ? `soundcheck ${fmtTimeHM(d.soundcheck_time)}` : ""].filter(Boolean).join("  |  ")]),
+    ["Venue", [lead.venue, lead.city].filter(Boolean).join(", ")], ["Duration", isPheras ? "For the length of the ceremony" : (lead.duration || "75-90 minutes")]]);
+  const notes = clean(lead.details || "").trim();
+  if (notes) { section("What you told us"); text(notes, marginX + 2, W - 4); }
+  section("Payment");
+  const line = (label, val, o = {}) => { ensure(9); if (o.fill) { doc.setFillColor(...(o.dark ? C.rust : [248, 240, 230])); doc.rect(marginX, y - 5.2, W, 8, "F"); } font(o.dark ? 12 : 10.3, o.bold || o.dark, o.dark ? [255, 255, 255] : C.dark); const ls = doc.splitTextToSize(clean(label), W - 60); doc.text(ls[0], marginX + 4, y); doc.text(clean(val), pageWidth - marginX - 4, y, { align: "right" }); y += 8; ls.slice(1).forEach((l) => { ensure(5); doc.text(l, marginX + 4, y - 3); y += 4.6; }); };
+  if (fee > 0) {
+    line("Performance fee", inrPdf(fee), { fill: true });
+    extras.forEach((p) => line(String(p.notes || "Other costs to be paid by the Client").replace(/\s*\(paid by [^)]*\)\s*$/, ""), inrPdf(p.amount)));
+    if (extras.length) line("Total payable", inrPdf(fee + extraSum), { fill: true, bold: true });
+    line("Received so far", `- ${inrPdf(received)}`);
+    line(balance > 0 ? "BALANCE TO BE PAID" : "FULLY PAID - THANK YOU", inrPdf(balance), { fill: true, dark: true });
+    y += 2;
+  } else text("The performance fee is as separately agreed in writing.", marginX + 2, W - 4);
+  if (balance > 0 || !fee) text(Agreement.PAY_BY, marginX + 2, W - 4, { bold: true, size: 10.3, color: C.rustDark });
+  if (food && !food.final) text("Food while travelling is an estimate. After the trip it is corrected to the actual bills, and any difference is added to or taken off what you pay.", marginX + 2, W - 4, { size: 9.5 });
+  text("The booking is confirmed on receipt of the advance, which blocks the date for the Client.", marginX + 2, W - 4, { size: 9.5 });
+  section("Who arranges and who pays");
+  const cols = [38, 24, 31], dx = marginX + cols[0] + cols[1] + cols[2], dw = W - cols[0] - cols[1] - cols[2] - 4;
+  const head = () => { doc.setFillColor(...C.rust); doc.rect(marginX, y - 5, W, 7.5, "F"); font(8.5, true, [255, 255, 255]); ["ITEM", "ARRANGED BY", "PAID BY", "WHAT IS NEEDED"].forEach((t, i) => doc.text(t, [marginX + 3, marginX + cols[0] + 1, marginX + cols[0] + cols[1] + 1, dx + 1][i], y)); y += 8; };
+  ensure(40); head();
+  rows.forEach((r, i) => {
+    font(9, false); const d = doc.splitTextToSize(clean(r.detail), dw); font(9.5, true); const it = doc.splitTextToSize(r.item, cols[0] - 4), py = doc.splitTextToSize(r.pays, cols[2] - 3);
+    const h = Math.max(d.length, it.length, py.length) * 4.4 + 4;
+    if (y + h > 276) { doc.addPage(); y = 20; head(); }
+    if (i % 2 === 0) { doc.setFillColor(248, 240, 230); doc.rect(marginX, y - 5, W, h, "F"); }
+    font(9.5, true); it.forEach((l, k) => doc.text(l, marginX + 3, y + k * 4.4));
+    font(9.5, true, r.arranges === "Client" ? C.rustDark : [28, 122, 128]); doc.text(r.arranges, marginX + cols[0] + 1, y);
+    font(9.5, true, r.pays === "Client" ? C.rustDark : [28, 122, 128]); py.forEach((l, k) => doc.text(l, marginX + cols[0] + cols[1] + 1, y + k * 4.4));
+    font(9, false); d.forEach((l, k) => doc.text(l, dx + 1, y + k * 4.4));
+    y += h;
+  });
+  if ((ml.rate_note || "").trim()) { y += 1; text(`Agreed for this event: ${ml.rate_note.trim()}. Where this differs from the table, this note applies.`, marginX + 2, W - 4, { bold: true }); }
+  section("What we need from you");
+  const miss = Agreement.missing(terms);
+  y = pdfList(doc, (miss.length ? miss : ["Nothing at the moment - you have given us everything."]).map(clean), marginX + 3, W - 3, y, { bulletColor: C.rust, size: 9.8 });
+  if (miss.length) text("Please share these as soon as you have them, on your event page or on WhatsApp.", marginX + 2, W - 4, { size: 9.5 });
+  section("Terms");
+  y = pdfList(doc, [
+    "An advance is required to confirm and block the date. The booking is confirmed only on its receipt.",
+    Agreement.PAY_BY,
+    "Anything not listed as paid by TOL in section " + (notes ? 4 : 3) + " is paid by the Client.",
+    "Strictly no food, alcohol, beverages, smoking or hookah during the session.",
+    isPheras ? "Musical Pheras runs for the length of the ceremony, without a fixed session duration." : "The session runs for 75 to 90 minutes.",
+    "The technical rider shared with you is part of this agreement.",
+  ], marginX + 3, W - 3, y, { numbered: true, bulletColor: C.brown, size: 9.8 });
+  const introText = stageIntroFor(lead);
+  if (introText) {
+    doc.addPage(); y = 20; section("Stage introduction");
+    text("To be read aloud by the host or emcee just before Together, Out Loud comes on stage:", marginX + 2, W - 4, { size: 10, color: C.muted }); y += 3;
+    const intro = clean(introText);
+    if (/[^\u0000-\u00FF]/.test(intro)) text(`Please open and read: ${stageIntroLink(lead)}`, marginX + 2, W - 4, { size: 12 });
+    else intro.split("\n").forEach((p) => { if (p.trim()) text(p, marginX + 2, W - 4, { size: 13, gap: 6.6 }); else y += 4; });
+  }
+  const pages = doc.internal.getNumberOfPages();
+  for (let n = 1; n <= pages; n++) { doc.setPage(n); font(8, false, C.muted); doc.text("Together, Out Loud  |  togetheroutloud.in", marginX, 289); doc.text(`Page ${n} of ${pages}  |  Ref ${ref}`, pageWidth - marginX, 289, { align: "right" }); }
   return doc.output("datauristring").split(",")[1];
 }
 // Builds the PDF, stores it, and returns its public link (null if anything goes wrong — the message then falls back to the full text).
