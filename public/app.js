@@ -7654,7 +7654,7 @@ async function openClientPageModal(leadId) {
   if (!lead) return;
   // A combo has one client page, on its main date; each date keeps its own times.
   lead = comboMain(lead); leadId = lead.id;
-  const dates = comboDates(lead);
+  let dates = comboDates(lead); // refreshed after every save — old copies would redraw (and then save back) old times
   const root = document.getElementById("modalRoot");
   let info, thread = { messages: [], files: [] }, draft = "";
   const load = async () => {
@@ -7722,35 +7722,34 @@ async function openClientPageModal(leadId) {
     root.querySelector("#closeModal").addEventListener("click", close);
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
     root.querySelector("#cpReply").addEventListener("input", (e) => { draft = e.target.value; });
-    const act = async (fn) => { try { await fn(); await refreshLeads(); lead = LEADS.find((l) => l.id === leadId) || lead; await load(); render(); return true; } catch (err) { alert(err.message); return false; } };
+    const act = async (fn) => { try { await fn(); await refreshLeads(); lead = LEADS.find((l) => l.id === leadId) || lead; dates = comboDates(lead); await load(); render(); return true; } catch (err) { alert(err.message); return false; } };
     root.querySelector("#cpfSave").addEventListener("click", () => {
-      const v = (id) => root.querySelector(id).value.trim();
-      const name = v("#cpfCName"), phone = v("#cpfCPhone");
-      // The on-site contact is one slot in the event's contact list (the same one the client fills); other contacts stay.
-      let list = null;
-      try { list = JSON.parse(lead.contacts || "null"); } catch { list = null; }
-      if (!Array.isArray(list)) {
-        list = [];
-        if (lead.sound_manager_name || lead.sound_manager_phone) list.push({ role: "Sound manager", name: lead.sound_manager_name || "", phone: lead.sound_manager_phone || "" });
-        if (lead.coordinator_name || lead.coordinator_phone) list.push({ role: "Event coordinator", name: lead.coordinator_name || "", phone: lead.coordinator_phone || "" });
-      }
-      list = list.filter((c) => !c.fromClient);
-      if (name || phone) list.push({ role: "On-site contact", name, phone, fromClient: true });
+      // Only what was changed in this window is saved, onto the latest copy of the event: the client may have filled in
+      // their page while it was open, and an untouched box must never overwrite that.
+      const el = (s) => root.querySelector(s), changed = (i) => !!i && i.value.trim() !== i.defaultValue.trim();
+      const take = (s) => (changed(el(s)) ? { v: el(s).value.trim() || null } : null);
+      const venue = take("#cpfVenue"), food = take("#cpfFood"), reqs = take("#cpfReq");
+      const person = changed(el("#cpfCName")) || changed(el("#cpfCPhone")) ? { name: el("#cpfCName").value.trim(), phone: el("#cpfCPhone").value.trim() } : null;
+      const times = {};
+      [["cpf-time", "eventTime"], ["cpf-sc", "soundcheckTime"]].forEach(([c, f]) => root.querySelectorAll("." + c).forEach((i) => { if (changed(i)) (times[i.dataset.lead] ||= {})[f] = i.value || null; }));
       // Logistics (driver, hotel, sound vendor, event manager) go on every date of a combo; blank boxes keep what's there.
       const logi = {};
-      root.querySelectorAll(".cpf-lg").forEach((i) => { (logi[i.dataset.k] ||= {})[i.dataset.f] = i.value.trim(); });
-      root.querySelector("#cpfMsg").textContent = "Saving…";
-      const timeOf = (cls, id) => (root.querySelector(`.${cls}[data-lead="${id}"]`)?.value || null);
+      root.querySelectorAll(".cpf-lg").forEach((i) => { if (changed(i)) (logi[i.dataset.k] ||= {})[i.dataset.f] = i.value.trim(); });
+      if (!venue && !food && !reqs && !person && !Object.keys(times).length && !Object.keys(logi).length) { el("#cpfMsg").textContent = "Nothing has changed."; return; }
+      el("#cpfMsg").textContent = "Saving…";
       act(async () => {
+        await refreshLeads();
         // The venue goes on every date of a combo; each date keeps its own times; contact and requests sit on the main date.
-        for (const d of dates) {
+        for (const d of comboDates(LEADS.find((l) => l.id === leadId) || lead)) {
           if (d.id !== leadId && d.stage === "Completed") continue; // a played date is a closed record
-          const base = d.id === leadId ? list : contactListOfLead(d);
-          await api(`/api/leads/${d.id}`, { method: "PATCH", body: JSON.stringify({
-            venue: v("#cpfVenue") || null, eventTime: timeOf("cpf-time", d.id), soundcheckTime: timeOf("cpf-sc", d.id),
-            foodNotes: v("#cpfFood") || null, contacts: JSON.stringify(mergeLogistics(base, logi)),
-            ...(d.id === leadId ? { clientRequests: v("#cpfReq") || null } : {}),
-          }) });
+          const out = { ...(times[d.id] || {}) };
+          if (venue) out.venue = venue.v;
+          if (food) out.foodNotes = food.v;
+          if (d.id === leadId && reqs) out.clientRequests = reqs.v;
+          let list = contactListOfLead(d);
+          if (d.id === leadId && person) { list = list.filter((c) => !c.fromClient); if (person.name || person.phone) list.push({ role: "On-site contact", ...person, fromClient: true }); }
+          if ((d.id === leadId && person) || Object.keys(logi).length) out.contacts = JSON.stringify(mergeLogistics(list, logi));
+          if (Object.keys(out).length) await api(`/api/leads/${d.id}`, { method: "PATCH", body: JSON.stringify(out) });
         }
       }).then((saved) => { const m = root.querySelector("#cpfMsg"); if (m) m.textContent = saved ? "Saved ✓" : "Not saved"; });
     });
