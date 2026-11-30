@@ -12262,6 +12262,8 @@ async function buildAgreementPdfBase64(lead, opts = {}) {
     isPheras ? "Musical Pheras runs for the length of the ceremony, without a fixed session duration." : "The session runs for 75 to 90 minutes.",
     "The technical rider shared with you is part of this agreement.",
   ], marginX + 3, W - 3, y, { numbered: true, bulletColor: C.brown, size: 9.8 });
+  section("Cancellation");
+  y = pdfList(doc, Agreement.CANCEL, marginX + 3, W - 3, y, { numbered: true, bulletColor: C.brown, size: 9.8 });
   const introText = stageIntroFor(lead);
   if (introText) {
     doc.addPage(); y = 20; section("Stage introduction");

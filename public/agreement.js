@@ -49,5 +49,9 @@
     ].filter(Boolean);
   }
   const PAY_BY = "The full balance is to be paid on the day of the event, before the performance starts.";
-  return { MEAL_RATE, inc, teamSize, foodOf, rows, missing, PAY_BY };
+  const CANCEL = [
+    "If the Client cancels the event for any reason, including natural or unforeseen causes such as weather, illness, bereavement or government orders, the full performance fee remains payable to TOL.",
+    "If TOL cancels the performance, TOL will refund the full amount received from the Client.",
+  ];
+  return { CANCEL, MEAL_RATE, inc, teamSize, foodOf, rows, missing, PAY_BY };
 });
