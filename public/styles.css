@@ -667,3 +667,11 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tf-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
 .tf-warn { background:#FBF1E4; color:#8A5A1F; border-radius:8px; padding:6px 10px; margin-bottom:8px; }
 .tf-actual { margin-top:12px; padding-top:10px; border-top:1px solid var(--hairline); }
+
+/* Profit in the event's Money tab */
+.ev-profit { border-top:1px solid var(--hairline); margin-top:10px; padding-top:10px; }
+.ev-profit-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-weight:600; }
+.ev-profit-head b { font-size:18px; }
+.ev-profit details { margin:4px 0; } .ev-profit summary { cursor:pointer; padding:4px 0; }
+.ev-profit-row { display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:3px 0; }
+.ev-profit-row.total { border-top:1px solid var(--hairline); font-weight:700; margin-top:3px; padding-top:5px; }

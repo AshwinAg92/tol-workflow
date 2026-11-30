@@ -142,7 +142,7 @@
           const r = await fetch(`/api/public/me/${encodeURIComponent(token)}/checkins/${encodeURIComponent(legId)}`, { method: "POST", body: fd });
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.error || "Couldn't upload the photo");
-          alert(j.late ? "Checked in — but it was after the 1-hour mark, so Team TOL will review it." : "✓ Checked in. Have a safe journey!");
+          alert(j.late ? "Checked in — but it was after the 1-hour mark. Please check in earlier next time." : "✓ Checked in. Have a safe journey!");
           reload();
         } catch (err) { alert(err.message); }
       });

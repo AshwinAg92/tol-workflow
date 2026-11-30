@@ -4374,6 +4374,37 @@ app.get("/api/calendar", requireAuth, async (req, res) => {
 });
 
 // ---------- Accounts ----------
+// What each event really costs us. A cost the client pays back (billed from the expense, an artist's claim, or a shared
+// fare) is theirs, not ours; a reimbursement withheld for a check-in isn't owed at all. Committed costs count whether or
+// not they've been paid yet; claims not approved don't count until they are.
+const NET_COST_SQL = `SELECT e.id, e.lead_id, e.team_id, e.category, e.head, e.notes, e.amount::int AS gross,
+    GREATEST(0, e.amount - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.type = 'client_reimbursement' AND p.expense_id = e.id), 0)
+      - CASE WHEN e.shared_cost_id IS NULL THEN 0 ELSE COALESCE((SELECT SUM(p.amount) FROM payments p JOIN shared_travel_costs s ON s.id = p.shared_cost_id
+          WHERE p.type = 'client_reimbursement' AND p.shared_cost_id = e.shared_cost_id AND (p.lead_id = e.lead_id OR s.paid_by = e.lead_id)), 0) END)::int AS net
+  FROM expenses e WHERE e.approved = 1 AND e.withheld_by IS NULL AND e.lead_id = ANY($1::text[])`;
+async function netCosts(ids) { return ids.length ? (await pool.query(NET_COST_SQL, [ids])).rows : []; }
+const sumNet = (rows) => rows.reduce((s, r) => s + Number(r.net), 0);
+app.get("/api/leads/:id/profit", requireAuth, requireSection("accounts"), async (req, res) => {
+  const main = await comboMainId(req.params.id), ids = await comboLeadIds(main);
+  const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [main])).rows[0];
+  if (!lead || !["Confirmed", "Completed"].includes(lead.stage)) return res.status(404).json({ error: "Profit is shown for confirmed and completed events." });
+  const live = (await pool.query("SELECT id, date FROM leads WHERE id = ANY($1) AND stage IN ('Confirmed', 'Completed')", [ids])).rows, liveIds = live.map((l) => l.id);
+  const costs = await netCosts(liveIds), founders = [...(await founderTeamIds())];
+  const one = async (sql, p) => Number((await pool.query(sql, p)).rows[0].n);
+  const fee = Number(lead.final_amount || lead.quote_amount || 0);
+  const artists = sumNet(costs.filter((c) => c.category === "artist_fee"));
+  const claims = sumNet(costs.filter((c) => c.category === "reimbursement"));
+  const other = costs.filter((c) => c.category !== "artist_fee" && c.category !== "reimbursement" && Number(c.net) > 0);
+  const total = sumNet(costs);
+  res.json({
+    fee, artists, claims, other: other.map((c) => ({ head: c.head, amount: Number(c.net) })), otherTotal: sumNet(other), costs: total, profit: fee - total,
+    billed: await one("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE lead_id = ANY($1) AND type = 'client_reimbursement'", [ids]),
+    missingFees: await one(`SELECT COUNT(*) AS n FROM event_assignments ea WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND NOT (ea.team_id = ANY($2::text[]))
+      AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.lead_id = ea.lead_id AND e.team_id = ea.team_id AND e.category = 'artist_fee')`, [liveIds, founders]),
+    pendingClaims: await one("SELECT COALESCE(SUM(amount), 0) AS n FROM expenses WHERE lead_id = ANY($1) AND approved = 0", [liveIds]),
+    dates: live.length, over: live.every((l) => l.date < todayIST()),
+  });
+});
 app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, res) => {
   const rows = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed')")).rows;
   // Fee payments only — see the matching comment in /api/leads. Reimbursement
@@ -4403,6 +4434,8 @@ app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, re
   `, [rows.map((r) => r.id)])).rows;
   const expensesByLead = {};
   expenseSums.forEach((e) => (expensesByLead[e.lead_id] = Number(e.total)));
+  const netByLead = {};
+  (await netCosts(rows.map((r) => r.id))).forEach((c) => (netByLead[c.lead_id] = (netByLead[c.lead_id] || 0) + Number(c.net)));
 
   const perLead = rows.map((l) => {
     const revenue = l.final_amount || l.quote_amount || 0;
@@ -4410,7 +4443,7 @@ app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, re
     const reimbursement_due = dueReimbursementByLead[l.id] || 0;
     if (l.combo_group_id) {
       const groupLeadIds = rows.filter((r) => r.combo_group_id === l.combo_group_id).map((r) => r.id);
-      const groupExpenses = groupLeadIds.reduce((sum, id) => sum + (expensesByLead[id] || 0), 0);
+      const groupExpenses = groupLeadIds.reduce((sum, id) => sum + (netByLead[id] || 0), 0);
       if (l.is_combo_primary) {
         // Primary carries the combined price — its profit accounts for every
         // linked event's expenses, not just its own, so the group nets out
@@ -4423,7 +4456,7 @@ app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, re
       // negative even though the group as a whole may be profitable.
       return { ...l, received: receivedByLead[l.id] || 0, reimbursement_due, expenses, profit: null };
     }
-    return { ...l, received: receivedByLead[l.id] || 0, reimbursement_due, expenses, profit: revenue - expenses };
+    return { ...l, received: receivedByLead[l.id] || 0, reimbursement_due, expenses, profit: revenue - (netByLead[l.id] || 0) };
   });
 
   // Collapse each combo group into one row for display — Disha's Bhajan
@@ -4470,7 +4503,9 @@ app.get("/api/ledger", requireAuth, requireSection("accounts"), async (req, res)
     WHERE expenses.approved = 1
     ORDER BY expenses.created_at ASC
   `)).rows;
+  const net = await netCosts(leads.map((l) => l.id));
   const perLead = leads.map((l) => {
+    const netCost = sumNet(net.filter((c) => c.lead_id === l.id));
     const leadPayments = payments.filter((p) => p.lead_id === l.id);
     const leadExpenses = expenses.filter((e) => e.lead_id === l.id);
     // Fee payments actually received only — excludes reimbursements (a cost
@@ -4480,7 +4515,7 @@ app.get("/api/ledger", requireAuth, requireSection("accounts"), async (req, res)
     const totalReceived = leadPayments.filter((p) => p.type === "payment" && p.status === "received").reduce((s, p) => s + p.amount, 0);
     const totalExpenses = leadExpenses.reduce((s, e) => s + e.amount, 0);
     const total = l.final_amount || l.quote_amount || 0;
-    return { ...l, payments: leadPayments, expenses: leadExpenses, totalReceived, totalExpenses, profit: total - totalExpenses, balance: total - totalReceived };
+    return { ...l, payments: leadPayments, expenses: leadExpenses, totalReceived, totalExpenses, netCost, profit: total - netCost, balance: total - totalReceived };
   });
 
   // Combo bookings collapse into a single ledger entry — combined payments,
@@ -4504,7 +4539,7 @@ app.get("/api/ledger", requireAuth, requireSection("accounts"), async (req, res)
       expenses: group.flatMap((x) => x.expenses),
       totalReceived,
       totalExpenses,
-      profit: total - totalExpenses,
+      profit: total - group.reduce((s, x) => s + x.netCost, 0),
       balance: total - totalReceived,
     });
   }
@@ -6557,8 +6592,16 @@ const istWhenText = (iso) => { const t = new Date(Date.parse(iso) + 5.5 * 3600e3
 async function founderTeamIds() {
   return new Set((await pool.query("SELECT team_id FROM users WHERE access_level = 'admin' AND team_id IS NOT NULL")).rows.map((r) => r.team_id));
 }
+// Penalties can be switched on and off in Settings; off unless switched on. Only journeys departing after it was switched
+// on can be penalised, so turning it on never reaches back. Check-in photos and reminders carry on either way.
+async function penaltiesSince() {
+  const r = (await pool.query("SELECT template FROM message_templates WHERE key = 'checkin_penalties'")).rows[0];
+  return r && r.template !== "off" ? Date.parse(r.template) || null : null;
+}
 // A late or missed check-in: recorded once per journey and artist, then the admin decides.
 async function raiseCheckinPenalty(leg, teamId, kind, minutesLate) {
+  const since = await penaltiesSince();
+  if (!since || (legDepartMs(leg) || 0) < since) return;
   const id = uuid(), now = new Date().toISOString();
   const won = await pool.query(`INSERT INTO travel_penalties (id, leg_id, team_id, lead_id, kind, minutes_late, status, created_at)
     VALUES ($1,$2,$3,$4,$5,$6,'pending',$7) ON CONFLICT (leg_id, team_id) DO NOTHING RETURNING id`, [id, leg.id, teamId, leg.lead_id, kind, minutesLate || null, now]);
@@ -6614,7 +6657,7 @@ async function runCheckinWatch() {
     const info = checkinInfo(r, r.taken_at ? r : null, launch);
     if (!info) continue;
     if (info.state === "open" && await flag(`checkinopen:${r.id}:${r.team_id}`)) {
-      await addTeamNotification(r.team_id, `📸 Check in for your ${legWhat(r)}: upload a photo at the station/airport by ${istWhenText(info.dueAt)} (1 hour before departure). Open your event → Travel → Check in. Late check-in means no travel reimbursement for this trip.`);
+      await addTeamNotification(r.team_id, `📸 Check in for your ${legWhat(r)}: upload a photo at the station/airport by ${istWhenText(info.dueAt)} (1 hour before departure). Open your event → Travel → Check in.${(await penaltiesSince()) ? " Late check-in means no travel reimbursement for this trip." : ""}`);
     }
     if (info.state === "overdue" && await flag(`checkinlate:${r.id}:${r.team_id}`)) {
       await addTeamNotification(r.team_id, `⚠️ You haven't checked in for your ${legWhat(r)} yet — it was due at ${istWhenText(info.dueAt)}. Upload your photo now.`);
@@ -6789,9 +6832,10 @@ async function loadArtistPortalFor(m) {
   const legIds = legs.map((l) => l.id);
   const docs = legIds.length ? (await pool.query("SELECT id, original_name, travel_leg_id FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC", [legIds])).rows : [];
   const checkins = legIds.length ? (await pool.query("SELECT leg_id, taken_at, late FROM travel_checkins WHERE team_id = $1 AND leg_id = ANY($2)", [m.id, legIds])).rows : [];
-  const penalties = legIds.length ? (await pool.query("SELECT leg_id, kind, status, minutes_late FROM travel_penalties WHERE team_id = $1 AND leg_id = ANY($2)", [m.id, legIds])).rows : [];
+  const penOn = !!(await penaltiesSince());
+  const penalties = legIds.length ? (await pool.query("SELECT leg_id, kind, status, minutes_late FROM travel_penalties WHERE team_id = $1 AND leg_id = ANY($2)", [m.id, legIds])).rows.filter((x) => penOn || x.status === "applied") : [];
   const exempt = (await founderTeamIds()).has(m.id);
-  return { member: m, rows, legs, docs, comboSibs, checkins, penalties, exempt, launchMs: await checkinLaunchMs() };
+  return { member: m, rows, legs, docs, comboSibs, checkins, penalties, penOn, exempt, launchMs: await checkinLaunchMs() };
 }
 app.get("/api/public/me/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -6834,6 +6878,7 @@ async function buildArtistPortal(p) {
         tickets: p.docs.filter((d) => d.travel_leg_id === l.id).map((d) => ({ id: d.id, name: d.original_name })),
         id: l.id,
         checkin: p.exempt || r.status === "declined" ? null : checkinInfo(l, (p.checkins || []).find((c) => c.leg_id === l.id) || null, p.launchMs),
+        penOn: p.penOn,
         penalty: (() => { const x = (p.penalties || []).find((q) => q.leg_id === l.id); return x ? { kind: x.kind, status: x.status, minutesLate: x.minutes_late } : null; })(),
       };
     });
@@ -7004,7 +7049,7 @@ app.get("/api/leads/:id/checkins", requireAuth, requireCapability("assign_team")
   const [members, cis, pens] = await Promise.all([
     pool.query("SELECT m.leg_id, t.id AS team_id, t.name FROM travel_leg_members m JOIN team t ON t.id = m.team_id WHERE m.leg_id = ANY($1) ORDER BY t.name", [ids]).then((r) => r.rows),
     pool.query("SELECT id, leg_id, team_id, taken_at, late FROM travel_checkins WHERE leg_id = ANY($1)", [ids]).then((r) => r.rows),
-    pool.query("SELECT * FROM travel_penalties WHERE leg_id = ANY($1)", [ids]).then((r) => r.rows),
+    pool.query("SELECT * FROM travel_penalties WHERE leg_id = ANY($1)", [ids]).then(async (r) => { const on = await penaltiesSince(); return r.rows.filter((x) => on || x.status === "applied"); }),
   ]);
   const isAdmin = req.user.access_level === "admin";
   const out = [];
@@ -7030,11 +7075,25 @@ app.get("/api/checkins/:id/photo", requireAuth, requireCapability("assign_team")
   res.send(c.photo);
 });
 // Apply a penalty (the artist's travel reimbursements for that trip are withheld and new claims blocked) or waive it.
+app.get("/api/penalty-setting", requireAuth, requireAdmin, async (req, res) => {
+  const c = (await pool.query("SELECT COUNT(*) FILTER (WHERE status = 'applied')::int AS applied, COUNT(*) FILTER (WHERE status = 'pending')::int AS pending FROM travel_penalties")).rows[0];
+  const since = await penaltiesSince();
+  res.json({ on: !!since, since: since ? new Date(since).toISOString() : null, ...c });
+});
+app.put("/api/penalty-setting", requireAuth, requireAdmin, async (req, res) => {
+  const on = req.body.on === true, was = !!(await penaltiesSince());
+  if (on !== was) {
+    await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('checkin_penalties', $1, $2) ON CONFLICT (key) DO UPDATE SET template = $1, updated_at = $2", [on ? new Date().toISOString() : "off", new Date().toISOString()]);
+    logActivity(req, `Check-in penalties switched ${on ? "on" : "off"}`, null);
+  }
+  res.json({ on });
+});
 app.patch("/api/travel-penalties/:id", requireAuth, requireAdmin, async (req, res) => {
   const pen = (await pool.query("SELECT p.*, t.name FROM travel_penalties p JOIN team t ON t.id = p.team_id WHERE p.id = $1", [req.params.id])).rows[0];
   if (!pen) return res.status(404).json({ error: "Not found" });
   const action = req.body.action;
   if (!["apply", "waive"].includes(action)) return res.status(400).json({ error: "Choose apply or waive." });
+  if (action === "apply" && !(await penaltiesSince())) return res.status(400).json({ error: "Check-in penalties are switched off in Settings." });
   const leg = (await pool.query("SELECT * FROM travel_legs WHERE id = $1", [pen.leg_id])).rows[0];
   const ids = pen.lead_id ? await comboLeadIds(pen.lead_id) : [];
   const who = await actorName(req.user), now = new Date().toISOString();

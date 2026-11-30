@@ -6431,7 +6431,7 @@ function eventHubHtml(lead) {
     </div>`;
   let money = "";
   if (hasAccountsAccess() && "final_amount" in lead) {
-    const m = eventMoney(lead);
+    const m = eventMoney(lead), booked0 = lead.stage === "Confirmed" || lead.stage === "Completed";
     const due = lead.balance_due_date || lead.date;
     money = `
       <div class="card ev-card" data-tab="money">
@@ -6441,6 +6441,7 @@ function eventHubHtml(lead) {
           <div><span class="muted small">Received</span><b class="mono" style="color:var(--success);">${inr(m.received)}</b></div>
           <div><span class="muted small">Balance</span><b class="mono" style="color:${m.balance > 0 ? "var(--danger)" : "var(--success)"};">${inr(m.balance)}</b></div>
         </div>
+        ${booked0 ? `<div class="ev-profit" data-profit><span class="muted small">Working out profit…</span></div>` : ""}
         ${m.balance > 0 && lead.stage === "Confirmed" && due ? `<div class="muted small">Balance due by ${fmtDate(due)}</div>` : ""}
         <div class="ev-actions">
           <button class="btn-primary" type="button" data-ev="payments">💰 Payments &amp; receipts</button>
@@ -6474,6 +6475,20 @@ function wireEventHub(root, lead) {
   const back = () => whenModalCloses(() => { if (document.getElementById("modalRoot").children.length === 0) openAssignTeamModal(lead.id); });
   const open = (fn) => () => { root.innerHTML = ""; back(); fn(); };
   const on = (key, fn) => root.querySelector(`[data-ev="${key}"]`)?.addEventListener("click", fn);
+  const pBox = root.querySelector("[data-profit]");
+  if (pBox) api(`/api/leads/${lead.id}/profit`).then((p) => {
+    const row = (l, v, cls = "") => `<div class="ev-profit-row ${cls}"><span>${l}</span><span class="mono">${v}</span></div>`;
+    const pct = p.fee > 0 ? Math.round((p.profit / p.fee) * 100) : null;
+    const notes = [
+      p.missingFees ? `⚠ ${p.missingFees} artist${p.missingFees > 1 ? "s have" : " has"} no fee entered yet, so the real profit will be lower.` : "",
+      p.pendingClaims ? `⚠ ${inr(p.pendingClaims)} of claims waiting for approval not counted yet.` : "",
+      p.billed ? `${inr(p.billed)} billed to the client (travel, food…) is passed through and isn't counted as profit.` : "",
+      p.dates > 1 ? `Covers all ${p.dates} dates of this combo.` : "",
+    ].filter(Boolean);
+    pBox.innerHTML = `<div class="ev-profit-head"><span>${p.over ? "Profit" : "Expected profit"}</span><b class="mono" style="color:${p.profit < 0 ? "var(--danger)" : "var(--success)"};">${inr(p.profit)}${pct != null ? ` <span class="muted small">(${pct}%)</span>` : ""}</b></div>
+      <details><summary class="muted small">How it's worked out</summary>${row("Professional fee", inr(p.fee))}${p.artists ? row("Artists' fees", "− " + inr(p.artists)) : ""}${p.claims ? row("Artists' reimbursements (not billed)", "− " + inr(p.claims)) : ""}${p.other.map((o) => row(escH(o.head), "− " + inr(o.amount))).join("")}${row("Profit", inr(p.profit), "total")}</details>
+      ${notes.map((n) => `<div class="muted small">${n}</div>`).join("")}`;
+  }).catch(() => { pBox.innerHTML = `<span class="muted small">Couldn't work out the profit. Reopen the event to try again.</span>`; });
   // Stage: same rules as the Leads card. Afterwards the event window comes back if it's still a booking.
   const stageSel = root.querySelector("[data-ev-stage]");
   if (stageSel) stageSel.addEventListener("change", () => {
@@ -14258,6 +14273,12 @@ async function renderSettings(main) {
 
     <div id="templateCards"></div>
 
+    <div class="card" style="margin-bottom:16px;" id="penaltyCard">
+      <div class="section-label">Check-in penalties</div>
+      <label class="check-row" style="font-size:13.5px; margin-top:4px;"><input type="checkbox" id="penaltyToggle" disabled /><span>Late or missed station/airport check-ins can cost an artist their travel reimbursement</span></label>
+      <p class="muted small" id="penaltyInfo" style="margin:6px 0 0;">Loading…</p>
+    </div>
+
     <div class="card" style="margin-bottom:16px;">
       <div class="section-label">Follow-up behavior</div>
       <label class="check-row" style="font-size:13.5px; margin-top:4px;">
@@ -14411,6 +14432,20 @@ async function renderSettings(main) {
   wireGoogleAnalyticsSettings(main);
   wireFeedbackSettings(main);
   main.querySelector("#openNotInterestedReportBtn").addEventListener("click", () => openNotInterestedReportModal());
+  {
+    const box = main.querySelector("#penaltyToggle"), info = main.querySelector("#penaltyInfo");
+    const show = (s) => {
+      box.checked = s.on; box.disabled = CURRENT_USER?.accessLevel !== "admin";
+      info.textContent = (s.on ? "On for journeys departing after it was switched on. You still approve or waive each one." : "Off. Artists still upload check-in photos and get reminders, but nobody is penalised.")
+        + (s.applied ? ` ${s.applied} penalt${s.applied > 1 ? "ies" : "y"} applied earlier still stand${s.applied > 1 ? "" : "s"}; waive in that event's Travel plan.` : "");
+    };
+    api("/api/penalty-setting").then(show).catch(() => { info.textContent = "Only an admin can change this."; });
+    box.addEventListener("change", async () => {
+      box.disabled = true;
+      try { await api("/api/penalty-setting", { method: "PUT", body: JSON.stringify({ on: box.checked }) }); show(await api("/api/penalty-setting")); }
+      catch (err) { alert(err.message); show(await api("/api/penalty-setting")); }
+    });
+  }
   main.querySelector("#autoCloseFollowupsCheckbox").addEventListener("change", async (e) => {
     const checked = e.target.checked;
     try {
@@ -15608,7 +15643,7 @@ function perfCheckinHtml(l) {
   if (c.state === "missed") return `<div class="perf-checkin bad">✗ Check-in missed (was due by ${istWhen(c.dueAt)})${penLine}</div>`;
   if (c.state === "upcoming") return `<div class="perf-checkin">📸 Check in at the station/airport by <b>${istWhen(c.dueAt)}</b> — 1 hour before departure. Opens at ${istWhen(c.opensAt)}.</div>`;
   if (c.state === "open") return `<div class="perf-checkin due">📸 <b>Check in now</b> — upload a photo of yourself at the station/airport by <b>${istWhen(c.dueAt)}</b>.<br>${btn("📸 Check in")}</div>`;
-  return `<div class="perf-checkin bad">⚠️ <b>Check-in overdue</b> — it was due by ${istWhen(c.dueAt)}. Upload now; a late check-in can mean no travel reimbursement for this trip.<br>${btn("📸 Check in now")}</div>`;
+  return `<div class="perf-checkin bad">⚠️ <b>Check-in overdue</b> — it was due by ${istWhen(c.dueAt)}. Upload now${l.penOn ? "; a late check-in can mean no travel reimbursement for this trip" : ""}.<br>${btn("📸 Check in now")}</div>`;
 }
 // Opens the camera (front camera on phones) and uploads the photo for one journey.
 function perfCheckinUpload(legId, url, onDone) {
@@ -15622,7 +15657,7 @@ function perfCheckinUpload(legId, url, onDone) {
       const r = await fetch(url || `/api/my/checkins/${encodeURIComponent(legId)}`, { method: "POST", body: fd, credentials: "same-origin" });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || "Couldn't upload the photo");
-      alert(j.late ? "Checked in — but it was after the 1-hour mark, so Team TOL will review it." : "✓ Checked in. Have a safe journey!");
+      alert(j.late ? "Checked in — but it was after the 1-hour mark. Please check in earlier next time." : "✓ Checked in. Have a safe journey!");
       onDone && onDone();
     } catch (err) { alert(err.message); }
   });
