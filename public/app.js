@@ -12020,18 +12020,22 @@ async function openTentativeConfirmInfoModal(lead) {
 
 // The new agreement and requirements message stay off until their wording is approved.
 const agreementOn = () => !!MESSAGE_TEMPLATES.agreement_v2;
-function requirementsText(lead, food, pageLink) {
+function requirementsText(lead, food, pageLink, travel) {
   const main = comboMain(lead) || lead, m = eventMoney(main);
   const need = Agreement.rows({ ...lead, rate_inclusions: main.rate_inclusions, rate_type: main.rate_type }, food);
-  const yours = need.filter((r) => r.arranges === "Client"), ours = need.filter((r) => r.arranges === "TOL" && r.pays !== "Client"), paid = need.filter((r) => r.arranges === "TOL" && r.pays === "Client");
+  // Booked in the travel schedule: no longer asked of the client.
+  const ready = (r) => !!travel && ((r.id === "travel" && travel.all) || (r.id === "hotel" && travel.stayBooked));
+  const part = (r) => (r.id === "travel" && travel && travel.booked > 0 ? ` *(${travel.line.replace(/\.$/, "")})*` : "");
+  const done = need.filter((r) => r.arranges === "Client" && ready(r)), yours = need.filter((r) => r.arranges === "Client" && !ready(r)), ours = need.filter((r) => r.arranges === "TOL" && r.pays !== "Client"), paid = need.filter((r) => r.arranges === "TOL" && r.pays === "Client");
   const miss = Agreement.missing({ ...lead, rate_inclusions: main.rate_inclusions, rate_type: main.rate_type });
   const R = (s) => s.replace(/Rs\. /g, "₹").replace(/the Client pays/g, "you pay").replace(/with TOL before/g, "with us before");
   return [
     `Hi ${leadFirstName(lead) || "there"}, here is a clear checklist for your ${packageName(lead.event_type)} with Together, Out Loud on *${comboDates(lead).map((d) => fmtDate(d.date)).join(" and ")}*${lead.city ? ` in ${lead.city}` : ""}, so nothing is missed.`,
     `*💰 PAYMENT*\nTotal: ${inr(m.total)}\nReceived: ${inr(m.received)}\n*Balance: ${inr(Math.max(0, m.balance))}*${food && !food.final ? " (includes an estimate for food while travelling, corrected to the actual bills)" : ""}\n${m.balance > 0 ? Agreement.PAY_BY : "Fully paid, thank you!"}`,
-    `*🙋 PLEASE ARRANGE*\n${yours.map((r) => `• *${r.item}:* ${R(r.detail)}`).join("\n")}`,
+    `*🙋 PLEASE ARRANGE*\n${yours.map((r) => `• *${r.item}:* ${R(r.detail)}${part(r)}`).join("\n")}`,
     paid.length ? `*🧾 YOU PAY, WE ARRANGE*\n${paid.map((r) => `• *${r.item}:* ${R(r.detail)}`).join("\n")}` : "",
-    ours.length ? `*✅ INCLUDED IN OUR FEE*\n${ours.map((r) => `• ${r.item}`).join("\n")}` : "",
+    done.length ? `*👍 ALREADY BOOKED*\n${done.map((r) => `• ${r.item}`).join("\n")}` : "",
+    ours.length ? `*✅ INCLUDED IN OUR FEE*\n${ours.map((r) => `• ${r.item}${ready(r) ? " (booked)" : ""}`).join("\n")}` : "",
     miss.length ? `*📝 WE STILL NEED FROM YOU*\n${miss.map((x) => `• ${x}`).join("\n")}` : "",
     pageLink ? `Please fill these in here (it takes 2 minutes):\n${pageLink}` : "",
     "Please reply *OK* if everything is clear, or tell us what you'd like to discuss. 🙏\n\nTogether, Out Loud",
@@ -12047,10 +12051,10 @@ async function openRequirementsModal(lead) {
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#rqClose").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
-  const [food, page] = await Promise.all([api(`/api/leads/${main.id}/travel-food`).then((r) => r.entry).catch(() => null), api(`/api/leads/${main.id}/client-page`).catch(() => null)]);
+  const [travel, food, page] = await Promise.all([api(`/api/leads/${main.id}/travel-status`).catch(() => null), api(`/api/leads/${main.id}/travel-food`).then((r) => r.entry).catch(() => null), api(`/api/leads/${main.id}/client-page`).catch(() => null)]);
   const ta = root.querySelector("#rqText");
   if (!ta) return;
-  ta.value = requirementsText(lead, food, page && page.token ? `${window.location.origin}/event/${page.token}` : "");
+  ta.value = requirementsText(lead, food, page && page.token ? `${window.location.origin}/event/${page.token}` : "", travel);
   const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
   const btn = root.querySelector("#rqSend");
   btn.disabled = !digits;

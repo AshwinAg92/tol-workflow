@@ -7175,6 +7175,10 @@ async function travelStatusFor(leadId) {
 const journeys = (n) => `${n} journey${n === 1 ? "" : "s"}`;
 // One line for the client, or "" when there's nothing in the schedule yet.
 const travelLine = (t) => (!t.tickets ? "" : t.all ? `All tickets are booked (${journeys(t.tickets)}).` : `${t.booked} of ${journeys(t.tickets)} booked so far${t.booked === t.tickets ? "; some of the team's travel is still to be added" : ""}.`);
+app.get("/api/leads/:id/travel-status", requireAuth, requireAdmin, async (req, res) => {
+  const t = await travelStatusFor(req.params.id);
+  res.json({ tickets: t.tickets, booked: t.booked, all: t.all, stayBooked: t.stayBooked, line: travelLine(t) });
+});
 // The schedule as the client sees it: routes, dates, times and whether each is booked. No names, IDs, PNRs or tickets —
 // those go only through the travel details we choose to send.
 const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")} — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</b><span style="white-space:nowrap;color:${l.done ? "#1C7A80" : "#A6432B"}"><b>${l.done ? "✓ Booked" : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b></span></div>
