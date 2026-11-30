@@ -1101,6 +1101,17 @@ async function setup() {
   // When check-ins and ratings started — nothing before this is ever marked missed or asked for.
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('checkin_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('ratings_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
+  // Stage introductions: the approved wording, switched on once (anything already saved in Settings is kept).
+  {
+    const { STAGE_INTRO_DEFAULT, STAGE_INTRO_SHRADDHANJALI_DEFAULT } = require("./config");
+    const now = new Date().toISOString();
+    const first = await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('stage_intro_approved_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [now]);
+    if (first.rows.length) {
+      for (const [k, t] of [["stage_intro", STAGE_INTRO_DEFAULT], ["stage_intro_shraddhanjali", STAGE_INTRO_SHRADDHANJALI_DEFAULT]]) {
+        await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING", [k, t, now]);
+      }
+    }
+  }
   // Food arrangements for the team on the day (logistics on the client page).
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS food_notes TEXT`);
   // What the client wrote on their event page under "Anything specific?".

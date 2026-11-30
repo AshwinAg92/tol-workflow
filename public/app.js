@@ -13220,15 +13220,15 @@ const TEMPLATE_META = {
   },
   stage_intro: {
     label: "Stage introduction (announced before we go on)",
-    description: "DRAFT until you press Save — nothing is sent to clients before that. Then it goes with every confirmation: a link in the message, the last page of the booking agreement, and a section on the client's event page. The host or emcee reads it aloud before you come on stage.",
+    description: "Sent with every confirmation: a link in the message, the last page of the booking agreement, and a section on the client's event page. The host or emcee reads it aloud before you come on stage.",
     placeholders: ["experience"],
-    default: "Namaste, and a very warm welcome to everyone.\n\nIt is our joy to present a musical experience that does not just perform for you - it performs with you.\n\nFounded by husband-wife duo Prakriti Modi, a full-time Chartered Accountant, and Ashwin Agarwal, an entrepreneur, Together, Out Loud is a spiritual musical experience with one mission: building communities through music. They turn a room full of people into one voice that sings, laughs, dances and connects, together.\n\nSo from here on there is no audience - only participants. Sing along, clap along, and let your hearts be out loud.\n\nPlease put your hands together and welcome on stage, for {experience}, Prakriti, Ashwin and the band - Together, Out Loud!",
+    default: "Namaste, and a very warm welcome to everyone.\n\nIt is our privilege to present a band that has taken its music across India and around the world, performing in Europe, Thailand, Bhutan and Nepal.\n\nFounded by husband-wife duo Prakriti Modi, a Chartered Accountant, and Ashwin Agarwal, an entrepreneur, Together, Out Loud is a spiritual musical experience with one mission: building communities through music. Wherever they go, they do not just perform for people, they perform with them, turning a room full of people into one voice that sings, laughs, dances and connects.\n\nSo from here on there is no audience, only participants. Sing along, clap along, and let your hearts be out loud.\n\nLadies and gentlemen, please put your hands together and welcome on stage, for {experience}, Prakriti, Ashwin and the band: Together, Out Loud!",
   },
   stage_intro_shraddhanjali: {
     label: "Stage introduction — Shraddhanjali Satsang",
-    description: "DRAFT until you press Save. The quieter version, used only for Shraddhanjali Satsang events.",
+    description: "The quieter version, used only for Shraddhanjali Satsang events.",
     placeholders: ["experience"],
-    default: "Namaste, and thank you all for being here.\n\nWe have gathered to honour and remember a loved one, and to find comfort in prayer and music.\n\nWith us are Together, Out Loud, founded by husband-wife duo Prakriti Modi and Ashwin Agarwal. Their music invites everyone to sing together, gently and from the heart.\n\nWe request you to kindly be seated, keep your phones on silent, and join in the bhajans whenever you feel moved to.\n\nWith folded hands, we invite Prakriti, Ashwin and the band - Together, Out Loud.",
+    default: "Namaste, and thank you all for being here.\n\nWe have gathered to honour and remember a loved one, and to find comfort in prayer and music.\n\nWith us are Together, Out Loud, founded by husband-wife duo Prakriti Modi and Ashwin Agarwal, whose devotional music has been heard across India and in Europe, Thailand, Bhutan and Nepal. Their music invites everyone to sing together, gently and from the heart.\n\nWe request you to kindly be seated, keep your phones on silent, and join in the bhajans whenever you feel moved to.\n\nWith folded hands, we invite Prakriti, Ashwin and the band: Together, Out Loud.",
   },
   document_share: {
     label: "Document share message",
