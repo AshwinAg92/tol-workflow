@@ -6423,7 +6423,7 @@ function eventHubHtml(lead) {
         ${phone ? `<button class="btn-ghost" type="button" data-ev="wa">💬 WhatsApp</button>` : ""}
         ${lead.email ? `<a class="btn-ghost" href="mailto:${escH(lead.email)}">✉️ Email</a>` : ""}
       </div>` : ""}
-      ${hasLeadsAccess() ? `<div class="ev-sticky"><div class="ev-sticky-head"><span>📌 Sticky note</span><span class="muted small" id="evNoteStatus"></span></div><textarea id="evNoteInput" rows="2" placeholder="Jot anything down — only your team sees this…">${escH(lead.notes || "")}</textarea></div>` : lead.notes ? `<div class="ev-note">📌 ${escH(lead.notes)}</div>` : ""}
+      ${hasLeadsAccess() ? `<div class="ev-sticky"><div class="ev-sticky-head"><span>📌 Sticky note</span><span class="muted small" id="evNoteStatus"></span></div><textarea id="evNoteInput" rows="2" placeholder="Jot anything down — only your team sees this…">${escH(lead.notes || "")}</textarea>${CURRENT_USER?.accessLevel === "admin" ? `<div class="ev-talk" data-talk hidden></div>` : ""}</div>` : lead.notes ? `<div class="ev-note">📌 ${escH(lead.notes)}</div>` : ""}
       ${hasLeadsAccess() ? `<div class="ev-actions">
         <button class="btn-ghost" type="button" data-ev="detail">🕘 Full details &amp; history</button>
         ${lead.stage !== "Completed" ? `<button class="btn-ghost" type="button" data-ev="edit">✎ Edit event</button>` : ""}
@@ -6475,6 +6475,26 @@ function wireEventHub(root, lead) {
   const back = () => whenModalCloses(() => { if (document.getElementById("modalRoot").children.length === 0) openAssignTeamModal(lead.id); });
   const open = (fn) => () => { root.innerHTML = ""; back(); fn(); };
   const on = (key, fn) => root.querySelector(`[data-ev="${key}"]`)?.addEventListener("click", fn);
+  // The conversation with the client, inside the sticky note: newest first, shown live (nothing is copied, so it can't
+  // go out of date). A combo's conversation sits on its main date and shows on all of them.
+  const talk = root.querySelector("[data-talk]");
+  if (talk) api(`/api/leads/${(comboMain(lead) || lead).id}/client-thread`).then((t) => {
+    const items = [...t.messages.map((m) => ({ at: m.at, unread: m.unread, client: m.from === "client", who: m.from === "client" ? m.name || "Client" : "Team TOL", body: m.body })),
+      ...t.files.map((f) => ({ at: f.at, unread: f.unread, client: true, who: f.by || "Client", file: f }))].sort((a, b) => (a.at < b.at ? 1 : -1));
+    if (!items.length) return;
+    const when = (iso) => { try { return new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
+    const fresh = items.filter((x) => x.unread).length;
+    let all = false;
+    const draw = () => {
+      talk.innerHTML = `<div class="ev-talk-head"><span>💬 Conversation with the client${fresh ? ` <b class="ev-talk-new">${fresh} new</b>` : ""}</span><button type="button" class="btn-ghost" data-talk-open>Reply</button></div>
+        ${(all ? items : items.slice(0, 3)).map((x) => `<div class="ev-talk-item${x.client ? " client" : ""}"><div class="muted small">${escH(x.who)} · ${escH(when(x.at))}${x.unread ? ' · <b class="ev-talk-new">new</b>' : ""}</div>${x.file ? `📎 <a href="${escH(x.file.url)}" target="_blank" rel="noopener">${escH(x.file.label || x.file.name)}</a>` : escH(x.body)}</div>`).join("")}
+        ${items.length > 3 ? `<button type="button" class="btn-ghost" data-talk-all>${all ? "Show less" : `Show all ${items.length}`}</button>` : ""}`;
+      talk.querySelector("[data-talk-all]")?.addEventListener("click", () => { all = !all; draw(); });
+      talk.querySelector("[data-talk-open]").addEventListener("click", open(() => openClientPageModal(lead.id)));
+    };
+    draw();
+    talk.hidden = false;
+  }).catch(() => {});
   const pBox = root.querySelector("[data-profit]");
   if (pBox) api(`/api/leads/${lead.id}/profit`).then((p) => {
     const row = (l, v, cls = "") => `<div class="ev-profit-row ${cls}"><span>${l}</span><span class="mono">${v}</span></div>`;
