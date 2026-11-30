@@ -6175,6 +6175,19 @@ app.get("/event/:token", async (req, res) => {
   const occ = lead.occasion === "Other" ? lead.occasion_other : lead.occasion;
   const stageIntro = await stageIntroText(lead.event_type);
   const agreed = (await pool.query("SELECT 1 FROM message_templates WHERE key = 'agreement_v2'")).rows.length > 0;
+  const tStat = await travelStatusFor(s.lead_id);
+  const tag = (r) => {
+    if (r.id === "travel" && tStat.all) return ["✓ Booked", "#1C7A80"];
+    if (r.id === "travel" && tStat.booked > 0) return [`${tStat.booked} of ${tStat.tickets} booked`, "#B6752C"];
+    if (r.id === "hotel" && tStat.stayBooked) return ["✓ Booked", "#1C7A80"];
+    return r.arranges === "Client" ? ["You arrange", "#A6432B"] : r.pays === "Client" ? ["You pay", "#1C7A80"] : ["Included", "#1C7A80"];
+  };
+  const said = (r) => {
+    const own = escHtml(r.detail.replace(/the Client pays/g, "you pay").replace(/by the Client/g, "by you"));
+    if (r.id === "travel") { const line = travelLine(tStat); return `${tStat.all ? "" : own}${line ? `${tStat.all ? "" : "<br>"}<b>${escHtml(line)}</b>` : ""}${tStat.legs.length ? `<br><a href="#travelplan" style="display:inline-block;padding:8px 0;font-weight:bold">🧳 View travel plan ›</a>` : ""}`; }
+    if (r.id === "hotel" && tStat.stayBooked) return tStat.stay ? `Stay is booked: <b>${escHtml(tStat.stay)}</b>` : "Stay is booked.";
+    return own;
+  };
   const rows = (isCombo
     ? [...dates.map((d) => [fmtWall(String(d.date).slice(0, 10)), [packageName(d.event_type), d.pcs ? `${d.pcs} musicians` : "", d.duration].filter(Boolean).join(" · ")]),
        ["City", lead.city], ["Occasion", occ], ["Guests", lead.guest_range]]
@@ -6193,7 +6206,7 @@ app.get("/event/:token", async (req, res) => {
     <h2>Event</h2>
     <div class="c">${rows.map(([k, x]) => `<div class="r"><span>${k}</span><span>${escHtml(x)}</span></div>`).join("")}
       <div class="m" style="margin-top:8px">Something not right? Tell us in the messages below.</div></div>
-    ${agreed ? `<h2>Who arranges what</h2><div class="c">${Agreement.rows(lead, null).map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b><span style="white-space:nowrap;color:${r.arranges === "Client" ? "#A6432B" : "#1C7A80"}"><b>${r.arranges === "Client" ? "You arrange" : r.pays === "Client" ? "You pay" : "Included"}</b></span></div><div class="m">${escHtml(r.detail.replace(/the Client pays/g, "you pay").replace(/by the Client/g, "by you"))}</div></div>`).join("")}<div style="padding-top:10px"><b>Payment:</b> ${escHtml(Agreement.PAY_BY)}</div></div>` : ""}
+    ${agreed ? `<h2 id="whoarranges">Who arranges what</h2><div class="c">${Agreement.rows(lead, null).map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b><span style="white-space:nowrap;color:${tag(r)[1]}"><b>${escHtml(tag(r)[0])}</b></span></div><div class="m">${said(r)}</div></div>`).join("")}<div style="padding-top:10px"><b>Payment:</b> ${escHtml(Agreement.PAY_BY)}</div></div>` : ""}
     <h2>Venue &amp; timing</h2>
     <form class="c" id="cpForm" onsubmit="return false">
       <label for="cpVenue">Venue name &amp; full address <span class="m">(a Google Maps link is fine too)</span></label>
@@ -6223,7 +6236,8 @@ app.get("/event/:token", async (req, res) => {
     ${stageIntro ? `<h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
       <div style="margin-top:10px;white-space:pre-wrap">${escHtml(stageIntro)}</div>
       <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>` : ""}
-    ${parts ? `<h2>Team travelling (${parts.people})</h2>${parts.idCards}<h2>Travel plan</h2>${parts.legCards || `<div class="c m">Travel plan will be shared shortly.</div>`}` : ""}
+    ${parts ? `<h2>Team travelling (${parts.people})</h2>${parts.idCards}` : ""}
+    ${parts || tStat.legs.length ? `<h2 id="travelplan">Travel plan</h2>${(parts && parts.legCards) || planHtml(tStat) || `<div class="c m">Travel plan will be shared shortly.</div>`}<div style="margin:4px 0 0"><a href="#whoarranges">↑ Back to who arranges what</a></div>` : ""}
     ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Messages &amp; files", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
 <script>
 (function(){
@@ -7137,6 +7151,36 @@ app.get("/me/:token", (req, res) => {
 });
 
 // IDs + travel plan of one travel-share link, as HTML cards (file links go through that link's token).
+// Where the team's travel for one booking stands, from the travel schedule. "Booked" is only said when every ticket is
+// booked AND everyone who has to travel is on journeys both ways — otherwise it's "so far". Journeys that belong to the
+// next event, or that we book ourselves, are shown but aren't the client's to book.
+const TICKET_MODES = new Set(["flight", "train", "bus"]);
+async function travelStatusFor(leadId) {
+  const combo = await comboLeadIds(leadId);
+  const all = (await pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, departure_time, arrival_time, preferred_service, travel_class, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [combo])).rows;
+  const mem = all.length ? (await pool.query("SELECT leg_id, team_id FROM travel_leg_members WHERE leg_id = ANY($1)", [all.map((l) => l.id)])).rows : [];
+  const leads = (await pool.query("SELECT id, city, stage FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled'", [combo])).rows;
+  const crew = (await pool.query("SELECT DISTINCT t.id, t.base_city FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined'", [leads.map((l) => l.id)])).rows;
+  const norm = (c) => String(c || "").trim().toLowerCase(), done = (l) => ["booked", "self_arranged"].includes(l.status);
+  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length }));
+  const own = legs.filter((l) => TICKET_MODES.has(l.mode) && combo.includes(l.lead_id) && l.booked_by !== "other");
+  const trips = {};
+  legs.forEach((l) => mem.filter((m) => m.leg_id === l.id).forEach((m) => (trips[m.team_id] = (trips[m.team_id] || 0) + (l.arrival_at && String(l.arrival_at).slice(0, 10) > String(l.departure_at || "").slice(0, 10) && !l.group_id ? 2 : 1))));
+  const local = (c) => norm(c.base_city) && leads.some((l) => norm(l.city) && (norm(l.city).includes(norm(c.base_city)) || norm(c.base_city).includes(norm(l.city))));
+  const waiting = crew.filter((c) => !local(c) && (trips[c.id] || 0) < 2).length;
+  const stays = all.filter((l) => l.mode === "stay" && combo.includes(l.lead_id) && leads.some((x) => norm(x.city) && (norm(l.to_city || l.from_city).includes(norm(x.city)) || norm(x.city).includes(norm(l.to_city || l.from_city) || "\u0000"))));
+  const b = own.filter((l) => l.done).length;
+  return { legs, tickets: own.length, booked: b, all: own.length > 0 && b === own.length && waiting === 0, waiting, stayBooked: stays.length > 0 && stays.every(done), stay: stays[0] ? stays[0].preferred_service || "" : "" };
+}
+const journeys = (n) => `${n} journey${n === 1 ? "" : "s"}`;
+// One line for the client, or "" when there's nothing in the schedule yet.
+const travelLine = (t) => (!t.tickets ? "" : t.all ? `All tickets are booked (${journeys(t.tickets)}).` : `${t.booked} of ${journeys(t.tickets)} booked so far${t.booked === t.tickets ? "; some of the team's travel is still to be added" : ""}.`);
+// The schedule as the client sees it: routes, dates, times and whether each is booked. No names, IDs, PNRs or tickets —
+// those go only through the travel details we choose to send.
+const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")} — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</b><span style="white-space:nowrap;color:${l.done ? "#1C7A80" : "#A6432B"}"><b>${l.done ? "✓ Booked" : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b></span></div>
+  ${l.departure_at || l.departure_time ? `<div class="m">Depart: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : `<div class="m">Date to be confirmed</div>`}${l.arrival_time ? `<div class="m">Arrive: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}
+  ${l.preferred_service && l.theirs && !l.done ? `<div class="m">Please book: <b>${escHtml(l.preferred_service)}</b>${l.travel_class ? " · " + escHtml(l.travel_class) : ""}</div>` : ""}
+  <div class="m">${l.people ? `${l.people} ${l.people === 1 ? "person" : "people"}` : "Travellers to be confirmed"}${!l.theirs ? ` · ${l.byTol ? "booked by Team Together, Out Loud" : "arranged separately, no need to book"}` : ""}</div></div>`).join("");
 async function tripPartsHtml(s) {
   const tok = encodeURIComponent(s.token);
   const allIds = JSON.parse(s.team_ids || "[]");
@@ -7145,7 +7189,7 @@ async function tripPartsHtml(s) {
   const trav = await loadTravellers(combo, allIds);
   const ticketDocs = s.include_tickets ? (await pool.query("SELECT id, original_name, mime_type, travel_leg_id FROM documents WHERE travel_leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)) ORDER BY uploaded_at ASC", [combo])).rows : [];
   const [legs, members] = await Promise.all([
-    pool.query("SELECT id, lead_id, booked_by, mode, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
+    pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
     pool.query("SELECT travel_leg_members.leg_id, team.id AS team_id, team.name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
   ]);
   legs.rows = orderLegs(legs.rows.filter((l) => l.mode !== "stay"));
@@ -7153,9 +7197,9 @@ async function tripPartsHtml(s) {
   const legCards = legs.rows.map((l) => {
     const who = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name);
     if (who.length === 0) return "";
-    return `<div class="c"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")}</b> — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}
-      ${notYours(l) ? `<div class="m" style="color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : ""}
-      ${!notYours(l) && l.preferred_service ? `<div class="m">Please book: <b>${escHtml(l.preferred_service)}</b></div>` : ""}${!notYours(l) && l.travel_class ? `<div class="m">Class: ${escHtml(l.travel_class)}</div>` : ""}${notYours(l) ? "" : l.food_included === "included" ? `<div class="m">Food: included</div>` : l.food_included === "not_included" ? `<div class="m">Food: not included</div>` : ""}
+    return `<div class="c"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")}</b> — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}${["booked", "self_arranged"].includes(l.status) ? ` <b style="color:#1C7A80">✓ Booked</b>` : ""}
+      ${notYours(l) && !["booked", "self_arranged"].includes(l.status) ? `<div class="m" style="color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : ""}
+      ${!notYours(l) && l.preferred_service ? `<div class="m">${["booked", "self_arranged"].includes(l.status) ? "Booked" : "Please book"}: <b>${escHtml(l.preferred_service)}</b></div>` : ""}${!notYours(l) && l.travel_class ? `<div class="m">Class: ${escHtml(l.travel_class)}</div>` : ""}${notYours(l) ? "" : l.food_included === "included" ? `<div class="m">Food: included</div>` : l.food_included === "not_included" ? `<div class="m">Food: not included</div>` : ""}
       ${l.departure_at || l.departure_time ? `<div class="m">Depart: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : ""}${l.arrival_time ? `<div class="m">Arrive: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}${l.arrival_at ? `<div class="m">Return: ${escHtml(fmtWall(String(l.arrival_at).slice(0, 10)))}</div>` : ""}
       <div style="margin-top:6px">Travelling: ${who.map(escHtml).join(", ")}</div>
       ${ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("")}</div>`;
