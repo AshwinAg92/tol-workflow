@@ -1033,6 +1033,9 @@ async function setup() {
     amount INTEGER NOT NULL,
     PRIMARY KEY (payout_id, expense_id)
   )`);
+  // Paid more than was owed: what's left of that payment as an advance (extra), and how much extra it started with.
+  await pool.query(`ALTER TABLE team_payouts ADD COLUMN IF NOT EXISTS extra INTEGER NOT NULL DEFAULT 0`);
+  await pool.query(`ALTER TABLE team_payouts ADD COLUMN IF NOT EXISTS extra_total INTEGER NOT NULL DEFAULT 0`);
   // A cost billed to the client: the client's reimbursement-due row points back at the expense it covers.
   await pool.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS expense_id TEXT REFERENCES expenses(id) ON DELETE SET NULL`);
   {

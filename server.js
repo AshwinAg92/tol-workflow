@@ -36,7 +36,7 @@ const XLSX = require("xlsx");
 const { v4: uuid } = require("uuid");
 const { pool, ready } = require("./db");
 const { buildFullBackup } = require("./backup-core");
-const { STAGES, PACKAGES, ADDONS, PRICING, TEAM, EXPERIENCES, OCCASIONS, GUEST_RANGES, HOW_HEARD } = require("./config");
+const { STAGE_INTRO_DEFAULT, STAGE_INTRO_SHRADDHANJALI_DEFAULT, STAGES, PACKAGES, ADDONS, PRICING, TEAM, EXPERIENCES, OCCASIONS, GUEST_RANGES, HOW_HEARD } = require("./config");
 
 // ---------- Auth ----------
 // Simple signed-cookie sessions (no extra session-store dependency needed).
@@ -563,7 +563,7 @@ app.get("/api/feed/money", async (req, res) => {
       WHERE p.status = 'received' AND COALESCE(p.payment_mode, '') NOT IN ('Travel fare adjustment', 'Adjusted against fee')
       ORDER BY p.payment_date`)).rows;
     const outRows = (await pool.query(`
-      SELECT e.id, COALESCE(e.payment_date, LEFT(e.created_at, 10)) AS date, e.amount, e.category, e.head, e.paid, e.paid_amount,
+      SELECT e.id, e.team_id, e.withheld_by, COALESCE(e.payment_date, LEFT(e.created_at, 10)) AS date, e.amount, e.category, e.head, e.paid, e.paid_amount,
              l.id AS event_id, l.name AS event_name, l.date AS event_date, l.city
       FROM expenses e LEFT JOIN leads l ON l.id = e.lead_id
       LEFT JOIN shared_travel_costs s ON s.id = e.shared_cost_id
@@ -586,6 +586,14 @@ app.get("/api/feed/money", async (req, res) => {
     const partsBy = {};
     parts.forEach((x) => (partsBy[x.expense_id] ||= []).push(x));
     const outflowRows = [], owedRows = [];
+    // Paid beyond what was owed: cash out on its day, and that much less still to pay that artist (earliest event first).
+    const advRows = (await pool.query(`SELECT p.id, p.team_id, p.extra, p.paid_on, t.name FROM team_payouts p JOIN team t ON t.id = p.team_id WHERE p.extra > 0 AND NOT (p.team_id = ANY($1::text[]))`, [founders])).rows;
+    const advLeft = {};
+    advRows.forEach((p) => {
+      advLeft[p.team_id] = (advLeft[p.team_id] || 0) + Number(p.extra);
+      outflowRows.push({ id: `adv:${p.id}`, date: p.paid_on, amount: Number(p.extra), category: "artist_fee", head: `Advance — ${p.name}`, event_id: null, event_name: null, event_date: null, city: null });
+    });
+    outRows.sort((a, b) => String(a.event_date || "").localeCompare(String(b.event_date || "")));
     for (const r of outRows) {
       const amt = Number(r.amount) || 0;
       const paidAmt = Number(r.paid) === 1 ? amt : Math.min(amt, Number(r.paid_amount) || 0);
@@ -593,7 +601,10 @@ app.get("/api/feed/money", async (req, res) => {
       let fromParts = 0;
       ps.forEach((x, i) => { fromParts += Number(x.amount); outflowRows.push({ ...r, id: ps.length === 1 && Number(x.amount) === amt ? r.id : `${r.id}:${i}`, date: x.paid_on, amount: Number(x.amount) }); });
       if (paidAmt - fromParts > 0) outflowRows.push({ ...r, amount: paidAmt - fromParts });
-      if (amt - paidAmt > 0) owedRows.push({ ...r, id: paidAmt > 0 ? `${r.id}:left` : r.id, amount: amt - paidAmt });
+      if (r.withheld_by) continue; // held back for a check-in: not owed
+      const fromAdv = r.team_id && ["artist_fee", "reimbursement"].includes(r.category) ? Math.min(amt - paidAmt, advLeft[r.team_id] || 0) : 0;
+      if (fromAdv > 0) advLeft[r.team_id] -= fromAdv;
+      if (amt - paidAmt - fromAdv > 0) owedRows.push({ ...r, id: paidAmt > 0 ? `${r.id}:left` : r.id, amount: amt - paidAmt - fromAdv });
     }
     const costsDue = {};
     owedRows.filter((r) => r.event_id).forEach((r) => { costsDue[r.event_id] = (costsDue[r.event_id] || 0) + (Number(r.amount) || 0); });
@@ -627,8 +638,8 @@ app.get("/api/feed/money", async (req, res) => {
     res.json({
       generatedAt: new Date().toISOString(),
       inflows: inflows.map(shape),
-      outflows: outflowRows.map(({ paid, paid_amount, ...r }) => shape(r)),
-      owed: owedRows.map(({ paid, paid_amount, ...r }) => shape(r)),
+      outflows: outflowRows.map(({ paid, paid_amount, team_id, withheld_by, ...r }) => shape(r)).sort((a, b) => String(a.date).localeCompare(String(b.date))),
+      owed: owedRows.map(({ paid, paid_amount, team_id, withheld_by, ...r }) => shape(r)),
       receivables,
     });
   } catch (err) {
@@ -4941,6 +4952,11 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
   // A paid amount can be corrected (the record only — no money moves); a Team Pay payment's
   // total follows its items. Unpaying one, though, means undoing that payout as a whole.
   const correctingPaid = exp.paid && amount !== undefined && Number(amount) !== Number(exp.amount);
+  if (correctingPaid && exp.payout_id) {
+    const last = (await pool.query("SELECT amount FROM team_payout_items WHERE payout_id = $1 AND expense_id = $2", [exp.payout_id, exp.id])).rows[0];
+    if (last && Number(last.amount) + Number(amount) - Number(exp.amount) < 0) return res.status(400).json({ error: "Earlier part payments come to more than that. Undo those payments instead." });
+  }
+  if (exp.withheld_by && paid) return res.status(400).json({ error: "This reimbursement is withheld for a check-in. Waive the penalty in the Travel plan first." });
   if (correctingPaid && !(Number(amount) > 0)) return res.status(400).json({ error: "Enter the amount that was actually paid." });
   if (exp.payout_id && paid !== undefined && !paid) {
     return res.status(400).json({ error: "This was paid through Team Pay. Undo that payment there instead." });
@@ -4969,8 +4985,14 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
   if (billToClient === false) await unbillExpense(exp.id);
   if (correctingPaid) {
     if (exp.payout_id) {
-      await pool.query("UPDATE team_payout_items SET amount = $1 WHERE payout_id = $2 AND expense_id = $3", [newAmount, exp.payout_id, exp.id]);
-      await pool.query("UPDATE team_payouts SET amount = (SELECT COALESCE(SUM(amount), 0) FROM team_payout_items WHERE payout_id = $1) WHERE id = $1", [exp.payout_id]);
+      // Only the last payment's share changes; earlier part payments stay as they were paid.
+      const diff = newAmount - Number(exp.amount);
+      await pool.query("UPDATE team_payout_items SET amount = amount + $1 WHERE payout_id = $2 AND expense_id = $3", [diff, exp.payout_id, exp.id]);
+      const pay = (await pool.query("SELECT extra, extra_total FROM team_payouts WHERE id = $1", [exp.payout_id])).rows[0];
+      // A payment that included extra: the money sent doesn't change, the advance does (as far as it goes).
+      const fromExtra = pay && Number(pay.extra_total) > 0 ? Math.min(diff, Number(pay.extra)) : 0;
+      await pool.query("UPDATE team_payouts SET amount = amount + $1, extra = extra - $2 WHERE id = $3", [diff - fromExtra, fromExtra, exp.payout_id]);
+      await applyAdvances(exp.team_id);
     }
     logActivity(req, `Corrected a paid amount: ${exp.head} ₹${Number(exp.amount).toLocaleString("en-IN")} → ₹${Number(amount).toLocaleString("en-IN")}`, exp.lead_id);
   }
@@ -5123,7 +5145,44 @@ app.delete("/api/reimbursements/:id", requireAuth, requireSection("accounts"), r
 const TEAM_PAY_MODES = ["UPI", "Cash", "Bank transfer"];
 const isDayString = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) && !isNaN(new Date(s + "T00:00:00Z"));
 
+// Money paid beyond what was owed stays with the payment it came from (team_payouts.extra) and clears the artist's
+// next dues by itself: fees once the event is played, reimbursements once approved. So an artist either has dues or an
+// advance, never both. Pass onlyIds to use the advance on particular items (e.g. an upcoming fee being paid early).
+async function drawAdvance(client, teamId, onlyIds) {
+  const pays = (await client.query("SELECT id, extra, paid_on, mode FROM team_payouts WHERE team_id = $1 AND extra > 0 ORDER BY paid_on ASC, created_at ASC FOR UPDATE", [teamId])).rows;
+  if (!pays.length) return;
+  const items = (await client.query(`SELECT e.id, e.amount, e.paid_amount FROM expenses e LEFT JOIN leads l ON l.id = e.lead_id
+    WHERE e.team_id = $1 AND e.approved = 1 AND e.paid = 0 AND e.withheld_by IS NULL AND e.category IN ('artist_fee', 'reimbursement')
+      AND (l.id IS NULL OR l.stage <> 'Cancelled')
+      AND (${onlyIds ? "e.id = ANY($2::text[])" : "e.category = 'reimbursement' OR l.date IS NULL OR l.date < $2 OR l.stage = 'Completed'"})
+    ORDER BY (e.category = 'artist_fee'), l.date ASC NULLS LAST, e.created_at ASC FOR UPDATE OF e`, [teamId, onlyIds || todayIST()])).rows;
+  for (const e of items) {
+    let left = Number(e.amount) - Number(e.paid_amount || 0);
+    for (const p of pays) {
+      const take = Math.min(left, Number(p.extra));
+      if (take <= 0) continue;
+      left -= take; p.extra = Number(p.extra) - take;
+      await client.query("UPDATE team_payouts SET extra = extra - $1 WHERE id = $2", [take, p.id]);
+      await client.query(`INSERT INTO team_payout_items (payout_id, expense_id, amount) VALUES ($1,$2,$3)
+        ON CONFLICT (payout_id, expense_id) DO UPDATE SET amount = team_payout_items.amount + EXCLUDED.amount`, [p.id, e.id, take]);
+      await client.query(`UPDATE expenses SET paid_amount = paid_amount + $1, payout_id = $2, paid = CASE WHEN $3::boolean THEN 1 ELSE 0 END,
+        payment_date = CASE WHEN $3::boolean THEN $4 ELSE payment_date END, payment_mode = CASE WHEN $3::boolean THEN $5 ELSE payment_mode END WHERE id = $6`, [take, p.id, left <= 0, p.paid_on, p.mode, e.id]);
+    }
+  }
+}
+async function applyAdvances(teamId) {
+  const ids = (await pool.query("SELECT DISTINCT team_id FROM team_payouts WHERE extra > 0 AND ($1::text IS NULL OR team_id = $1)", [teamId || null])).rows.map((r) => r.team_id);
+  for (const id of ids) {
+    const client = await pool.connect();
+    try { await client.query("BEGIN"); await drawAdvance(client, id); await client.query("COMMIT"); }
+    catch (err) { await client.query("ROLLBACK").catch(() => {}); console.error("Applying an artist's advance failed:", err.message); }
+    finally { client.release(); }
+  }
+}
+const advanceOf = async (teamId) => (await pool.query("SELECT COALESCE(SUM(extra), 0)::int AS n FROM team_payouts WHERE team_id = $1", [teamId])).rows[0].n;
+
 app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  await applyAdvances();
   const today = todayIST();
   const founders = new Set((await pool.query("SELECT team_id FROM users WHERE access_level = 'admin' AND team_id IS NOT NULL")).rows.map((r) => r.team_id));
   const [members, rows, payouts, missing, history, pendingApprovals] = await Promise.all([
@@ -5159,7 +5218,7 @@ app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, 
   const artists = {};
   const artistOf = (teamId) => (artists[teamId] ||= {
     id: teamId, name: byId[teamId]?.name || "Unknown", phone: byId[teamId]?.phone || "", kind: byId[teamId]?.kind || "",
-    owedNow: 0, upcoming: 0, paidTotal: 0, items: [], payouts: [],
+    owedNow: 0, advance: 0, upcoming: 0, paidTotal: 0, items: [], payouts: [],
   });
   for (const r of rows) {
     const due = r.category === "reimbursement" || !r.date || r.date < today || r.stage === "Completed";
@@ -5179,7 +5238,9 @@ app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, 
   const played = (await pool.query(`SELECT ea.team_id, l.id, l.name, l.date FROM event_assignments ea JOIN leads l ON l.id = ea.lead_id
     WHERE ea.status <> 'declined' AND l.stage IN ('Confirmed', 'Completed') AND l.date <= $1 ORDER BY l.date DESC`, [today])).rows;
   for (const e of played) if (artists[e.team_id]) (artists[e.team_id].events ||= []).push({ leadId: e.id, name: e.name, date: e.date });
-  for (const p of payouts) artistOf(p.team_id).payouts.push({ id: p.id, amount: Number(p.amount), paidOn: p.paid_on, mode: p.mode, reference: p.reference, note: p.note, createdBy: p.created_by, covers: (p.covers || []).map((c) => ({ expenseId: c.expenseId, amount: Number(c.amount) })) });
+  // An advance pulls the balance below zero: owedNow is negative by what the artist is holding.
+  for (const p of payouts) { const a = artistOf(p.team_id), x = Number(p.extra || 0); a.advance += x; a.owedNow -= x; a.paidTotal += x; }
+  for (const p of payouts) artistOf(p.team_id).payouts.push({ id: p.id, extra: Number(p.extra || 0), extraTotal: Number(p.extra_total || 0), amount: Number(p.amount), paidOn: p.paid_on, mode: p.mode, reference: p.reference, note: p.note, createdBy: p.created_by, covers: (p.covers || []).map((c) => ({ expenseId: c.expenseId, amount: Number(c.amount) })) });
   const needsFee = missing.filter((r) => !founders.has(r.team_id)).map((r) => ({
     leadId: r.lead_id, teamId: r.team_id, artist: byId[r.team_id]?.name || "Unknown", leadName: r.lead_name, place: placeOf(r),
     date: r.date, eventType: r.event_type, suggested: suggestedFee(r.team_id, r.date, r.city),
@@ -5228,23 +5289,28 @@ app.post("/api/team-pay/fees", requireAuth, requireSection("accounts"), requireA
 app.post("/api/team-pay/payouts", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const { teamId } = req.body;
   let ids = [...new Set(Array.isArray(req.body.expenseIds) ? req.body.expenseIds.map(String) : [])];
-  if (!ids.length) ids = (await pool.query("SELECT id FROM expenses WHERE team_id = $1 AND approved = 1 AND paid = 0 AND withheld_by IS NULL AND category IN ('artist_fee', 'reimbursement')", [teamId])).rows.map((r) => r.id);
+  // No list at all = everything owed; an empty list = nothing ticked, so the whole amount is extra.
+  if (!Array.isArray(req.body.expenseIds)) ids = (await pool.query("SELECT id FROM expenses WHERE team_id = $1 AND approved = 1 AND paid = 0 AND withheld_by IS NULL AND category IN ('artist_fee', 'reimbursement')", [teamId])).rows.map((r) => r.id);
   const paidOn = String(req.body.paidOn || todayIST());
   const mode = TEAM_PAY_MODES.includes(req.body.mode) ? req.body.mode : null;
   const reference = cleanText(req.body.reference, 80);
   const note = cleanText(req.body.note, 300);
-  if (!ids.length || ids.length > 200) return res.status(400).json({ error: "Pick at least one item to pay." });
+  const typed = !(req.body.amount === undefined || req.body.amount === null || req.body.amount === "");
+  if (ids.length > 200 || (!ids.length && !typed)) return res.status(400).json({ error: "Pick at least one item to pay." });
   if (!mode) return res.status(400).json({ error: "Choose how it was paid." });
   if (!isDayString(paidOn) || paidOn > todayIST()) return res.status(400).json({ error: "Pick the date it was paid (today or earlier)." });
   const member = (await pool.query("SELECT id, name FROM team WHERE id = $1", [teamId])).rows[0];
   if (!member) return res.status(404).json({ error: "Artist not found" });
   const client = await pool.connect();
-  let payoutId, total, items;
+  let payoutId, total, items, extra = 0;
   try {
     await client.query("BEGIN");
+    // Unpaid before any advance is used, so an item the advance clears isn't mistaken for one already paid.
+    const open = new Set(ids.length ? (await client.query("SELECT id FROM expenses WHERE id = ANY($1::text[]) AND paid = 0 FOR UPDATE", [ids])).rows.map((r) => r.id) : []);
+    if (ids.length) await drawAdvance(client, teamId, ids); // an advance they already hold goes first
     items = (await client.query(`SELECT e.id, e.amount, e.paid_amount, e.team_id, e.paid, e.approved, e.category, e.lead_id, e.created_at, e.withheld_by, l.venue, l.city, l.date
       FROM expenses e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.id = ANY($1::text[]) FOR UPDATE OF e`, [ids])).rows;
-    const bad = items.length !== ids.length || items.some((e) => e.team_id !== teamId || e.paid || !e.approved || e.withheld_by || !["artist_fee", "reimbursement"].includes(e.category));
+    const bad = items.length !== ids.length || items.some((e) => e.team_id !== teamId || !open.has(e.id) || !e.approved || e.withheld_by || !["artist_fee", "reimbursement"].includes(e.category));
     if (bad) {
       await client.query("ROLLBACK");
       return res.status(409).json({ error: "Some of these were already paid or changed. Refresh and try again." });
@@ -5253,13 +5319,15 @@ app.post("/api/team-pay/payouts", requireAuth, requireSection("accounts"), requi
     const owed = items.reduce((s, e) => s + leftOf(e), 0);
     const want = req.body.amount === undefined || req.body.amount === null || req.body.amount === "" ? owed : Math.round(Number(req.body.amount));
     if (!(want > 0)) { await client.query("ROLLBACK"); return res.status(400).json({ error: "Enter the amount you're paying." }); }
-    if (want > owed) { await client.query("ROLLBACK"); return res.status(400).json({ error: `That's more than what's owed (₹${owed.toLocaleString("en-IN")}).` }); }
+    if (want > 10000000) { await client.query("ROLLBACK"); return res.status(400).json({ error: "That amount looks too large." }); }
+    if (want > owed && !req.body.allowExtra) { await client.query("ROLLBACK"); return res.status(400).json({ error: `That's more than what's owed (₹${owed.toLocaleString("en-IN")}).` }); }
     const order = { reimbursement: 0, artist_fee: 1 };
     items.sort((x, y) => (order[x.category] - order[y.category]) || String(x.date || "9999").localeCompare(String(y.date || "9999")) || String(x.created_at).localeCompare(String(y.created_at)));
+    extra = Math.max(0, want - owed);
     total = want;
     payoutId = uuid();
-    await client.query("INSERT INTO team_payouts (id, team_id, amount, paid_on, mode, reference, note, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-      [payoutId, teamId, total, paidOn, mode, reference, note, await actorName(req.user), new Date().toISOString()]);
+    await client.query("INSERT INTO team_payouts (id, team_id, amount, paid_on, mode, reference, note, created_by, created_at, extra, extra_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)",
+      [payoutId, teamId, total, paidOn, mode, reference, note, await actorName(req.user), new Date().toISOString(), extra]);
     let rest = want;
     const covered = [];
     for (const e of items) {
@@ -5275,6 +5343,7 @@ app.post("/api/team-pay/payouts", requireAuth, requireSection("accounts"), requi
       covered.push(e);
     }
     items = covered;
+    if (extra) await drawAdvance(client, teamId); // the extra clears anything else already due first
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -5282,10 +5351,11 @@ app.post("/api/team-pay/payouts", requireAuth, requireSection("accounts"), requi
     return res.status(500).json({ error: "Couldn't record the payment. Nothing was changed — please try again." });
   } finally { client.release(); }
   const stillOwed = (await pool.query("SELECT COALESCE(SUM(amount - paid_amount), 0)::int AS n FROM expenses WHERE team_id = $1 AND approved = 1 AND paid = 0 AND category IN ('artist_fee', 'reimbursement')", [teamId])).rows[0].n;
-  res.status(201).json({ id: payoutId, amount: total, count: items.length, stillOwed });
+  const advance = await advanceOf(teamId);
+  res.status(201).json({ id: payoutId, amount: total, count: items.length, stillOwed, extra, advance });
   const places = [...new Set(items.filter((e) => e.lead_id).map((e) => placeOf(e)))];
-  await addTeamNotification(teamId, `Payment sent: ₹${total.toLocaleString("en-IN")} by ${mode}${reference ? ` (ref ${reference})` : ""} for ${places.length ? places.slice(0, 3).join("; ") + (places.length > 3 ? ` and ${places.length - 3} more` : "") : "your reimbursement"}.`).catch(() => {});
-  logActivity(req, `Paid ${member.name} ₹${total.toLocaleString("en-IN")} by ${mode} for ${items.length} item${items.length > 1 ? "s" : ""}`, null);
+  await addTeamNotification(teamId, `Payment sent: ₹${total.toLocaleString("en-IN")} by ${mode}${reference ? ` (ref ${reference})` : ""} for ${places.length ? places.slice(0, 3).join("; ") + (places.length > 3 ? ` and ${places.length - 3} more` : "") : items.length ? "your reimbursement" : "an advance"}.${advance ? ` ₹${advance.toLocaleString("en-IN")} is an advance, adjusted against your next dues.` : ""}`).catch(() => {});
+  logActivity(req, `Paid ${member.name} ₹${total.toLocaleString("en-IN")} by ${mode} for ${items.length} item${items.length === 1 ? "" : "s"}${extra ? ` (₹${extra.toLocaleString("en-IN")} extra)` : ""}`, null);
 });
 
 // Undo a payout: everything it covered goes back to unpaid.
@@ -5310,6 +5380,7 @@ app.delete("/api/team-pay/payouts/:id", requireAuth, requireSection("accounts"),
     console.error("Team Pay undo failed:", err.message);
     return res.status(500).json({ error: "Couldn't undo the payment. Nothing was changed — please try again." });
   } finally { client.release(); }
+  await applyAdvances(p.team_id); // another payment's advance may cover what's owed again
   res.status(204).end();
   logActivity(req, `Undid a payment to ${p.name}: ₹${Number(p.amount).toLocaleString("en-IN")} (${p.paid_on})`, null);
 });
@@ -5935,7 +6006,7 @@ app.post("/event/:token/details", async (req, res) => {
   const cName = txt(req.body.contactName, 80), cPhone = txt(req.body.contactPhone, 30);
   // Blank boxes never wipe what we already have; only what the client actually wrote is saved.
   const sets = [], vals = [], changed = [];
-  const put = (col, v, label) => { if (v && v !== (lead[col] || "")) { vals.push(v); sets.push(`${col} = $${vals.length}`); changed.push(label); } };
+  const put = (col, v, label) => { if (v && v !== (lead[col] || "")) { vals.push(v); sets.push(`${col} = $${vals.length}`); if (!changed.includes(label)) changed.push(label); } };
   // A combo: the venue goes on every date; each date has its own times.
   const others = (await pool.query("SELECT id, date, venue, event_time, soundcheck_time, contacts, food_notes, sound_manager_name, sound_manager_phone, coordinator_name, coordinator_phone FROM leads WHERE id = ANY($1) AND id <> $2 AND stage <> 'Cancelled'", [await comboLeadIds(s.lead_id), s.lead_id])).rows;
   const logi = cleanLogistics(req.body.logistics), food = txt(req.body.food, 600);
@@ -6035,6 +6106,9 @@ app.get("/event/:token", async (req, res) => {
       <div style="margin-top:12px"><button class="btn" id="cpSave" type="button">Save details</button> <span class="m" id="cpMsg"></span></div>
     </form>
     ${rider || riderPdf || drumsLine ? `<h2>${rider || riderPdf ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderPdf ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(riderPdf.id)}/file" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderPdf ? 14 : 0}px">${riderPdf ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
+    <h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
+      <div style="margin-top:10px;white-space:pre-wrap">${escHtml(await stageIntroText(lead.event_type))}</div>
+      <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>
     ${parts ? `<h2>Team travelling (${parts.people})</h2>${parts.idCards}<h2>Travel plan</h2>${parts.legCards || `<div class="c m">Travel plan will be shared shortly.</div>`}` : ""}
     ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Messages &amp; files", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
 <script>
@@ -6681,6 +6755,8 @@ async function buildArtistPortal(p) {
 // An artist's money with us: what's owed now, coming up and received (part payments counted), each item,
 // and every payment we've made with what it covered. Places only — never a client's name.
 async function artistMoney(teamId) {
+  await applyAdvances(teamId);
+  const advance = await advanceOf(teamId);
   const today = todayIST(), month = today.slice(0, 7);
   const rows = (await pool.query(`SELECT e.id, e.category, e.head, e.amount, e.paid, e.paid_amount, e.payment_date, e.payment_mode, e.payout_id, e.notes, e.member_received,
       l.id AS lead_id, l.date, l.venue, l.city, l.stage
@@ -6702,10 +6778,10 @@ async function artistMoney(teamId) {
   const byHand = items.filter((i) => i.paid && !covered.has(i.id)).map((i) => ({ id: "hand-" + i.id, amount: i.amount, paidOn: i.paymentDate, mode: i.mode, reference: null, covers: [{ expenseId: i.id, amount: i.amount }], byHand: true }));
   const history = [...payouts, ...byHand].sort((a, b) => String(b.paidOn || "").localeCompare(String(a.paidOn || "")));
   return {
-    items, history,
-    owedNow: items.filter((i) => i.due).reduce((s, i) => s + i.left, 0),
+    items, history, advance,
+    owedNow: items.filter((i) => i.due).reduce((s, i) => s + i.left, 0) - advance,
     upcoming: items.filter((i) => !i.due).reduce((s, i) => s + i.left, 0),
-    received: items.reduce((s, i) => s + i.paidAmount, 0),
+    received: items.reduce((s, i) => s + i.paidAmount, 0) + advance,
     receivedThisMonth: history.filter((h) => String(h.paidOn || "").startsWith(month)).reduce((s, h) => s + h.amount, 0),
   };
 }
@@ -7207,6 +7283,25 @@ app.get("/card/:token", async (req, res) => {
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${img}">
 <style>body{margin:0;background:#FBF6EC;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}body{flex-direction:column;gap:14px;font-family:Georgia,serif}img{max-width:100%;max-height:84vh;border-radius:14px;box-shadow:0 8px 30px rgba(60,40,20,.18)}.f{font-size:14px;color:#7a5a3a}.f a{color:#C1602B;text-decoration:none;margin:0 6px}</style></head>
 <body><img src="${host}/card/${t}/portrait.png" alt="${escHtml(row.title)}"><div class="f"><a href="https://www.instagram.com/togetheroutloudclub">Instagram</a>·<a href="https://www.togetheroutloud.in">togetheroutloud.in</a></div></body></html>`);
+});
+
+// ---------- Stage introduction ----------
+// What the host or emcee announces before we come on stage. No client details on it, so one link per experience.
+async function stageIntroText(eventType) {
+  const memorial = eventType === "shraddhanjali";
+  const row = (await pool.query("SELECT template FROM message_templates WHERE key = $1", [memorial ? "stage_intro_shraddhanjali" : "stage_intro"])).rows[0];
+  const experience = eventType === "jam_pheras_both" ? "Bhajan Jamming and Musical Pheras" : (PACKAGES.find((p) => p.id === eventType)?.name || "a live musical experience");
+  return ((row && row.template) || (memorial ? STAGE_INTRO_SHRADDHANJALI_DEFAULT : STAGE_INTRO_DEFAULT)).replace(/\{experience\}/g, () => experience);
+}
+app.get(["/stage-intro", "/stage-intro/:type"], async (req, res) => {
+  const text = await stageIntroText(String(req.params.type || ""));
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Stage introduction — Together, Out Loud</title>
+<style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:22px 18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 6px}.m{color:#7A6A58;font-size:14px}.t{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:18px;margin:16px 0;font-size:21px;line-height:1.55;white-space:pre-wrap}button{background:#C1602B;color:#fff;border:0;border-radius:10px;padding:11px 18px;font:inherit;font-size:16px;margin-right:8px;cursor:pointer}@media print{button,.m{display:none}body{background:#fff}.t{border:0;padding:0}}</style></head>
+<body><div class="w"><h1>Stage introduction — Together, Out Loud</h1><div class="m">Please have your host or emcee read this aloud just before we come on stage.</div>
+<div class="t" id="t">${escHtml(text)}</div><button id="c">Copy text</button><button id="p">Print</button></div>
+<script>document.getElementById("c").onclick=function(){var b=this;navigator.clipboard.writeText(document.getElementById("t").textContent).then(function(){b.textContent="Copied ✓"},function(){b.textContent="Press and hold the text to copy"})};document.getElementById("p").onclick=function(){window.print()};</script></body></html>`);
 });
 
 // ---------- Dashboard ----------

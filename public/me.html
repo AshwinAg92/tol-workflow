@@ -76,7 +76,7 @@
     const MODE = { flight: "Flight", train: "Train", bus: "Bus", car: "Car", cab: "Cab" };
     const ST = { booked: "Booked", not_booked: "Not booked yet" };
     let data = null, tab = "upcoming", openClaim = null;
-    const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+    const inr = (n) => (Number(n) < 0 ? "−" : "") + "₹" + Math.abs(Number(n || 0)).toLocaleString("en-IN");
     // Check-in times come as ISO; show them in IST, with the date when it isn't today.
     const istWhen = (iso) => { const t = new Date(Date.parse(iso) + 5.5 * 3600e3).toISOString(); const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); return fmt12(t.slice(11, 16)) + (t.slice(0, 10) === today ? "" : ", " + fmtDate(t.slice(0, 10))); };
     function checkinHtml(l) {
@@ -97,7 +97,10 @@
     function ratingLockHtml() {
       const ev = data.ratingsDue[0];
       const nextI = data.upcoming.findIndex((e) => e.status === "accepted");
-      return `<div class="card" style="border:2px solid #C7401E;"><div class="title" style="font-size:18px;">⭐ Rate your team</div>
+      // The trip home from an event already played stays reachable while the page is locked.
+      const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+      const home = data.past.find((e) => e.status === "accepted" && e.travel.some((l) => l.departureAt && l.departureAt >= today));
+      return `${home ? `<details style="margin-bottom:12px;"><summary class="sec">🧳 Your journey home — ${esc(home.place)}</summary>${home.travel.filter((l) => l.departureAt && l.departureAt >= today).map((l) => `<div class="card"><b>${esc(MODE[l.mode] || "Travel")}</b> ${esc(l.from || "?")} → ${esc(l.to || "?")}<div class="muted">${esc(fmtDate(l.departureAt))}${l.departureTime ? ", " + esc(fmt12(l.departureTime)) : ""}${l.ref ? " · Ref " + esc(l.ref) : ""}</div>${l.tickets.map((t) => `<div><a href="/api/public/me/${encodeURIComponent(token)}/ticket/${t.id}" target="_blank" rel="noopener">🎫 ${esc(t.name)}</a></div>`).join("")}${checkinHtml(l)}</div>`).join("")}</details>` : ""}<div class="card" style="border:2px solid #C7401E;"><div class="title" style="font-size:18px;">⭐ Rate your team</div>
         <div class="muted">${esc(ev.place)} · ${esc(fmtDate(ev.date))}. Three quick stars for each person. It's anonymous — no one sees who gave which stars. Your page opens again once you're done${data.ratingsDue.length > 1 ? ` (${data.ratingsDue.length} events to rate)` : ""}.</div></div>
         ${ev.people.map((p) => `<div class="card" data-rp="${esc(p.teamId)}"><div class="title" style="font-size:16px;">${esc(p.name)} <span class="muted" style="font-weight:400;">${esc(p.role)}</span></div>
           ${RK.map(([k, label]) => `<div class="rrow" data-k="${k}"><span>${label}</span><span>${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="rstar" data-n="${n}">★</button>`).join("")}</span></div>`).join("")}
@@ -205,7 +208,7 @@
       const label = (i) => (i.kind === "fee" ? `Fee · ${i.place || "event"}${i.date ? " · " + fmtDate(i.date) : ""}` : `${i.kind === "due" ? "Amount owed" : "Reimbursement"}${i.what ? " · " + i.what : ""}${i.place ? " · " + i.place : ""}`);
       const line = (i) => `<div class="claim"><div><b>${esc(label(i))}</b>${i.paidAmount > 0 ? `<div class="muted">${inr(i.paidAmount)} of ${inr(i.amount)} paid</div>` : ""}</div><b>${inr(i.left)}</b></div>`;
       const owed = m.items.filter((i) => i.due && i.left > 0), later = m.items.filter((i) => !i.due && i.left > 0);
-      return `<div class="card"><div class="muted">Owed to you now</div><div class="title" style="color:${m.owedNow ? "#A6432B" : "#1C7A80"};">${inr(m.owedNow)}</div>
+      return `<div class="card"><div class="muted">${m.owedNow < 0 ? "Balance — paid to you in advance" : "Owed to you now"}</div><div class="title" style="color:${m.owedNow > 0 ? "#A6432B" : "#1C7A80"};">${inr(m.owedNow)}</div>
           <div class="muted" style="margin-top:6px;">Coming up after events: <b>${inr(m.upcoming)}</b> · Received in all: <b>${inr(m.received)}</b></div></div>
         <div class="card"><div class="sec" style="margin-top:0;">Owed to you now</div>${owed.length ? owed.map(line).join("") : `<div class="muted">Nothing owed right now. 🎉</div>`}
           ${later.length ? `<div class="sec">Coming up — after the events</div>${later.map(line).join("")}` : ""}</div>
@@ -217,11 +220,10 @@
       const locked = (data.ratingsDue || []).length > 0;
       const mr = data.myRatings;
       app.innerHTML = `<div class="hello">Hi ${esc(data.name.split(" ")[0])} 👋</div>
-        ${locked ? ratingLockHtml() : ""}${locked ? "" : `
         ${cis.map((c) => `<div class="card" style="border:2px solid #6B4488;"><div class="title" style="font-size:17px;">📸 ${c.state === "upcoming" ? "Check in today" : c.state === "overdue" ? "Check-in overdue" : "Check in now"}</div>
           <div class="muted">${esc(MODE[c.mode] || "Travel")} ${esc(c.from || "")} → ${esc(c.to || "")} · photo of yourself at the station/airport ${c.state === "overdue" ? "was due" : "due"} by <b>${esc(istWhen(c.dueAt))}</b>${c.state === "upcoming" ? " · opens " + esc(istWhen(c.opensAt)) : ""}</div>
           ${c.state === "upcoming" ? "" : `<button class="save" data-ci="${esc(c.legId)}" style="background:#6B4488; color:#fff;">📸 Check in</button>`}</div>`).join("")}
-        ${data.hasLogin ? `<div class="card" style="padding:12px 16px;"><div class="muted">You also have a login for the full app${data.username ? ` (username: <b>${esc(data.username)}</b>)` : ""}.</div><a href="/login" style="display:inline-block; margin-top:8px; padding:10px 16px; border-radius:10px; background:#C7401E; color:#fff; font-weight:700; text-decoration:none;">Log in to the app</a></div>` : ""}
+        ${locked ? ratingLockHtml() : `${data.hasLogin ? `<div class="card" style="padding:12px 16px;"><div class="muted">You also have a login for the full app${data.username ? ` (username: <b>${esc(data.username)}</b>)` : ""}.</div><a href="/login" style="display:inline-block; margin-top:8px; padding:10px 16px; border-radius:10px; background:#C7401E; color:#fff; font-weight:700; text-decoration:none;">Log in to the app</a></div>` : ""}
         <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button><button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button></div>
         ${tab === "money" ? (mr && mr.shown ? `<div class="card"><div class="muted">How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + moneyHtml() : list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`}`}`;
       if (locked) wireRatingLock();

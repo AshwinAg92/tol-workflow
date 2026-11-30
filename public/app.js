@@ -595,7 +595,7 @@ function permissionsChecklistHtml(idPrefix, currentPermissions) {
 }
 
 // ---------- Helpers ----------
-const inr = (n) => (n == null ? "—" : "₹" + Number(n).toLocaleString("en-IN"));
+const inr = (n) => (n == null ? "—" : (Number(n) < 0 ? "−" : "") + "₹" + Math.abs(Number(n)).toLocaleString("en-IN"));
 const fmtDate = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
 
 // Relative "time ago" for the lead follow-up tracker — e.g. "2h ago", "3d ago".
@@ -7621,7 +7621,7 @@ async function openClientPageModal(leadId) {
     root.querySelector("#closeModal").addEventListener("click", close);
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
     root.querySelector("#cpReply").addEventListener("input", (e) => { draft = e.target.value; });
-    const act = async (fn) => { try { await fn(); await refreshLeads(); lead = LEADS.find((l) => l.id === leadId) || lead; await load(); render(); } catch (err) { alert(err.message); } };
+    const act = async (fn) => { try { await fn(); await refreshLeads(); lead = LEADS.find((l) => l.id === leadId) || lead; await load(); render(); return true; } catch (err) { alert(err.message); return false; } };
     root.querySelector("#cpfSave").addEventListener("click", () => {
       const v = (id) => root.querySelector(id).value.trim();
       const name = v("#cpfCName"), phone = v("#cpfCPhone");
@@ -7643,6 +7643,7 @@ async function openClientPageModal(leadId) {
       act(async () => {
         // The venue goes on every date of a combo; each date keeps its own times; contact and requests sit on the main date.
         for (const d of dates) {
+          if (d.id !== leadId && d.stage === "Completed") continue; // a played date is a closed record
           const base = d.id === leadId ? list : contactListOfLead(d);
           await api(`/api/leads/${d.id}`, { method: "PATCH", body: JSON.stringify({
             venue: v("#cpfVenue") || null, eventTime: timeOf("cpf-time", d.id), soundcheckTime: timeOf("cpf-sc", d.id),
@@ -7650,7 +7651,7 @@ async function openClientPageModal(leadId) {
             ...(d.id === leadId ? { clientRequests: v("#cpfReq") || null } : {}),
           }) });
         }
-      }).then(() => { const m = root.querySelector("#cpfMsg"); if (m) m.textContent = "Saved ✓"; });
+      }).then((saved) => { const m = root.querySelector("#cpfMsg"); if (m) m.textContent = saved ? "Saved ✓" : "Not saved"; });
     });
     root.querySelector("#cpCreate")?.addEventListener("click", () => act(() => api(`/api/leads/${leadId}/client-page`, { method: "POST", body: "{}" })));
     root.querySelector("#cpNew")?.addEventListener("click", () => { if (confirm("Make a new link? The old one stops working.")) act(() => api(`/api/leads/${leadId}/client-page`, { method: "POST", body: JSON.stringify({ regenerate: true }) })); });
@@ -10124,7 +10125,8 @@ async function renderTeamPay(main) {
   if (currentTab !== "teampay") return;
   const month = data.today.slice(0, 7);
   const owing = data.artists.filter((a) => a.owedNow > 0);
-  const rest = data.artists.filter((a) => !a.owedNow && (a.upcoming > 0 || a.items.length));
+  const rest = data.artists.filter((a) => a.owedNow <= 0 && (a.upcoming > 0 || a.items.length || a.advance > 0));
+  const advanceTotal = data.artists.reduce((s, a) => s + a.advance, 0);
   const owedTotal = owing.reduce((s, a) => s + a.owedNow, 0);
   const upcomingTotal = data.artists.reduce((s, a) => s + a.upcoming, 0);
   // Money actually sent this month (part payments included), plus anything marked paid by hand outside Team Pay.
@@ -10133,10 +10135,10 @@ async function renderTeamPay(main) {
   const artistRow = (a) => {
     const due = a.items.filter((i) => !i.paid && i.due);
     const oldest = due.map((i) => i.date).filter(Boolean).sort()[0];
-    const meta = a.owedNow
+    const meta = a.owedNow > 0
       ? `${due.length} item${due.length > 1 ? "s" : ""} to pay${oldest ? ` · since ${fmtDate(oldest)}` : ""}${a.upcoming ? ` · ${inr(a.upcoming)} coming up` : ""}`
       : a.upcoming ? `${a.items.filter((i) => !i.paid && !i.due).length} upcoming event${a.items.filter((i) => !i.paid && !i.due).length > 1 ? "s" : ""}` : `${inr(a.paidTotal)} paid so far`;
-    const tag = a.owedNow ? `<span class="today-row-tag today-tone-danger">${inr(a.owedNow)} due</span>`
+    const tag = a.owedNow < 0 ? `<span class="today-row-tag today-tone-warn">${inr(a.owedNow)} balance</span>` : a.owedNow ? `<span class="today-row-tag today-tone-danger">${inr(a.owedNow)} due</span>`
       : a.upcoming ? `<span class="today-row-tag today-tone-warn">${inr(a.upcoming)} later</span>`
       : `<span class="today-row-tag today-tone-ok">Paid up</span>`;
     return `<button class="today-row" data-artist-id="${escH(a.id)}"><span class="today-row-main"><b>${escH(a.name)}</b><span class="muted small">${escH(meta)}</span></span>${tag}</button>`;
@@ -10147,7 +10149,7 @@ async function renderTeamPay(main) {
       <div class="dash-head-actions"><button class="btn-ghost dash-head-btn" id="tpRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div>
     </div>
     <div class="today-stats">
-      <div class="card dash-stat"><div class="muted">Owed now</div><div class="mono big" style="color:${owedTotal ? "var(--danger)" : "var(--success)"};">${inr(owedTotal)}</div><div class="muted small">${owing.length} artist${owing.length === 1 ? "" : "s"}</div></div>
+      <div class="card dash-stat"><div class="muted">Owed now</div><div class="mono big" style="color:${owedTotal ? "var(--danger)" : "var(--success)"};">${inr(owedTotal)}</div><div class="muted small">${owing.length} artist${owing.length === 1 ? "" : "s"}${advanceTotal ? ` · ${inr(advanceTotal)} paid extra to others` : ""}</div></div>
       <div class="card dash-stat"><div class="muted">Coming up</div><div class="mono big">${inr(upcomingTotal)}</div><div class="muted small">events not yet played</div></div>
       <div class="card dash-stat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div></div>
     </div>
@@ -10208,7 +10210,7 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
   const byHand = a.items.filter((i) => i.paid && !i.payoutId && !a.payouts.some((p) => (p.covers || []).some((c) => c.expenseId === i.id)));
   // One list, newest first: Team Pay payments and items marked paid by hand.
   const entries = [
-    ...a.payouts.map((p) => ({ date: p.paidOn, amount: p.amount, how: [p.mode, p.reference ? `ref ${p.reference}` : ""].filter(Boolean).join(" · "), note: p.note, lines: covered(p) })),
+    ...a.payouts.map((p) => ({ date: p.paidOn, amount: p.amount, how: [p.mode, p.reference ? `ref ${p.reference}` : ""].filter(Boolean).join(" · "), note: [p.extra > 0 ? `${inr(p.extra)} extra, held as an advance` : "", p.note].filter(Boolean).join(" · "), lines: covered(p) })),
     ...byHand.map((i) => ({ date: i.paymentDate, amount: i.amount, how: [i.mode, "marked paid by hand"].filter(Boolean).join(" · "), lines: [{ i, amount: i.amount }] })),
   ].sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")));
   const years = {};
@@ -10221,7 +10223,7 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
         <div class="modal-body">
           <div class="dash-stats" style="grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px;">
             <div class="card summary-card summary-card-compact"><div class="muted">Paid so far</div><div class="mono big" style="color:var(--success);">${inr(a.paidTotal)}</div></div>
-            <div class="card summary-card summary-card-compact"><div class="muted">Owed now</div><div class="mono big" style="color:${a.owedNow ? "var(--danger)" : "inherit"};">${inr(a.owedNow)}</div></div>
+            <div class="card summary-card summary-card-compact"><div class="muted">${a.owedNow < 0 ? "Balance" : "Owed now"}</div><div class="mono big" style="color:${a.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(a.owedNow)}</div></div>
             <div class="card summary-card summary-card-compact"><div class="muted">Coming up</div><div class="mono big">${inr(a.upcoming)}</div></div>
           </div>
           ${Object.keys(years).length > 1 ? `<p class="muted small" style="margin:0 0 10px;">${Object.entries(years).sort((x, y) => y[0].localeCompare(x[0])).map(([y, t]) => `${y}: ${inr(t)}`).join(" · ")}</p>` : ""}
@@ -10231,7 +10233,7 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
               <div class="muted small">${e.lines.map(({ i, amount }) => escH(teamPayItemLabel(i).title) + (amount < i.amount ? ` — ${inr(amount)} of ${inr(i.amount)}` : "")).join("; ")}${e.note ? ` · ${escH(e.note)}` : ""}</div>
             </div>`).join("") : `<p class="muted small">No payments to ${escH(a.name.split(" ")[0])} yet.</p>`}
           <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-            ${a.owedNow || a.upcoming ? `<button class="btn-primary" id="phPay">💸 Pay ${escH(a.name.split(" ")[0])}</button>` : ""}
+            ${data.artists.some((x) => x.id === teamId) ? `<button class="btn-primary" id="phPay">💸 Pay ${escH(a.name.split(" ")[0])}</button>` : ""}
           </div>
         </div>
       </div>
@@ -10298,13 +10300,13 @@ function openArtistPayModal(artist, data, opts = {}) {
             <input id="tpDueWhat" maxlength="200" placeholder="What's it for? e.g. Dues from the March event" style="margin-top:6px;" />
             <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-primary" id="tpDueSave" style="font-size:12.5px; padding:5px 12px;">Add</button><button class="btn-ghost" id="tpDueCancel" style="font-size:12.5px; padding:5px 12px;">Cancel</button></div>
           </div>
+          ${artist.advance > 0 ? `<div class="card" style="padding:10px 12px; margin-bottom:10px; background:#FBF1E4;"><b>Balance ${inr(artist.owedNow)}</b><div class="muted small">${escH(firstName)} has ${inr(artist.advance)} paid in advance. It comes off their next dues by itself.</div></div>` : ""}
           <div class="section-label" style="margin-top:0;">Ready to pay — events already played</div>
           ${dueItems.length ? dueItems.map(itemRow).join("") : `<p class="muted small">Nothing owed for events already played.</p>`}
           ${laterItems.length ? `<div class="section-label">Coming up — tick to pay in advance</div>${laterItems.map(itemRow).join("")}` : ""}
-          ${dueItems.length || laterItems.length ? `
             <div class="card tp-pay-card">
               <div class="tp-total"><span id="tpCount"></span><b class="mono" id="tpTotal"></b></div>
-              <label class="muted small" for="tpAmountNow" style="display:block; margin-top:6px;">Paying now (₹) — less is fine, the rest stays due</label>
+              <label class="muted small" for="tpAmountNow" style="display:block; margin-top:6px;">Paying now (₹) — less leaves the rest due; more becomes an advance</label>
               <input type="number" id="tpAmountNow" min="1" inputmode="numeric" style="font-size:18px; font-weight:700;" />
               <div class="small" id="tpLeftNote" style="margin:4px 0 8px; color:#9A5E12;"></div>
               <div class="row-2">
@@ -10316,13 +10318,14 @@ function openArtistPayModal(artist, data, opts = {}) {
               <label class="muted small" for="tpNote" style="display:block; margin-top:8px;">Note (optional)</label>
               <input id="tpNote" maxlength="300" placeholder="e.g. paid from HDFC" />
               <button class="btn-primary full" id="tpPayBtn"></button>
-            </div>` : ""}
+            </div>
           ${paidItems.length ? `<div class="section-label">Paid (${paidItems.length}) — every event and reimbursement</div>${paidItems.map(paidRow).join("")}` : ""}
           ${artist.payouts.length ? `<div class="section-label">Payments made</div>` : ""}
           ${artist.payouts.map((p) => {
             const covered = coveredBy(p);
             return `<div class="tp-history">
               <div style="display:flex; justify-content:space-between; gap:8px; align-items:baseline;"><b class="mono">${inr(p.amount)}</b><span class="muted small">${fmtDate(p.paidOn)} · ${escH(p.mode || "")}${p.reference ? ` · ref ${escH(p.reference)}` : ""}</span></div>
+              ${p.extraTotal > 0 ? `<div class="small" style="color:#9A5E12;">Included ${inr(p.extraTotal)} extra · ${p.extra > 0 ? `${inr(p.extra)} still held as an advance` : "all adjusted since"}</div>` : ""}
               <div class="muted small">${covered.map(({ i, amount }) => escH(teamPayItemLabel(i).title) + (amount < i.amount ? ` (${inr(amount)} of ${inr(i.amount)})` : "")).join("; ")}${p.note ? ` · ${escH(p.note)}` : ""}</div>
               <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
                 ${digits ? `<button class="btn-ghost tp-wa" data-payout="${escH(p.id)}" style="font-size:12px; padding:4px 10px;">💬 Send summary</button>` : ""}
@@ -10339,7 +10342,7 @@ function openArtistPayModal(artist, data, opts = {}) {
 
   const summaryText = (covered, p, stillOwed) => {
     const lines = covered.map(({ i, amount }) => `• ${teamPayItemLabel(i).title}: ${inr(amount)}${amount < i.amount ? ` (part of ${inr(i.amount)})` : ""}`);
-    return `Hi ${firstName}, we've sent you ${inr(p.amount)} by ${p.mode} on ${fmtDate(p.paidOn)}${p.reference ? ` (ref ${p.reference})` : ""}.\n\nThis covers:\n${lines.join("\n")}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}\n\nThank you for playing with Together, Out Loud 🎶`;
+    return `Hi ${firstName}, we've sent you ${inr(p.amount)} by ${p.mode} on ${fmtDate(p.paidOn)}${p.reference ? ` (ref ${p.reference})` : ""}.${lines.length ? `\n\nThis covers:\n${lines.join("\n")}` : ""}${p.extra > 0 ? `\n\nAdvance, adjusted against your next dues: ${inr(p.extra)}` : ""}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}\n\nThank you for playing with Together, Out Loud 🎶`;
   };
   const sendSummary = (covered, p, stillOwed) => goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(summaryText(covered, p, stillOwed))}`);
 
@@ -10352,13 +10355,17 @@ function openArtistPayModal(artist, data, opts = {}) {
     const items = [...selected].map((id) => byId[id]);
     const total = selectedTotal();
     const box = q("#tpAmountNow");
-    if (!amountTyped || Number(box.value) > total) box.value = total || "";
+    const toPay = Math.max(0, total - (artist.advance || 0)); // an advance they already hold covers the first part
+    if (!amountTyped) box.value = toPay || "";
     const now = Math.round(Number(box.value)) || 0;
-    q("#tpCount").textContent = items.length ? `${items.length} item${items.length > 1 ? "s" : ""} · total due` : "Tick what you're paying for";
+    q("#tpCount").textContent = items.length ? `${items.length} item${items.length > 1 ? "s" : ""} · total due` : "Nothing ticked — anything you pay is extra";
     q("#tpTotal").textContent = inr(total);
-    q("#tpLeftNote").textContent = items.length && now > 0 && now < total ? `${inr(total - now)} will still be due — out-of-pocket reimbursements are cleared first, then fees.` : "";
-    btn.textContent = items.length && now > 0 ? `Pay ${inr(Math.min(now, total))}` : "Pay";
-    btn.disabled = !items.length || !(now > 0) || now > total;
+    const usedAdv = Math.min(total, artist.advance || 0);
+    q("#tpLeftNote").textContent = now > toPay ? `${inr(now - toPay)} more than what's ticked — it first clears anything else already due, and the rest stays as an advance (negative balance).`
+      : usedAdv && now === toPay ? (toPay ? `${inr(usedAdv)} comes from their advance.` : "Their advance already covers this — it comes off by itself once the event is played.")
+      : items.length && now > 0 && now < toPay ? `${inr(toPay - now)} will still be due — out-of-pocket reimbursements are cleared first, then fees.` : "";
+    btn.textContent = now > 0 ? `Pay ${inr(now)}` : "Pay";
+    btn.disabled = !(now > 0);
   };
   q("#tpAmountNow")?.addEventListener("input", () => { amountTyped = true; refreshTotal(); });
   refreshTotal();
@@ -10382,24 +10389,26 @@ function openArtistPayModal(artist, data, opts = {}) {
   q("#tpPayBtn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const items = [...selected].map((id) => byId[id]);
-    if (!items.length) return;
-    const body = { teamId: artist.id, expenseIds: items.map((i) => i.id), amount: Math.round(Number(q("#tpAmountNow").value)), paidOn: q("#tpDate").value, mode: q("#tpMode").value, reference: q("#tpRef").value, note: q("#tpNote").value };
+    const over = Math.round(Number(q("#tpAmountNow").value)) - Math.max(0, selectedTotal() - (artist.advance || 0));
+    if (over > 0 && !confirm(`You're paying ${inr(over)} more than what's ticked. Record the extra to ${firstName}?`)) return;
+    const body = { allowExtra: over > 0, teamId: artist.id, expenseIds: items.map((i) => i.id), amount: Math.round(Number(q("#tpAmountNow").value)), paidOn: q("#tpDate").value, mode: q("#tpMode").value, reference: q("#tpRef").value, note: q("#tpNote").value };
     btn.disabled = true;
     btn.textContent = "Saving…";
     try {
       const res = await api("/api/team-pay/payouts", { method: "POST", body: JSON.stringify(body) });
-      const p = { amount: res.amount, mode: body.mode, paidOn: body.paidOn, reference: body.reference.trim() };
-      const leftHere = Math.max(0, items.reduce((t, i) => t + leftOf(i), 0) - res.amount); // still due on what was ticked
+      const p = { extra: res.advance, amount: res.amount, mode: body.mode, paidOn: body.paidOn, reference: body.reference.trim() };
+      const leftHere = Math.max(0, items.reduce((t, i) => t + leftOf(i), 0) - (artist.advance || 0) - res.amount); // still due on what was ticked
       // What this payment covered, in the same order the server applied it (reimbursements first, then fees, oldest first).
       const order = { reimbursement: 0, due: 0, fee: 1 };
-      let rest = res.amount;
+      let rest = res.amount + (artist.advance || 0);
       const covered = [...items].sort((x, y) => (order[x.kind] - order[y.kind]) || String(x.date || "9999").localeCompare(String(y.date || "9999")))
         .map((i) => { const amount = Math.min(rest, leftOf(i)); rest -= amount; return { i, amount }; }).filter((x) => x.amount > 0);
       q("#tpBody").innerHTML = `
         <div class="tp-done">
           <div class="today-clear-icon" aria-hidden="true">✅</div>
           <b>Paid ${inr(res.amount)} to ${escH(artist.name)}</b>
-          <p class="muted small">${escH(body.mode)} · ${fmtDate(body.paidOn)}${leftHere > 0 ? ` · <b style="color:#9A5E12;">${inr(leftHere)} of this still due</b>` : " · all of this is paid"}. ${escH(firstName)} can see it in their app.</p>
+          ${res.advance > 0 ? `<p class="small" style="margin:4px 0;"><b>Balance now ${inr(-res.advance)}</b> — ${inr(res.advance)} is held as an advance and comes off their next dues.</p>` : ""}
+          <p class="muted small">${escH(body.mode)} · ${fmtDate(body.paidOn)}${leftHere > 0 ? ` · <b style="color:#9A5E12;">${inr(leftHere)} of this still due</b>` : items.length ? " · all of this is paid" : ""}. ${escH(firstName)} can see it in their app.</p>
           ${digits ? `<button class="btn-primary" id="tpSendWa">💬 Send ${escH(firstName)} a summary</button>` : `<p class="muted small">No phone number on file to send a summary.</p>`}
           <button class="btn-ghost" id="tpDone" style="margin-top:8px;">Done</button>
         </div>`;
@@ -11900,6 +11909,12 @@ function confirmationTermsLines(lead) {
   if (note) lines.push(`Note: ${note}`);
   return lines;
 }
+// The announcement for this event's experience (Shraddhanjali has its own, quieter wording).
+function stageIntroFor(lead) {
+  const key = lead.event_type === "shraddhanjali" ? "stage_intro_shraddhanjali" : "stage_intro";
+  return fillTemplate(MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default, { experience: lead.event_type === "jam_pheras_both" ? "Bhajan Jamming and Musical Pheras" : packageName(lead.event_type) });
+}
+const stageIntroLink = (lead) => `${window.location.origin}/stage-intro/${encodeURIComponent(lead.event_type || "")}`;
 // A contract-style booking agreement. The WhatsApp message stays short; this carries every detail.
 async function buildConfirmationPdfBase64(lead) {
   const { jsPDF } = window.jspdf;
@@ -12002,6 +12017,16 @@ async function buildConfirmationPdfBase64(lead) {
   y = pdfList(doc, terms, marginX + 3, contentW - 3, y, { numbered: true, bulletColor: PDF_COLORS.brown, size: 9.8 });
 
 
+  // Last page: what the host announces before we come on stage.
+  doc.addPage(); y = 20;
+  section("Stage introduction");
+  text("To be read aloud by the host or emcee just before Together, Out Loud comes on stage:", marginX + 2, contentW - 4, { size: 10, color: PDF_COLORS.muted });
+  y += 3;
+  const intro = stageIntroFor(lead).replace(/[\u2012-\u2015]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, "...").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "");
+  // The PDF's font has no Indian scripts — then the page carries the link instead of broken letters.
+  if (/[^\u0000-\u00FF]/.test(intro)) text(`Please open and read: ${stageIntroLink(lead)}`, marginX + 2, contentW - 4, { size: 12 });
+  else intro.split("\n").forEach((para) => { if (para.trim()) text(para, marginX + 2, contentW - 4, { size: 13, gap: 6.6 }); else y += 4; });
+
   // Footer on every page
   const pages = doc.internal.getNumberOfPages();
   for (let n = 1; n <= pages; n++) {
@@ -12085,6 +12110,10 @@ async function openConfirmationMessageModal(lead) {
     message = message.replace(/^Duration:.*\n?/m, "");
   }
   message = message.replace(/^[^\n]*(Occasion|Location):[ \t]*\n/gm, "");
+  // The stage introduction goes with the agreement, before the sign-off.
+  const introBlock = `🎤 Stage introduction — please have your host or emcee announce this just before we come on stage:\n${stageIntroLink(lead)}`;
+  const introAt = message.match(/\n(We look forward|Warm regards,)/);
+  message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
   const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
   const waLink = digitsOnly ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}` : null;
   const mailLink = lead.email ? `mailto:${lead.email}?subject=${encodeURIComponent("Your event is confirmed — Together, Out Loud")}&body=${encodeURIComponent(message)}` : null;
@@ -13184,6 +13213,18 @@ const TEMPLATE_META = {
     placeholders: ["firstName", "clientName", "experience", "date", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "pdfLink"],
     default: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) is now confirmed! 🎉\n\n📅 Date: {date}\n📍 Location: {location}\n🎉 Occasion: {occasion}\n\n📄 Your detailed booking confirmation (PDF):\n{pdfLink}\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
     longDefault: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) on {date}{cityClause} is now confirmed!{amountLine}\n\nWe are pleased to confirm our booking for: {clientName}\nLocation: {location}\nDate: {date}\nOccasion: {occasion}{notesLine}\nSet: {pieces} Pieces\nDuration: {duration}\nPerformance Fee: ₹{performanceFee}/-\nAdvance: ₹{advance}/-\nOutstanding: ₹{outstanding}\n\n{rateTermsBlock}\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
+  },
+  stage_intro: {
+    label: "Stage introduction (announced before we go on)",
+    description: "Sent with every confirmation: a link in the message, the last page of the booking agreement, and a section on the client's event page. The host or emcee reads it aloud before you come on stage.",
+    placeholders: ["experience"],
+    default: "Namaste, and a very warm welcome to everyone.\n\nIt is our joy to present a musical experience that does not just perform for you - it performs with you.\n\nFounded by husband-wife duo Prakriti Modi, a full-time Chartered Accountant, and Ashwin Agarwal, an entrepreneur, Together, Out Loud is a spiritual musical experience with one mission: building communities through music. They turn a room full of people into one voice that sings, laughs, dances and connects, together.\n\nSo from here on there is no audience - only participants. Sing along, clap along, and let your hearts be out loud.\n\nPlease put your hands together and welcome on stage, for {experience}, Prakriti, Ashwin and the band - Together, Out Loud!",
+  },
+  stage_intro_shraddhanjali: {
+    label: "Stage introduction — Shraddhanjali Satsang",
+    description: "The quieter version, used only for Shraddhanjali Satsang events.",
+    placeholders: ["experience"],
+    default: "Namaste, and thank you all for being here.\n\nWe have gathered to honour and remember a loved one, and to find comfort in prayer and music.\n\nWith us are Together, Out Loud, founded by husband-wife duo Prakriti Modi and Ashwin Agarwal. Their music invites everyone to sing together, gently and from the heart.\n\nWe request you to kindly be seated, keep your phones on silent, and join in the bhajans whenever you feel moved to.\n\nWith folded hands, we invite Prakriti, Ashwin and the band - Together, Out Loud.",
   },
   document_share: {
     label: "Document share message",
@@ -14973,7 +15014,7 @@ function renderPerformerTabContent() {
         </button>` : `<p class="muted small">No confirmed events coming up.</p>`}
       <div class="section-label" style="margin-top:16px;">Your money</div>
       <button type="button" class="perf-money" id="homeMoney">
-        <span><span class="muted small">Owed to you now</span><b class="mono" style="color:${money.owedNow ? "#A6432B" : "#1C7A80"};">${inr(money.owedNow)}</b></span>
+        <span><span class="muted small">${money.owedNow < 0 ? "Balance (advance)" : "Owed to you now"}</span><b class="mono" style="color:${money.owedNow > 0 ? "#A6432B" : "#1C7A80"};">${inr(money.owedNow)}</b></span>
         <span><span class="muted small">Coming up</span><b class="mono">${inr(money.upcoming)}</b></span>
         <span><span class="muted small">Received this month</span><b class="mono" style="color:#1C7A80;">${inr(money.receivedThisMonth)}</b></span>
       </button>
@@ -15054,7 +15095,7 @@ function renderPerformerTabContent() {
     </div>`;
     body.innerHTML = `
       <div class="dash-stats" style="grid-template-columns:repeat(2,1fr); gap:8px; margin-bottom:14px;">
-        <div class="card dash-stat"><div class="muted">Owed to you now</div><div class="mono big" style="color:${money.owedNow ? "#A6432B" : "#1C7A80"};">${inr(money.owedNow)}</div></div>
+        <div class="card dash-stat"><div class="muted">${money.owedNow < 0 ? "Balance — paid to you in advance" : "Owed to you now"}</div><div class="mono big" style="color:${money.owedNow > 0 ? "#A6432B" : "#1C7A80"};">${inr(money.owedNow)}</div></div>
         <div class="card dash-stat"><div class="muted">Coming up</div><div class="mono big">${inr(money.upcoming)}</div></div>
         <div class="card dash-stat"><div class="muted">Received this month</div><div class="mono big" style="color:#1C7A80;">${inr(money.receivedThisMonth)}</div></div>
         <div class="card dash-stat"><div class="muted">Received in all</div><div class="mono big">${inr(money.received)}</div></div>
@@ -15226,7 +15267,12 @@ function wireRatingForm(container) {
 function renderPerformerRatingLock(body, portal) {
   const ev = portal.ratingsDue[0];
   const next = portal.upcoming.find((e) => e.status === "accepted");
+  const checkins = (portal.checkinsNow || []).filter((c) => c.state !== "upcoming");
+  // Journeys still ahead on an event already played (the trip home) stay reachable too.
+  const home = portal.past.find((e) => e.status === "accepted" && e.travel.some((l) => l.departureAt && l.departureAt >= todayYmd()));
   body.innerHTML = `
+    ${checkins.map((c) => `<div class="card" style="margin-bottom:12px; border-color:#6B4488;"><b>📸 ${c.state === "overdue" ? "Check-in overdue" : "Check in now"}</b><div class="muted small">${perfEsc(TRAVEL_MODE_LABELS[c.mode] || "Travel")} ${perfEsc(c.from || "")} → ${perfEsc(c.to || "")} · photo due by ${istWhen(c.dueAt)}</div><button class="btn-primary" data-home-checkin="${perfEsc(c.legId)}" style="margin-top:8px;">📸 Check in</button></div>`).join("")}
+    ${home ? `<button class="btn-ghost full" id="rateHomeTravel" style="margin-bottom:12px;">🧳 Your journey home — travel & tickets (${perfEsc(home.place)})</button>` : ""}
     <div class="card" style="border-color:#C1602B; margin-bottom:12px;">
       <div style="font-weight:700; font-size:17px;">⭐ Rate your team</div>
       <div class="muted small" style="margin-top:4px;">${perfEsc(ev.place)} · ${fmtDate(ev.date)}${ev.lastDate && ev.lastDate !== ev.date ? ` – ${fmtDate(ev.lastDate)}` : ""}. Three quick stars for each person. It's anonymous — no one sees who gave which stars.
@@ -15237,6 +15283,8 @@ function renderPerformerRatingLock(body, portal) {
     <div class="small" id="rateMsg" style="margin-top:6px; color:#A6432B;"></div>
     ${next ? `<button class="btn-ghost full" id="rateNextEvent" style="margin-top:16px;">🧳 Next event — travel & tickets (${perfEsc(next.place)}, ${fmtDate(next.date)})</button>` : ""}`;
   const collect = wireRatingForm(body);
+  body.querySelectorAll("[data-home-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.homeCheckin, null, () => reloadPerformer())));
+  body.querySelector("#rateHomeTravel")?.addEventListener("click", () => openPerformerEvent(home.leadId));
   body.querySelector("#rateNextEvent")?.addEventListener("click", () => openPerformerEvent(next.leadId));
   body.querySelector("#rateSend").addEventListener("click", async (evt) => {
     const ratings = collect();
