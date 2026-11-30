@@ -36,7 +36,7 @@ const XLSX = require("xlsx");
 const { v4: uuid } = require("uuid");
 const { pool, ready } = require("./db");
 const { buildFullBackup } = require("./backup-core");
-const { STAGE_INTRO_DEFAULT, STAGE_INTRO_SHRADDHANJALI_DEFAULT, STAGES, PACKAGES, ADDONS, PRICING, TEAM, EXPERIENCES, OCCASIONS, GUEST_RANGES, HOW_HEARD } = require("./config");
+const { STAGES, PACKAGES, ADDONS, PRICING, TEAM, EXPERIENCES, OCCASIONS, GUEST_RANGES, HOW_HEARD } = require("./config");
 
 // ---------- Auth ----------
 // Simple signed-cookie sessions (no extra session-store dependency needed).
@@ -6067,6 +6067,7 @@ app.get("/event/:token", async (req, res) => {
   const parts = share ? await tripPartsHtml(share) : null;
   const first = String(lead.first_name || lead.name || "").trim().split(/\s+/)[0];
   const occ = lead.occasion === "Other" ? lead.occasion_other : lead.occasion;
+  const stageIntro = await stageIntroText(lead.event_type);
   const rows = (isCombo
     ? [...dates.map((d) => [fmtWall(String(d.date).slice(0, 10)), [packageName(d.event_type), d.pcs ? `${d.pcs} musicians` : "", d.duration].filter(Boolean).join(" · ")]),
        ["City", lead.city], ["Occasion", occ], ["Guests", lead.guest_range]]
@@ -6106,9 +6107,9 @@ app.get("/event/:token", async (req, res) => {
       <div style="margin-top:12px"><button class="btn" id="cpSave" type="button">Save details</button> <span class="m" id="cpMsg"></span></div>
     </form>
     ${rider || riderPdf || drumsLine ? `<h2>${rider || riderPdf ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderPdf ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(riderPdf.id)}/file" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderPdf ? 14 : 0}px">${riderPdf ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
-    <h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
-      <div style="margin-top:10px;white-space:pre-wrap">${escHtml(await stageIntroText(lead.event_type))}</div>
-      <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>
+    ${stageIntro ? `<h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
+      <div style="margin-top:10px;white-space:pre-wrap">${escHtml(stageIntro)}</div>
+      <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>` : ""}
     ${parts ? `<h2>Team travelling (${parts.people})</h2>${parts.idCards}<h2>Travel plan</h2>${parts.legCards || `<div class="c m">Travel plan will be shared shortly.</div>`}` : ""}
     ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Messages &amp; files", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
 <script>
@@ -7291,10 +7292,12 @@ async function stageIntroText(eventType) {
   const memorial = eventType === "shraddhanjali";
   const row = (await pool.query("SELECT template FROM message_templates WHERE key = $1", [memorial ? "stage_intro_shraddhanjali" : "stage_intro"])).rows[0];
   const experience = eventType === "jam_pheras_both" ? "Bhajan Jamming and Musical Pheras" : (PACKAGES.find((p) => p.id === eventType)?.name || "a live musical experience");
-  return ((row && row.template) || (memorial ? STAGE_INTRO_SHRADDHANJALI_DEFAULT : STAGE_INTRO_DEFAULT)).replace(/\{experience\}/g, () => experience);
+  if (!row || !row.template) return null; // a draft until an admin reads it and presses Save in Settings
+  return row.template.replace(/\{experience\}/g, () => experience);
 }
 app.get(["/stage-intro", "/stage-intro/:type"], async (req, res) => {
   const text = await stageIntroText(String(req.params.type || ""));
+  if (!text) return res.status(404).send("Not available yet.");
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Stage introduction — Together, Out Loud</title>

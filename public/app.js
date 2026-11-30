@@ -11912,7 +11912,8 @@ function confirmationTermsLines(lead) {
 // The announcement for this event's experience (Shraddhanjali has its own, quieter wording).
 function stageIntroFor(lead) {
   const key = lead.event_type === "shraddhanjali" ? "stage_intro_shraddhanjali" : "stage_intro";
-  return fillTemplate(MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default, { experience: lead.event_type === "jam_pheras_both" ? "Bhajan Jamming and Musical Pheras" : packageName(lead.event_type) });
+  if (!MESSAGE_TEMPLATES[key]) return ""; // a draft until it's saved in Settings — never sent before that
+  return fillTemplate(MESSAGE_TEMPLATES[key], { experience: lead.event_type === "jam_pheras_both" ? "Bhajan Jamming and Musical Pheras" : packageName(lead.event_type) });
 }
 const stageIntroLink = (lead) => `${window.location.origin}/stage-intro/${encodeURIComponent(lead.event_type || "")}`;
 // A contract-style booking agreement. The WhatsApp message stays short; this carries every detail.
@@ -12017,15 +12018,18 @@ async function buildConfirmationPdfBase64(lead) {
   y = pdfList(doc, terms, marginX + 3, contentW - 3, y, { numbered: true, bulletColor: PDF_COLORS.brown, size: 9.8 });
 
 
-  // Last page: what the host announces before we come on stage.
+  // Last page: what the host announces before we come on stage (once its wording is approved).
+  const introText = stageIntroFor(lead);
+  if (introText) {
   doc.addPage(); y = 20;
   section("Stage introduction");
   text("To be read aloud by the host or emcee just before Together, Out Loud comes on stage:", marginX + 2, contentW - 4, { size: 10, color: PDF_COLORS.muted });
   y += 3;
-  const intro = stageIntroFor(lead).replace(/[\u2012-\u2015]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, "...").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "");
+  const intro = introText.replace(/[\u2012-\u2015]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, "...").replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, "");
   // The PDF's font has no Indian scripts — then the page carries the link instead of broken letters.
   if (/[^\u0000-\u00FF]/.test(intro)) text(`Please open and read: ${stageIntroLink(lead)}`, marginX + 2, contentW - 4, { size: 12 });
   else intro.split("\n").forEach((para) => { if (para.trim()) text(para, marginX + 2, contentW - 4, { size: 13, gap: 6.6 }); else y += 4; });
+  }
 
   // Footer on every page
   const pages = doc.internal.getNumberOfPages();
@@ -12113,7 +12117,7 @@ async function openConfirmationMessageModal(lead) {
   // The stage introduction goes with the agreement, before the sign-off.
   const introBlock = `🎤 Stage introduction — please have your host or emcee announce this just before we come on stage:\n${stageIntroLink(lead)}`;
   const introAt = message.match(/\n(We look forward|Warm regards,)/);
-  message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
+  if (stageIntroFor(lead)) message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
   const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
   const waLink = digitsOnly ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}` : null;
   const mailLink = lead.email ? `mailto:${lead.email}?subject=${encodeURIComponent("Your event is confirmed — Together, Out Loud")}&body=${encodeURIComponent(message)}` : null;
@@ -13216,13 +13220,13 @@ const TEMPLATE_META = {
   },
   stage_intro: {
     label: "Stage introduction (announced before we go on)",
-    description: "Sent with every confirmation: a link in the message, the last page of the booking agreement, and a section on the client's event page. The host or emcee reads it aloud before you come on stage.",
+    description: "DRAFT until you press Save — nothing is sent to clients before that. Then it goes with every confirmation: a link in the message, the last page of the booking agreement, and a section on the client's event page. The host or emcee reads it aloud before you come on stage.",
     placeholders: ["experience"],
     default: "Namaste, and a very warm welcome to everyone.\n\nIt is our joy to present a musical experience that does not just perform for you - it performs with you.\n\nFounded by husband-wife duo Prakriti Modi, a full-time Chartered Accountant, and Ashwin Agarwal, an entrepreneur, Together, Out Loud is a spiritual musical experience with one mission: building communities through music. They turn a room full of people into one voice that sings, laughs, dances and connects, together.\n\nSo from here on there is no audience - only participants. Sing along, clap along, and let your hearts be out loud.\n\nPlease put your hands together and welcome on stage, for {experience}, Prakriti, Ashwin and the band - Together, Out Loud!",
   },
   stage_intro_shraddhanjali: {
     label: "Stage introduction — Shraddhanjali Satsang",
-    description: "The quieter version, used only for Shraddhanjali Satsang events.",
+    description: "DRAFT until you press Save. The quieter version, used only for Shraddhanjali Satsang events.",
     placeholders: ["experience"],
     default: "Namaste, and thank you all for being here.\n\nWe have gathered to honour and remember a loved one, and to find comfort in prayer and music.\n\nWith us are Together, Out Loud, founded by husband-wife duo Prakriti Modi and Ashwin Agarwal. Their music invites everyone to sing together, gently and from the heart.\n\nWe request you to kindly be seated, keep your phones on silent, and join in the bhajans whenever you feel moved to.\n\nWith folded hands, we invite Prakriti, Ashwin and the band - Together, Out Loud.",
   },
