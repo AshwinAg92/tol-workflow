@@ -335,7 +335,7 @@ app.use("/api", (req, res, next) => {
 // app.js and index.html change on every deploy but have no cache-busting
 // filename (no hash in the URL), so browsers were caching stale copies for
 // days — this forces a fresh fetch every time, ending that recurring issue.
-app.use(["/app.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
+app.use(["/app.js", "/save-feedback.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
   // "no-cache" = always ask the server, but reply 304 (no body) when unchanged — still never stale, far less to download.
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   next();
