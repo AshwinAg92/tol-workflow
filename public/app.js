@@ -6703,7 +6703,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     if (startContacts.length === 0) startContacts.push({ role: "Sound manager", name: "", phone: "" }, { role: "Event manager", name: "", phone: "" });
   }
   const contactRowHtml = (c, n) => `
-    <div class="contact-row" data-extra="${esc(JSON.stringify({ ...(c.kind ? { kind: c.kind } : {}), ...(c.fromClient ? { fromClient: true } : {}), ...(c.address ? { address: c.address } : {}) }))}" style="margin-bottom:12px; padding-bottom:10px; border-bottom:1px dashed #E9DFCF;">
+    <div class="contact-row" data-extra="${esc(JSON.stringify({ ...(c.kind ? { kind: c.kind } : {}), ...(c.fromClient ? { fromClient: true } : {}), ...(c.byHost ? { byHost: true } : {}), ...(c.address ? { address: c.address } : {}) }))}" style="margin-bottom:12px; padding-bottom:10px; border-bottom:1px dashed #E9DFCF;">
       <div style="display:flex; gap:8px; align-items:center;">
         <input class="ct-role" list="contactRoles" placeholder="Role (e.g. Sound manager)" value="${esc(c.role)}" style="font-weight:600;" />
         <button class="icon-btn ct-remove" title="Remove contact" type="button">${ICON_X}</button>
@@ -6766,7 +6766,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           </div>
           <div class="card" style="margin-bottom:12px; padding:10px 14px;">
             <div style="font-weight:700; margin-bottom:2px;">On-site contacts</div>
-            <p class="muted small" style="margin:0 0 8px;">Add anyone on-site — sound manager, event manager, coordinator, venue contact, anything you type. Call or WhatsApp them straight from the app. Hit Save at the bottom to keep them.</p>
+            <p class="muted small" style="margin:0 0 8px;">Add anyone on-site — sound manager, event manager, coordinator, venue contact, anything you type. Call or WhatsApp them straight from the app. Hit Save at the bottom to keep them. These also show on the client's event link, and contacts the client adds there show here.</p>
             <datalist id="contactRoles">${["Sound manager", "Event manager", "Event coordinator", "Venue manager", "Decor / production", "Host / anchor", "Photographer", "Client's family contact", "Driver"].map((r) => `<option value="${r}">`).join("")}</datalist>
             <div id="contactRows">${startContacts.map((c, n) => contactRowHtml(c, n)).join("")}</div>
             <button class="btn-ghost" id="addContactBtn" style="font-size:12.5px; padding:5px 12px; margin-bottom:10px;">+ Add contact</button>
@@ -7427,11 +7427,18 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
         name: row.querySelector(".ct-name").value.trim(),
         phone: row.querySelector(".ct-phone").value.trim(),
         ...(() => { try { return JSON.parse(row.dataset.extra || "{}"); } catch { return {}; } })(), // keep its tags
-      })).filter((c) => c.name || c.phone);
+      })).filter((c) => c.name || c.phone).map((c) => {
+        // A row given a different title is no longer the driver/hotel/… it was.
+        if (c.kind && c.role.toLowerCase() !== Agreement.KINDS[c.kind].toLowerCase() && !Agreement.fits(c.role, c.kind)) { delete c.kind; delete c.address; }
+        if (c.fromClient && !/^on-?\s?site contact$/i.test(c.role)) delete c.fromClient;
+        return c;
+      });
       const contactsJson = JSON.stringify(contactList);
-      const prevContactsJson = JSON.stringify(startContacts.filter((c) => c.name || c.phone).map((c) => ({ role: c.role, name: c.name, phone: c.phone, ...(c.kind ? { kind: c.kind } : {}), ...(c.fromClient ? { fromClient: true } : {}), ...(c.address ? { address: c.address } : {}) })));
+      const prevContactsJson = JSON.stringify(startContacts.filter((c) => c.name || c.phone).map((c) => ({ role: c.role, name: c.name, phone: c.phone, ...(c.kind ? { kind: c.kind } : {}), ...(c.fromClient ? { fromClient: true } : {}), ...(c.byHost ? { byHost: true } : {}), ...(c.address ? { address: c.address } : {}) })));
       if (contactsJson !== prevContactsJson || lead.contacts == null) {
-        await api(`/api/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ contacts: contactsJson }) });
+        await refreshLeads(); // the client may have added someone on their link meanwhile
+        const now = LEADS.find((l) => l.id === leadId) || lead;
+        await api(`/api/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ contacts: JSON.stringify(Agreement.rebase(startContacts.filter((c) => c.name || c.phone), contactList, Agreement.listOf(now).filter((c) => c.name || c.phone))) }) });
       }
       await refreshLeads();
       renderMain();
@@ -7636,36 +7643,8 @@ function openRegistrationReviewModal(reg, onDone) {
 }
 
 // ---------- Send team IDs + travel details to the client (for ticket booking) ----------
-// Logistics on the day live in the event's contacts as tagged entries — same rules as the server.
-const LOGI_KINDS = { driver: "Local driver", hotel: "Hotel", sound: "Sound vendor", manager: "Event manager" };
-function contactListOfLead(lead) {
-  let list = null;
-  try { list = JSON.parse(lead.contacts || "null"); } catch { list = null; }
-  if (Array.isArray(list)) return list;
-  list = [];
-  if (lead.sound_manager_name || lead.sound_manager_phone) list.push({ role: "Sound manager", name: lead.sound_manager_name || "", phone: lead.sound_manager_phone || "" });
-  if (lead.coordinator_name || lead.coordinator_phone) list.push({ role: "Event coordinator", name: lead.coordinator_name || "", phone: lead.coordinator_phone || "" });
-  return list;
-}
-const logiKindOfContact = (c) => c.kind || Object.keys(LOGI_KINDS).find((k) => LOGI_KINDS[k] === c.role) || null;
-function logisticsOfLead(lead) {
-  const out = {};
-  for (const c of contactListOfLead(lead)) { const k = logiKindOfContact(c); if (k && !out[k]) out[k] = { name: c.name || "", phone: c.phone || "", address: c.address || "" }; }
-  return out;
-}
-function mergeLogistics(list, logi) {
-  const out = list.map((c) => ({ ...c }));
-  for (const k of Object.keys(LOGI_KINDS)) {
-    const v = logi[k];
-    if (!v || !(v.name || v.phone || v.address)) continue;
-    const i = out.findIndex((c) => logiKindOfContact(c) === k);
-    const old = i >= 0 ? out[i] : {};
-    const entry = { role: LOGI_KINDS[k], name: v.name || old.name || "", phone: v.phone || old.phone || "", kind: k };
-    if (k === "hotel" && (v.address || old.address)) entry.address = v.address || old.address;
-    if (i >= 0) out[i] = entry; else out.push(entry);
-  }
-  return out;
-}
+// Contacts follow one set of rules (agreement.js), shared with the server and the client's link.
+const contactListOfLead = (lead) => Agreement.listOf(lead);
 
 // The client's one page for a confirmed event: create/share the link, see what they filled in, and talk to them.
 async function openClientPageModal(leadId) {
@@ -7684,7 +7663,8 @@ async function openClientPageModal(leadId) {
   const when = (iso) => { try { return new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
   const url = () => (info.token ? `${location.origin}/event/${info.token}` : "");
   const waText = () => `Hi ${leadFirstName(lead)},\n\nHere's your event page for *${dates.map((d) => `${packageName(d.event_type)} on ${fmtDate(d.date)}`).join(" and ")}*:\n${url()}\n\nIt has your event details and our tech rider. Please fill in the venue, timings and an on-site contact there — and message us any time on the same page.\n\nTogether, Out Loud`;
-  const clientContact = () => { try { const l = JSON.parse(lead.contacts || "null"); return Array.isArray(l) ? l.find((c) => c.fromClient) : null; } catch { return null; } };
+  const people = () => Agreement.gather([lead, ...dates.filter((d) => d.id !== lead.id)]);
+  const clientContact = () => Agreement.clientOf(people());
   const close = () => { root.innerHTML = ""; };
   function render() {
     const cc = clientContact() || {};
@@ -7720,10 +7700,11 @@ async function openClientPageModal(leadId) {
               <label>Anything specific</label>
               <textarea id="cpfReq" rows="2" placeholder="Songs, rituals, timings, dress code…">${escH(lead.client_requests || "")}</textarea>
               <div class="small" style="margin-top:10px; font-weight:600;">Logistics on the day</div>
-              ${(() => { const lg = logisticsOfLead(lead); const pair = (k, label, ph) => `<label>${label}</label><div class="row-2"><input class="cpf-lg" data-k="${k}" data-f="name" placeholder="${ph}" value="${escH((lg[k] || {}).name || "")}" /><input class="cpf-lg" data-k="${k}" data-f="phone" type="tel" placeholder="Phone" value="${escH((lg[k] || {}).phone || "")}" /></div>`;
+              ${(() => { const lg = Agreement.logistics(people()); const pair = (k, label, ph) => `<label>${label}</label><div class="row-2"><input class="cpf-lg" data-k="${k}" data-f="name" placeholder="${ph}" value="${escH((lg[k] || {}).name || "")}" /><input class="cpf-lg" data-k="${k}" data-f="phone" type="tel" placeholder="Phone" value="${escH((lg[k] || {}).phone || "")}" /></div>`;
                 return pair("driver", "🚗 Local driver", "Driver's name") + pair("hotel", "🏨 Hotel", "Hotel name")
                   + `<input class="cpf-lg" data-k="hotel" data-f="address" placeholder="Hotel address" value="${escH((lg.hotel || {}).address || "")}" style="margin-top:6px;" />`
                   + pair("sound", "🔊 Sound vendor", "Sound vendor's name") + pair("manager", "📋 Event manager / coordinator", "Name"); })()}
+              ${(() => { const ex = Agreement.extrasOf(people()); return ex.length ? `<label>👥 Other contacts</label><div class="small">${ex.map((c) => `<div style="padding:3px 0;"><b>${escH(c.role || "Contact")}</b> · ${escH([c.name, c.phone].filter(Boolean).join(" · "))}</div>`).join("")}<div class="muted small">Also on the client's link. Edit them in the event's Overview.</div></div>` : ""; })()}
               <label>🍽 Food arrangements for the team</label>
               <textarea id="cpfFood" rows="2" placeholder="e.g. Lunch at the hotel 1 pm, dinner at the venue">${escH(lead.food_notes || "")}</textarea>
               <div style="display:flex; gap:8px; align-items:center; margin-top:8px;"><button class="btn-primary" id="cpfSave" style="font-size:12.5px; padding:5px 12px;">Save details</button><span class="muted small" id="cpfMsg"></span></div>
@@ -7760,6 +7741,7 @@ async function openClientPageModal(leadId) {
       act(async () => {
         await refreshLeads();
         // The venue goes on every date of a combo; each date keeps its own times; contact and requests sit on the main date.
+        const known = Agreement.logistics(Agreement.gather(comboDates(LEADS.find((l) => l.id === leadId) || lead)));
         for (const d of comboDates(LEADS.find((l) => l.id === leadId) || lead)) {
           if (d.id !== leadId && d.stage === "Completed") continue; // a played date is a closed record
           const out = { ...(times[d.id] || {}) };
@@ -7767,8 +7749,8 @@ async function openClientPageModal(leadId) {
           if (food) out.foodNotes = food.v;
           if (d.id === leadId && reqs) out.clientRequests = reqs.v;
           let list = contactListOfLead(d);
-          if (d.id === leadId && person) { list = list.filter((c) => !c.fromClient); if (person.name || person.phone) list.push({ role: "On-site contact", ...person, fromClient: true }); }
-          if ((d.id === leadId && person) || Object.keys(logi).length) out.contacts = JSON.stringify(mergeLogistics(list, logi));
+          if (d.id === leadId && person) list = Agreement.setClient(list, person);
+          if ((d.id === leadId && person) || Object.keys(logi).length) out.contacts = JSON.stringify(Agreement.merge(list, logi, known));
           if (Object.keys(out).length) await api(`/api/leads/${d.id}`, { method: "PATCH", body: JSON.stringify(out) });
         }
       }).then((saved) => { const m = root.querySelector("#cpfMsg"); if (m) m.textContent = saved ? "Saved ✓" : "Not saved"; });

@@ -32,16 +32,104 @@
     out.push({ id: "stage", item: "Stage, sound, lights, LED", ...you, detail: "As per the technical rider, set up and tested before the team arrives. 60 minutes of uninterrupted soundcheck." });
     return out;
   }
+  // ---- On-site contacts: the event's Overview and the client's link show the same people ----
+  const KINDS = { driver: "Local driver", hotel: "Hotel", sound: "Sound vendor", manager: "Event manager" };
+  const FITS = {
+    sound: (r) => /\b(sound|audio)\b/.test(r),
+    driver: (r) => /\b(driver|cab|taxi|local transport)\b/.test(r),
+    hotel: (r) => /\b(hotel|resort|stay|accommodation)\b/.test(r),
+    manager: (r) => /\b(event (manager|coordinator|co-ordinator|planner|organi[sz]er)|wedding planner|planner|coordinator|co-ordinator)\b/.test(r) && !/\btravel\b/.test(r),
+  };
+  const fits = (role, kind) => !!FITS[kind] && FITS[kind](String(role || "").toLowerCase());
+  const isClient = (c) => !!c.fromClient || /^on-?\s?site contact$/i.test(String(c.role || "").trim());
+  function listOf(lead) {
+    let list = null;
+    try { list = JSON.parse(lead.contacts || "null"); } catch { list = null; }
+    if (Array.isArray(list)) return list.filter((c) => c && typeof c === "object");
+    list = [];
+    if (lead.sound_manager_name || lead.sound_manager_phone) list.push({ role: "Sound manager", name: lead.sound_manager_name || "", phone: lead.sound_manager_phone || "" });
+    if (lead.coordinator_name || lead.coordinator_phone) list.push({ role: "Event coordinator", name: lead.coordinator_name || "", phone: lead.coordinator_phone || "" });
+    return list;
+  }
+  // Which contact is which: the tagged one first, then the exact title, then a title that means the same ("Sound Vendor",
+  // "sound manager"). Each contact is used once; everyone else is an extra, kept with whatever title they have.
+  function split(list) {
+    const used = new Set(), kinds = {};
+    let client = list.findIndex((c) => c.fromClient);
+    if (client < 0) client = list.findIndex(isClient);
+    if (client >= 0) used.add(client);
+    const ways = [(c, k) => c.kind === k, (c, k) => String(c.role || "").trim().toLowerCase() === KINDS[k].toLowerCase(), (c, k) => !c.kind && fits(c.role, k)];
+    for (const w of ways) for (const k of Object.keys(KINDS)) if (kinds[k] === undefined) { const i = list.findIndex((c, n) => !used.has(n) && w(c, k)); if (i >= 0) { kinds[k] = i; used.add(i); } }
+    return { kinds, client, extras: list.map((c, n) => n).filter((n) => !used.has(n) && (list[n].name || list[n].phone)) };
+  }
+  function logistics(list) { const s = split(list), out = {}; for (const k in s.kinds) { const c = list[s.kinds[k]]; out[k] = { name: c.name || "", phone: c.phone || "", address: c.address || "" }; } return out; }
+  const clientOf = (list) => { const i = split(list).client; return i < 0 ? null : list[i]; };
+  const extrasOf = (list) => split(list).extras.map((n) => ({ role: list[n].role || "", name: list[n].name || "", phone: list[n].phone || "" }));
+  // A combo is one booking with several dates: people entered on any date count for all of them.
+  function gather(leads) {
+    const all = [];
+    leads.forEach((l) => {
+      const list = listOf(l), s = split(list), mine = split(all);
+      if (s.client >= 0 && mine.client < 0) all.push(list[s.client]);
+      for (const k in s.kinds) {
+        const c = list[s.kinds[k]];
+        if (mine.kinds[k] === undefined) all.push({ ...c, kind: k });
+        else if (!all.some((x) => same(x, c))) { const { kind, ...rest } = c; all.push(rest); } // a different one on this date: shown too
+      }
+      s.extras.forEach((n) => { const c = list[n]; if (!all.some((x) => same(x, c))) all.push(c); });
+    });
+    return all;
+  }
+  const key = (c) => [c.role, c.name, String(c.phone || "").replace(/\D/g, "")].map((x) => String(x || "").replace(/["”‹›<>]/g, "").trim().toLowerCase()).join("|");
+  const same = (a, b) => key(a) === key(b);
+  // Blank boxes keep what's there; the title someone typed is kept too. known = what another date of the combo has.
+  function merge(list, logi, known) {
+    const out = list.map((c) => ({ ...c }));
+    for (const k of Object.keys(KINDS)) {
+      const v = logi && logi[k];
+      if (!v || !(v.name || v.phone || v.address)) continue;
+      const i = split(out).kinds[k], old = i === undefined ? {} : out[i], f = (i === undefined && known && known[k]) || {};
+      const e = { ...old, role: old.role || KINDS[k], name: v.name || old.name || f.name || "", phone: v.phone || old.phone || f.phone || "", kind: k };
+      if (k === "hotel" && (v.address || old.address || f.address)) e.address = v.address || old.address || f.address;
+      if (i === undefined) out.push(e); else out[i] = e;
+    }
+    return out;
+  }
+  function setClient(list, p) {
+    const out = list.map((c) => ({ ...c })), i = split(out).client;
+    if (!p.name && !p.phone) return out.filter((c, n) => n !== i);
+    const e = { role: "On-site contact", name: p.name || "", phone: p.phone || "", fromClient: true };
+    if (i < 0) out.push(e); else out[i] = e;
+    return out;
+  }
+  // Extras edited or added on the client's link: an edited one is found by what it was; blanks keep what's there.
+  function setExtras(list, rows, addNew) {
+    const out = list.map((c) => ({ ...c }));
+    (rows || []).forEach((r) => {
+      const next = { role: r.role, name: r.name, phone: r.phone };
+      if (r.was) { const i = out.findIndex((c) => !c.fromClient && same(c, r.was)); if (i >= 0) out[i] = { ...out[i], role: next.role || out[i].role, name: next.name || out[i].name, phone: next.phone || out[i].phone }; return; }
+      if (addNew && (next.name || next.phone) && out.length < 30 && !out.some((c) => same(c, { ...next, role: next.role || "Contact" }))) out.push({ ...next, role: next.role || "Contact", byHost: true });
+    });
+    return out;
+  }
+  // Three-way: what changed between base and mine, put onto the newest copy — so two people editing don't undo each other.
+  function rebase(base, mine, latest) {
+    const j = (c) => JSON.stringify([key(c), c.kind || "", !!c.fromClient, c.address || ""]);
+    const b = base.map(j), m = mine.map(j);
+    const removed = new Set(b.filter((x) => !m.includes(x)));
+    const out = latest.filter((c) => !removed.has(j(c)));
+    mine.forEach((c, n) => { if (!b.includes(m[n]) && !out.some((x) => j(x) === m[n])) out.push(c); });
+    return out;
+  }
   // What we still need to hear from the client, worked out from what's already filled in.
   function missing(lead) {
-    let list = []; try { list = JSON.parse(lead.contacts || "[]"); } catch { list = []; }
-    if (!Array.isArray(list)) list = [];
-    const has = inc(lead), got = (k, role) => list.some((c) => (c.kind === k || c.role === role) && (c.name || c.phone));
+    const list = listOf(lead), L = logistics(list), who = clientOf(list);
+    const has = inc(lead), got = (k) => !!L[k] && !!(L[k].name || L[k].phone);
     return [
       !lead.venue && "Venue name and full address",
       !lead.event_time && "Event start time",
       !lead.soundcheck_time && "Soundcheck time",
-      !list.some((c) => c.fromClient || /on-site/i.test(c.role || "")) && "Name and number of the person in charge on the day",
+      !(who && (who.name || who.phone)) && "Name and number of the person in charge on the day",
       !lead.no_travel && !has.includes("hotel") && !got("hotel", "Hotel") && "Hotel name, address and contact",
       !has.includes("local_transfers") && !got("driver", "Local driver") && "Driver's name and number",
       !got("sound", "Sound vendor") && "Sound vendor's name and number",
@@ -53,5 +141,5 @@
     "If the Client cancels the event for any reason, including natural or unforeseen causes such as weather, illness, bereavement or government orders, the full performance fee remains payable to TOL.",
     "If TOL cancels the performance, TOL will refund the full amount received from the Client.",
   ];
-  return { CANCEL, MEAL_RATE, inc, teamSize, foodOf, rows, missing, PAY_BY };
+  return { KINDS, fits, isClient, listOf, split, logistics, clientOf, extrasOf, gather, merge, setClient, setExtras, rebase, same, CANCEL, MEAL_RATE, inc, teamSize, foodOf, rows, missing, PAY_BY };
 });

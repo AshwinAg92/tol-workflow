@@ -6079,58 +6079,18 @@ app.post("/api/leads/:id/client-page/revoke", requireAuth, requireAdmin, async (
   res.json({ ok: true });
 });
 
-// The client's on-site contact sits in the event's contact list, marked as theirs (replaced on each save).
-function contactsWithClientContact(lead, contact) {
-  let list = null;
-  try { list = JSON.parse(lead.contacts || "null"); } catch { list = null; }
-  if (!Array.isArray(list)) {
-    list = [];
-    if (lead.sound_manager_name || lead.sound_manager_phone) list.push({ role: "Sound manager", name: lead.sound_manager_name || "", phone: lead.sound_manager_phone || "" });
-    if (lead.coordinator_name || lead.coordinator_phone) list.push({ role: "Event coordinator", name: lead.coordinator_name || "", phone: lead.coordinator_phone || "" });
-  }
-  list = list.filter((c) => !c.fromClient);
-  if (contact) list.push({ role: "On-site contact", name: contact.name, phone: contact.phone, fromClient: true });
-  return JSON.stringify(list);
-}
-// Logistics on the day: one tagged entry each in the event's contacts (so they show wherever contacts do).
-const LOGI_KINDS = { driver: "Local driver", hotel: "Hotel", sound: "Sound vendor", manager: "Event manager" };
-function contactListOf(lead) {
-  let list = null;
-  try { list = JSON.parse(lead.contacts || "null"); } catch { list = null; }
-  if (Array.isArray(list)) return list;
-  list = [];
-  if (lead.sound_manager_name || lead.sound_manager_phone) list.push({ role: "Sound manager", name: lead.sound_manager_name || "", phone: lead.sound_manager_phone || "" });
-  if (lead.coordinator_name || lead.coordinator_phone) list.push({ role: "Event coordinator", name: lead.coordinator_name || "", phone: lead.coordinator_phone || "" });
-  return list;
-}
-const logiKindOf = (c) => c.kind || Object.keys(LOGI_KINDS).find((k) => LOGI_KINDS[k] === c.role) || null;
-function logisticsOf(lead) {
-  const out = {};
-  for (const c of contactListOf(lead)) { const k = logiKindOf(c); if (k && !out[k]) out[k] = { name: c.name || "", phone: c.phone || "", address: c.address || "" }; }
-  return out;
-}
-// Merge what was typed (blank boxes never wipe what's there); returns the new contacts JSON, or null if nothing changed.
-function contactsWithLogistics(lead, logi) {
-  const list = contactListOf(lead), before = JSON.stringify(list);
-  for (const k of Object.keys(LOGI_KINDS)) {
-    const v = logi && logi[k];
-    if (!v || !(v.name || v.phone || v.address)) continue;
-    const i = list.findIndex((c) => logiKindOf(c) === k);
-    const old = i >= 0 ? list[i] : {};
-    const entry = { role: LOGI_KINDS[k], name: v.name || old.name || "", phone: v.phone || old.phone || "", kind: k };
-    if (k === "hotel" && (v.address || old.address)) entry.address = v.address || old.address;
-    if (i >= 0) list[i] = entry; else list.push(entry);
-  }
-  const after = JSON.stringify(list);
-  return after === before ? null : after;
-}
+// Contacts follow one set of rules (public/agreement.js), shared by the Overview, this link and the client page window.
+const LOGI_KINDS = Agreement.KINDS;
 const cleanLogistics = (raw) => {
   const t = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
   const out = {};
   for (const k of Object.keys(LOGI_KINDS)) { const v = (raw || {})[k] || {}; out[k] = { name: t(v.name, 80), phone: t(v.phone, 30), address: k === "hotel" ? t(v.address, 300) : "" }; }
   return out;
 };
-const clientContactOf = (lead) => { try { const l = JSON.parse(lead.contacts || "null"); return Array.isArray(l) ? l.find((c) => c.fromClient) || null : null; } catch { return null; } };
+const cleanExtras = (raw) => {
+  const t = (v, n) => String(v == null ? "" : v).trim().slice(0, n), one = (c) => ({ role: t(c.role, 60), name: t(c.name, 80), phone: t(c.phone, 30) });
+  return (Array.isArray(raw) ? raw.slice(0, 20) : []).filter((c) => c && typeof c === "object").map((c) => ({ ...one(c), was: c.was && typeof c.was === "object" ? one(c.was) : null }));
+};
 
 app.post("/event/:token/details", async (req, res) => {
   const s = await loadClientPage(req.params.token);
@@ -6147,6 +6107,7 @@ app.post("/event/:token/details", async (req, res) => {
   const put = (col, v, label) => { if (v && v !== (lead[col] || "")) { vals.push(v); sets.push(`${col} = $${vals.length}`); if (!changed.includes(label)) changed.push(label); } };
   // A combo: the venue goes on every date; each date has its own times.
   const others = (await pool.query("SELECT id, date, venue, event_time, soundcheck_time, contacts, food_notes, sound_manager_name, sound_manager_phone, coordinator_name, coordinator_phone FROM leads WHERE id = ANY($1) AND id <> $2 AND stage <> 'Cancelled'", [await comboLeadIds(s.lead_id), s.lead_id])).rows;
+  const known = Agreement.logistics(Agreement.gather([lead, ...others])), extras = cleanExtras(req.body.extras);
   const logi = cleanLogistics(req.body.logistics), food = txt(req.body.food, 600);
   const perDate = req.body.times && typeof req.body.times === "object" ? req.body.times : {};
   for (const o of others) {
@@ -6157,7 +6118,8 @@ app.post("/event/:token/details", async (req, res) => {
     oPut("event_time", cleanTime(t.eventTime), "event time");
     oPut("soundcheck_time", cleanTime(t.soundcheckTime), "sound check time");
     oPut("food_notes", food, "food arrangements");
-    const oc = contactsWithLogistics(o, logi);
+    const before = Agreement.listOf(o), after = Agreement.setExtras(Agreement.merge(before, logi, known), extras, false);
+    const oc = JSON.stringify(after) === JSON.stringify(before) ? null : JSON.stringify(after);
     if (oc) { oVals.push(oc); oSets.push(`contacts = $${oVals.length}`); if (!changed.includes("logistics")) changed.push("logistics"); }
     if (oSets.length) { oVals.push(o.id); await pool.query(`UPDATE leads SET ${oSets.join(", ")} WHERE id = $${oVals.length}`, oVals); }
   }
@@ -6167,14 +6129,20 @@ app.post("/event/:token/details", async (req, res) => {
   put("soundcheck_time", cleanTime(mine.soundcheckTime) || scTime, "sound check time");
   put("client_requests", notes, "special requests");
   put("food_notes", food, "food arrangements");
-  const oldC = clientContactOf(lead);
-  let working = lead;
-  if ((cName || cPhone) && (!oldC || oldC.name !== cName || oldC.phone !== cPhone)) {
-    working = { ...lead, contacts: contactsWithClientContact(lead, { name: cName, phone: cPhone }) }; changed.push("on-site contact");
+  const before = Agreement.listOf(lead), was = Agreement.clientOf(before);
+  let list = before;
+  if (cName || cPhone) {
+    const p = { name: cName || (was && was.name) || "", phone: cPhone || (was && was.phone) || "" };
+    if (!was || was.name !== p.name || was.phone !== p.phone) { list = Agreement.setClient(list, p); changed.push("on-site contact"); }
   }
-  const withLogi = contactsWithLogistics(working, logi);
-  if (withLogi) { working = { ...working, contacts: withLogi }; if (!changed.includes("logistics")) changed.push("logistics"); }
-  if (working !== lead) { vals.push(working.contacts); sets.push(`contacts = $${vals.length}`); }
+  const step = JSON.stringify(list);
+  list = Agreement.merge(list, logi, known);
+  if (JSON.stringify(list) !== step && !changed.includes("logistics")) changed.push("logistics");
+  const step2 = JSON.stringify(list);
+  // an extra that sits on another date of the combo is edited there, not added again here
+  list = Agreement.setExtras(list, extras, true);
+  if (JSON.stringify(list) !== step2) changed.push("other contacts");
+  if (JSON.stringify(list) !== JSON.stringify(before)) { vals.push(JSON.stringify(list)); sets.push(`contacts = $${vals.length}`); }
   if (!sets.length && !changed.length) return res.json({ ok: true, changed: [] });
   vals.push(new Date().toISOString()); sets.push(`client_updated_at = $${vals.length}`);
   vals.push(s.lead_id);
@@ -6214,7 +6182,9 @@ app.get("/event/:token", async (req, res) => {
        ["City", lead.city], ["Format", packageName(lead.event_type)], ["Occasion", occ], ["Guests", lead.guest_range],
        ["Band", lead.pcs ? `${lead.pcs} musicians` : ""], ["Duration", lead.duration]]
   ).filter(([, v]) => v);
-  const cc = clientContactOf(lead) || {};
+  const people = Agreement.gather([lead, ...(await pool.query("SELECT * FROM leads WHERE id = ANY($1) AND id <> $2 AND stage <> 'Cancelled' ORDER BY date ASC", [comboIds, s.lead_id])).rows]);
+  const cc = Agreement.clientOf(people) || {};
+  const exRow = (c) => `<div class="ex" data-was="${c ? escHtml(JSON.stringify(c)) : ""}" style="margin-top:10px"><input class="f ex-role" placeholder="Who is this? e.g. Decorator, Venue manager" value="${escHtml((c || {}).role || "")}"><div class="two" style="margin-top:6px"><div><input class="f ex-name" placeholder="Name" value="${escHtml((c || {}).name || "")}"></div><div><input class="f ex-phone" type="tel" placeholder="Phone" value="${escHtml((c || {}).phone || "")}"></div></div></div>`;
   const v = (x) => escHtml(x || "");
   const drumsLine = lead.drums === "venue_kit" ? "🥁 Please arrange an acoustic drum kit through your sound vendor."
     : lead.drums === "v_drums" ? "🥁 Our drummer brings electronic drums (V-drums) — no drum kit needed from your side." : "";
@@ -6237,11 +6207,14 @@ app.get("/event/:token", async (req, res) => {
       <textarea class="f" id="cpReq" rows="3" placeholder="Anything at all">${v(lead.client_requests)}</textarea>
       <h2 style="margin-top:18px">Logistics on the day</h2>
       <div class="m">Whatever you've arranged for the team — fill what you know, the rest later.</div>
-      ${(() => { const lg = logisticsOf(lead); const pair = (k, label, ph) => `<label>${label}</label><div class="two"><div><input class="f lg" data-k="${k}" data-f="name" placeholder="${ph}" value="${v((lg[k] || {}).name)}"></div><div><input class="f lg" data-k="${k}" data-f="phone" type="tel" placeholder="Phone" value="${v((lg[k] || {}).phone)}"></div></div>`;
+      ${(() => { const lg = Agreement.logistics(people); const pair = (k, label, ph) => `<label>${label}</label><div class="two"><div><input class="f lg" data-k="${k}" data-f="name" placeholder="${ph}" value="${v((lg[k] || {}).name)}"></div><div><input class="f lg" data-k="${k}" data-f="phone" type="tel" placeholder="Phone" value="${v((lg[k] || {}).phone)}"></div></div>`;
         return pair("driver", "🚗 Local driver (pick-ups and drops)", "Driver's name")
           + pair("hotel", "🏨 Hotel", "Hotel name") + `<input class="f lg" data-k="hotel" data-f="address" placeholder="Hotel address" value="${v((lg.hotel || {}).address)}" style="margin-top:8px">`
           + pair("sound", "🔊 Sound vendor", "Sound vendor's name")
           + pair("manager", "📋 Event manager / coordinator", "Name"); })()}
+      <label>👥 Other contacts</label>
+      <div id="cpExtras">${Agreement.extrasOf(people).map(exRow).join("")}</div>
+      <button class="btn" id="cpAddEx" type="button" style="margin-top:8px">+ Add another contact</button>
       <label for="cpFood">🍽 Food arrangements for the team</label>
       <textarea class="f" id="cpFood" rows="2" placeholder="e.g. Lunch at the hotel 1 pm, dinner at the venue after the show">${v(lead.food_notes)}</textarea>
       <div style="margin-top:12px"><button class="btn" id="cpSave" type="button">Save details</button> <span class="m" id="cpMsg"></span></div>
@@ -6256,14 +6229,17 @@ app.get("/event/:token", async (req, res) => {
 (function(){
   var base=${JSON.stringify("/event/" + encodeURIComponent(req.params.token))};
   var $=function(id){return document.getElementById(id)};
+  $("cpAddEx").onclick=function(){var d=document.createElement("div");d.innerHTML=${JSON.stringify(exRow(null)).replace(/</g, "\\u003c")};var e=d.firstChild;$("cpExtras").appendChild(e);e.querySelector(".ex-role").focus();};
   $("cpSave").onclick=function(){
-    var times={}; document.querySelectorAll(".cp-time").forEach(function(i){times[i.getAttribute("data-lead")]={eventTime:i.value}}); document.querySelectorAll(".cp-sc").forEach(function(i){var k=i.getAttribute("data-lead"); times[k]=times[k]||{}; times[k].soundcheckTime=i.value});
-    var logistics={}; document.querySelectorAll(".lg").forEach(function(i){var k=i.getAttribute("data-k"); logistics[k]=logistics[k]||{}; logistics[k][i.getAttribute("data-f")]=i.value;});
-    var body={venue:$("cpVenue").value,times:times,contactName:$("cpCName").value,contactPhone:$("cpCPhone").value,requests:$("cpReq").value,logistics:logistics,food:$("cpFood").value};
+    var times={}; document.querySelectorAll(".cp-time").forEach(function(i){times[i.getAttribute("data-lead")]={eventTime:i.value!==i.defaultValue?i.value:""}}); document.querySelectorAll(".cp-sc").forEach(function(i){var k=i.getAttribute("data-lead"); times[k]=times[k]||{}; times[k].soundcheckTime=i.value!==i.defaultValue?i.value:""});
+    var logistics={}; document.querySelectorAll(".lg").forEach(function(i){var k=i.getAttribute("data-k"); logistics[k]=logistics[k]||{}; if(i.value!==i.defaultValue) logistics[k][i.getAttribute("data-f")]=i.value;});
+    var extras=[]; document.querySelectorAll(".ex").forEach(function(x){var f=function(c){return x.querySelector(c)}, r=f(".ex-role"),n=f(".ex-name"),p=f(".ex-phone"); if(r.value===r.defaultValue&&n.value===n.defaultValue&&p.value===p.defaultValue) return; var w=x.getAttribute("data-was"); extras.push({was:w?JSON.parse(w):null,role:r.value,name:n.value,phone:p.value});});
+    var diff=function(id){var e=$(id);return e.value!==e.defaultValue?e.value:""};
+    var body={venue:diff("cpVenue"),times:times,extras:extras,contactName:diff("cpCName"),contactPhone:diff("cpCPhone"),requests:diff("cpReq"),logistics:logistics,food:diff("cpFood")};
     $("cpSave").disabled=true; $("cpMsg").textContent="Saving…";
     fetch(base+"/details",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})
       .then(function(r){return r.json().then(function(j){if(!r.ok) throw new Error(j.error||"Could not save"); return j;})})
-      .then(function(j){$("cpMsg").textContent=j.changed&&j.changed.length?"✓ Saved — thank you, we've been notified.":"✓ Nothing new to save.";})
+      .then(function(j){document.querySelectorAll("#cpForm input, #cpForm textarea").forEach(function(i){i.defaultValue=i.value}); document.querySelectorAll(".ex").forEach(function(x){var f=function(c){return x.querySelector(c).value.trim()}; if(f(".ex-name")||f(".ex-phone")) x.setAttribute("data-was",JSON.stringify({role:f(".ex-role")||"Contact",name:f(".ex-name"),phone:f(".ex-phone")}));}); $("cpMsg").textContent=j.changed&&j.changed.length?"✓ Saved — thank you, we've been notified.":"✓ Nothing new to save.";})
       .catch(function(e){$("cpMsg").textContent=e.message;})
       .then(function(){$("cpSave").disabled=false;});
   };
@@ -6861,7 +6837,7 @@ function artistContacts(r) {
     if (r.sound_manager_name || r.sound_manager_phone) list.push({ role: "Sound manager", name: r.sound_manager_name || "", phone: r.sound_manager_phone || "" });
     if (r.coordinator_name || r.coordinator_phone) list.push({ role: "Event coordinator", name: r.coordinator_name || "", phone: r.coordinator_phone || "" });
   }
-  return list.filter((c) => c && !c.fromClient && !/client/i.test(c.role || "") && (c.phone || c.name)).map((c) => ({ role: c.role || "Contact", name: c.name || "", phone: c.phone || "", address: c.address || "" }));
+  return list.filter((c) => c && !c.fromClient && !c.byHost && !/client/i.test(c.role || "") && (c.phone || c.name)).map((c) => ({ role: c.role || "Contact", name: c.name || "", phone: c.phone || "", address: c.address || "" }));
 }
 
 // Everything one artist sees: their events (details, travel, line-up, pay, claims) and their money with us.
