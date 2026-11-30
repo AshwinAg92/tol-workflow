@@ -42,7 +42,10 @@ const { STAGES, PACKAGES, ADDONS, PRICING, TEAM, EXPERIENCES, OCCASIONS, GUEST_R
 // Simple signed-cookie sessions (no extra session-store dependency needed).
 // SESSION_SECRET should be set in Railway's Variables tab in production —
 // falls back to a fixed dev value so local runs still work.
-const SESSION_SECRET = process.env.SESSION_SECRET || "tol-dev-secret-change-me";
+// On the live server a missing secret is never replaced by the value anyone can read here: one is derived from the
+// database's own private address instead.
+const SESSION_SECRET = process.env.SESSION_SECRET
+  || (Object.keys(process.env).some((k) => k.startsWith("RAILWAY_")) ? crypto.createHash("sha256").update("tol-session:" + process.env.DATABASE_URL).digest("hex") : "tol-dev-secret-change-me");
 const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 function parseCookies(req) {
@@ -93,7 +96,7 @@ async function getSessionUser(req) {
 function setSessionCookie(res, userId) {
   const payload = Buffer.from(JSON.stringify({ uid: userId, exp: Date.now() + SESSION_MAX_AGE_MS })).toString("base64url");
   const token = signValue(payload);
-  res.setHeader("Set-Cookie", `tol_session=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${Math.floor(SESSION_MAX_AGE_MS / 1000)}; SameSite=Lax`);
+  res.setHeader("Set-Cookie", `tol_session=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${Math.floor(SESSION_MAX_AGE_MS / 1000)}; SameSite=Lax${res.req && /https/.test(String(res.req.headers["x-forwarded-proto"] || "")) ? "; Secure" : ""}`);
 }
 function clearSessionCookie(res) {
   res.setHeader("Set-Cookie", `tol_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`);
@@ -313,11 +316,40 @@ async function upsertB2bContact({ name, phone, company, city, instagram }) {
 }
 
 const app = express();
+// A route that fails answers straight away with an error instead of leaving the screen waiting for the 20-second timeout.
+["get", "post", "put", "patch", "delete"].forEach((m) => {
+  const real = app[m].bind(app);
+  app[m] = (path, ...hs) => (hs.length ? real(path, ...hs.flat().map((h) => (typeof h === "function" && h.length < 4
+    ? function (req, res, next) { try { const r = h(req, res, next); if (r && typeof r.catch === "function") r.catch(next); } catch (err) { next(err); } } : h))) : real(path));
+});
+app.use((req, res, next) => { res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("X-Frame-Options", "SAMEORIGIN"); res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin"); next(); });
+// What strangers type (enquiry form, client and artist links, registration, feedback) is shown inside the CRM, so
+// characters that could turn into page code are swapped for look-alikes before anything is saved.
+const PUBLIC_WRITE = /^\/(api\/(leads\/?$|public\/)|event\/|trip\/|join)/i;
+const harmless = (v, d = 0) => (typeof v === "string" ? v.replace(/</g, "‹").replace(/>/g, "›").replace(/"/g, "”") : d > 6 ? v
+  : Array.isArray(v) ? v.map((x) => harmless(x, d + 1)) : v && typeof v === "object" && !Buffer.isBuffer(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, harmless(x, d + 1)])) : v);
 app.use(compression()); // gzip: app.js 780KB -> ~170KB, API JSON ~5x smaller
 app.use(cors());
 const _jsonSmall = express.json();
 // The confirmation-PDF upload carries a few hundred KB of base64, so it gets its own larger parser on the route itself.
 app.use((req, res, next) => (/\/confirmation-pdf$/.test(req.path) ? next() : _jsonSmall(req, res, next)));
+app.use((req, res, next) => { if (req.method !== "GET" && PUBLIC_WRITE.test(req.path) && req.body) req.body = harmless(req.body); next(); });
+// The big lists (all leads, all quotes) are asked for on almost every screen. The app sends the fingerprint of the copy
+// it already has; when nothing changed the answer is one short line instead of half a megabyte.
+app.use(["/api/leads", "/api/quotes"], (req, res, next) => {
+  if (req.method !== "GET" || req.path !== "/" || req.get("x-have") === undefined) return next();
+  const json = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode !== 200) return json(body);
+    const text = JSON.stringify(body);
+    const tag = crypto.createHash("sha1").update(text).digest("base64url");
+    res.setHeader("x-tag", tag);
+    if (req.get("x-have") === tag) { res.setHeader("x-same", "1"); return json({ __same: true }); }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    return res.send(text);
+  };
+  next();
+});
 // A dropped DB connection mid-query throws inside a route handler that has
 // no individual try/catch. The global unhandledRejection listener above
 // stops that from crashing the whole process, but it can't send a response
@@ -535,14 +567,22 @@ app.get("/", (req, res) => {
 const packageName = (id) => PACKAGES.find((p) => p.id === id)?.name || id;
 
 // ---------- Auth routes ----------
+// Password guessing: 10 wrong tries for a username from one place (40 from that place for any username) means a 15-minute wait.
+const loginFails = new Map();
+const loginKeyHot = (k, max) => { const f = loginFails.get(k); return !!f && Date.now() - f.at < 15 * 60e3 && f.n >= max; };
+const loginFailed = (k) => { const f = loginFails.get(k); loginFails.set(k, f && Date.now() - f.at < 15 * 60e3 ? { n: f.n + 1, at: f.at } : { n: 1, at: Date.now() }); if (loginFails.size > 5000) loginFails.clear(); };
 app.post("/api/auth/login", async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: "Username and password are required" });
+  const ip = clientIp(req), kUser = `u:${ip}:${String(username).toLowerCase()}`, kIp = `i:${ip}`;
+  if (loginKeyHot(kUser, 10) || loginKeyHot(kIp, 40)) return res.status(429).json({ error: "Too many wrong tries. Please wait 15 minutes and try again." });
   const { rows } = await pool.query("SELECT * FROM users WHERE username = $1", [username]);
   const user = rows[0];
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  if (!user || !(await bcrypt.compare(String(password), user.password_hash))) {
+    loginFailed(kUser); loginFailed(kIp);
     return res.status(401).json({ error: "Incorrect username or password" });
   }
+  loginFails.delete(kUser);
   setSessionCookie(res, user.id);
   res.json({ id: user.id, username: user.username, accessLevel: user.access_level });
 });
@@ -1111,7 +1151,25 @@ app.patch("/api/pricing", requireAuth, requireAdmin, async (req, res) => {
 
 // ---------- Leads ----------
 app.get("/api/leads", requireAuth, async (req, res) => {
-  const { rows } = await pool.query("SELECT * FROM leads ORDER BY created_at DESC");
+  const ask = (sql) => pool.query(sql).then((r) => r.rows);
+  const [rows, paymentSums, dueReimbursementSums, refundSums, lastQuoted, teamCounts, travelCounts] = await Promise.all([
+    ask("SELECT * FROM leads ORDER BY created_at DESC"),
+    ask("SELECT lead_id, COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'received' AND type = 'payment' GROUP BY lead_id"),
+    ask("SELECT lead_id, COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'client_reimbursement' AND status = 'due' GROUP BY lead_id"),
+    ask("SELECT lead_id, status, COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'refund' GROUP BY lead_id, status"),
+    ask("SELECT lead_id, MAX(created_at) AS last_quoted_at, COUNT(*) AS quote_count FROM quotes GROUP BY lead_id"),
+    ask("SELECT lead_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'accepted') AS accepted, COUNT(*) FILTER (WHERE status = 'declined') AS declined FROM event_assignments GROUP BY lead_id"),
+    // A trip made of several legs (same group_id) counts once: booked / done only when every leg is.
+    ask(`SELECT lead_id, COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE all_booked) AS booked,
+      COUNT(*) FILTER (WHERE all_done) AS done
+    FROM (
+      SELECT travel_legs.lead_id, COALESCE(travel_legs.group_id, travel_legs.id) AS trip,
+        bool_and(travel_legs.status IN ('booked','self_arranged')) AS all_booked,
+        bool_and(travel_legs.status = 'self_arranged' OR (travel_legs.status = 'booked' AND EXISTS (SELECT 1 FROM documents d WHERE d.travel_leg_id = travel_legs.id))) AS all_done
+      FROM travel_legs WHERE travel_legs.lead_id IS NOT NULL GROUP BY travel_legs.lead_id, COALESCE(travel_legs.group_id, travel_legs.id)
+    ) t GROUP BY lead_id`),
+  ]);
   // The old single `advance` column is dead — nothing writes to it anymore.
   // Real payments live in the payments table (recorded via Accounts, the
   // Confirm-event flow, or combo bookings). Compute the true received total
@@ -1125,33 +1183,18 @@ app.get("/api/leads", requireAuth, async (req, res) => {
   // revenue), so mixing it in here would make Balance (Final − Received +
   // Reimbursement due) go permanently negative by the reimbursed amount the
   // moment a reimbursement is settled, even though nothing is actually owed.
-  const paymentSums = (await pool.query("SELECT lead_id, COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'received' AND type = 'payment' GROUP BY lead_id")).rows;
   const receivedByLead = {};
   paymentSums.forEach((p) => (receivedByLead[p.lead_id] = Number(p.total)));
-  const dueReimbursementSums = (await pool.query("SELECT lead_id, COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'client_reimbursement' AND status = 'due' GROUP BY lead_id")).rows;
-  const refundSums = (await pool.query("SELECT lead_id, status, COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'refund' GROUP BY lead_id, status")).rows;
   const refundDueByLead = {}, refundPaidByLead = {};
   refundSums.forEach((r) => { (r.status === "paid" ? refundPaidByLead : refundDueByLead)[r.lead_id] = Number(r.total); });
   const dueReimbursementByLead = {};
   dueReimbursementSums.forEach((p) => (dueReimbursementByLead[p.lead_id] = Number(p.total)));
   // So the Leads tab can show "when did I last quote this person" -- helps
   // judge when a follow-up is actually due instead of guessing.
-  const lastQuoted = (await pool.query("SELECT lead_id, MAX(created_at) AS last_quoted_at, COUNT(*) AS quote_count FROM quotes GROUP BY lead_id")).rows;
   const lastQuotedByLead = {};
   lastQuoted.forEach((q) => (lastQuotedByLead[q.lead_id] = { last_quoted_at: q.last_quoted_at, quote_count: Number(q.quote_count) }));
-  const teamCounts = (await pool.query(`SELECT lead_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'accepted') AS accepted, COUNT(*) FILTER (WHERE status = 'declined') AS declined FROM event_assignments GROUP BY lead_id`)).rows;
   const teamByLead = {};
   teamCounts.forEach((t) => (teamByLead[t.lead_id] = { total: Number(t.total), accepted: Number(t.accepted), declined: Number(t.declined) }));
-  // A trip made of several legs (same group_id) counts once: booked / done only when every leg is.
-  const travelCounts = (await pool.query(`SELECT lead_id, COUNT(*) AS total,
-      COUNT(*) FILTER (WHERE all_booked) AS booked,
-      COUNT(*) FILTER (WHERE all_done) AS done
-    FROM (
-      SELECT travel_legs.lead_id, COALESCE(travel_legs.group_id, travel_legs.id) AS trip,
-        bool_and(travel_legs.status IN ('booked','self_arranged')) AS all_booked,
-        bool_and(travel_legs.status = 'self_arranged' OR (travel_legs.status = 'booked' AND EXISTS (SELECT 1 FROM documents d WHERE d.travel_leg_id = travel_legs.id))) AS all_done
-      FROM travel_legs WHERE travel_legs.lead_id IS NOT NULL GROUP BY travel_legs.lead_id, COALESCE(travel_legs.group_id, travel_legs.id)
-    ) t GROUP BY lead_id`)).rows;
   const travelByLead = {};
   travelCounts.forEach((t) => (travelByLead[t.lead_id] = { total: Number(t.total), booked: Number(t.booked), done: Number(t.done) }));
   // Admin-only: other events' travel that overlaps a still-open lead's date, so a
@@ -1497,6 +1540,7 @@ app.post("/api/leads", async (req, res) => {
   if (!name || !eventType || !date) {
     return res.status(400).json({ error: "name, eventType, and date are required" });
   }
+  if (!isDayString(date) || typeof date !== "string" || (altDate && !isDayString(altDate))) return res.status(400).json({ error: "Please pick a valid date." });
   // Reject any enquiry for a date that's already passed — a past date can't
   // be booked, and letting it through just clutters the pipeline. Uses the
   // same UTC-date convention as the rest of the app for consistency.
@@ -2158,6 +2202,14 @@ async function fetchWebsiteTraffic() {
 app.get("/api/website-traffic", requireAuth, requireAdmin, async (req, res) => {
   const isFresh = websiteTrafficCache.data && (Date.now() - websiteTrafficCache.fetchedAt) < WEBSITE_TRAFFIC_TTL_MS;
   if (isFresh) return res.json(websiteTrafficCache.data);
+  if (websiteTrafficCache.data) { // show the last figures now, fetch fresh ones behind the scenes
+    if (!websiteTrafficCache.busy) {
+      websiteTrafficCache.busy = true;
+      fetchWebsiteTraffic().then((t) => { if (t && !t.notConnected) websiteTrafficCache = { data: t, fetchedAt: Date.now() }; else websiteTrafficCache.busy = false; })
+        .catch((err) => { websiteTrafficCache.busy = false; console.error("Website traffic refresh failed:", err.message); });
+    }
+    return res.json(websiteTrafficCache.data);
+  }
   try {
     const traffic = await fetchWebsiteTraffic();
     if (traffic && !traffic.notConnected) {
@@ -2739,7 +2791,7 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
       pool.query(`
         INSERT INTO admin_notifications (id, message, assignment_id, created_at)
         VALUES ($1, $2, NULL, $3)
-      `, [uuid(), `New event confirmed: ${lead.name} on ${lead.date}${lead.city ? ` in ${lead.city}` : ""} — needs staffing.`, new Date().toISOString()]).catch(() => {});
+      `, [uuid(), `New event confirmed: ${escHtml(lead.name)} on ${lead.date}${lead.city ? ` in ${escHtml(lead.city)}` : ""} — needs staffing.`, new Date().toISOString()]).catch(() => {});
     } else {
       const reasonSuffix = req.body.stage === "Cancelled" && req.body.cancellation_reason ? ` — ${req.body.cancellation_reason}` : "";
       logActivity(req, `${lead.name}: ${lead.stage} → ${req.body.stage}${reasonSuffix}`, lead.id);
@@ -3995,7 +4047,7 @@ app.post("/api/my/assignments/:id/respond", requireAuth, async (req, res) => {
     await pool.query(`
       INSERT INTO admin_notifications (id, message, assignment_id, created_at)
       VALUES ($1, $2, $3, $4)
-    `, [uuid(), `${member.name} ${status} ${lead.name} on ${lead.date}.`, a.id, new Date().toISOString()]);
+    `, [uuid(), `${escHtml(member.name)} ${status} ${escHtml(lead.name)} on ${lead.date}.`, a.id, new Date().toISOString()]);
   }
 
   res.json((await pool.query("SELECT * FROM event_assignments WHERE id = $1", [a.id])).rows[0]);
@@ -4019,7 +4071,7 @@ app.post("/api/my/assignments/:id/request-cancel", requireAuth, async (req, res)
     await pool.query(`
       INSERT INTO admin_notifications (id, message, assignment_id, created_at)
       VALUES ($1, $2, $3, $4)
-    `, [uuid(), `${member.name} wants to cancel their spot on ${lead.name} (${lead.date}) — reason: ${reason}`, a.id, new Date().toISOString()]);
+    `, [uuid(), `${escHtml(member.name)} wants to cancel their spot on ${escHtml(lead.name)} (${lead.date}) — reason: ${escHtml(reason)}`, a.id, new Date().toISOString()]);
   }
   res.json((await pool.query("SELECT * FROM event_assignments WHERE id = $1", [a.id])).rows[0]);
 });
@@ -4925,6 +4977,11 @@ app.post("/api/expenses", requireAuth, requireSection("accounts"), requireAdmin,
   const { leadId, teamId, head, amount, paid, notes, paymentDate, paymentMode, paidByTeamId, billToClient } = req.body;
   if (!head || amount === undefined) return res.status(400).json({ error: "head and amount are required" });
   if (!(Number(amount) > 0)) return res.status(400).json({ error: "Enter the amount." });
+  // One fee per artist per event: a double click on Save must not make us owe it twice.
+  if (teamId && leadId && /^Artist fee/i.test(String(head))
+    && (await pool.query("SELECT 1 FROM expenses WHERE lead_id = $1 AND team_id = $2 AND category = 'artist_fee'", [leadId, teamId])).rows.length) {
+    return res.status(409).json({ error: "This artist already has a fee for this event. Refresh to see it." });
+  }
   // Paid out of a team member's pocket: they're owed it, through Team Pay.
   if (paidByTeamId) {
     const m = (await pool.query("SELECT name FROM team WHERE id = $1", [paidByTeamId])).rows[0];
@@ -5473,8 +5530,9 @@ app.get("/api/documents", requireAuth, async (req, res) => {
 app.get("/api/documents/:id/file", async (req, res) => {
   const doc = (await pool.query("SELECT original_name, mime_type, file_data FROM documents WHERE id = $1", [req.params.id])).rows[0];
   if (!doc || !doc.file_data) return res.status(404).send("File not found");
+  const safe = /^(application\/pdf|image\/(png|jpe?g|webp|gif|heic|heif)|text\/plain)$/i.test(doc.mime_type || "");
   res.setHeader("Content-Type", doc.mime_type || "application/octet-stream");
-  res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(doc.original_name)}"`);
+  res.setHeader("Content-Disposition", `${safe ? "inline" : "attachment"}; filename="${encodeURIComponent(doc.original_name)}"`);
   res.send(doc.file_data);
 });
 
@@ -6211,6 +6269,10 @@ async function planHashFor(leadId, teamId) {
     WHERE ${COMBO_LEG_WHERE('tl.')}`, [leadId, teamId]);
   if (!rows.length) return null;
   const docs = (await pool.query("SELECT travel_leg_id, COUNT(*) AS n FROM documents WHERE travel_leg_id = ANY($1) GROUP BY travel_leg_id", [rows.map((r) => r.id)])).rows;
+  return planHashOf(rows, docs);
+}
+function planHashOf(rows, docs) {
+  if (!rows.length) return null;
   const txt = orderLegs(rows).map((r) => [r.mode, r.from_city, r.to_city, r.departure_at, r.arrival_at, r.departure_time, r.arrival_time, r.status, r.booking_ref, r.preferred_service, (docs.find((d) => d.travel_leg_id === r.id) || {}).n || 0].join("|")).join("\n");
   return crypto.createHash("sha1").update(txt).digest("hex");
 }
@@ -6341,6 +6403,16 @@ async function buildTravelDesk(user) {
   const legs = (await pool.query("SELECT id, lead_id, to_lead_id, from_lead_id, mode, status, from_city, to_city, departure_at FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [ids])).rows;
   const mem = legs.length ? (await pool.query("SELECT leg_id, team_id FROM travel_leg_members WHERE leg_id = ANY($1)", [legs.map((l) => l.id)])).rows : [];
   const docLegs = new Set(legs.length ? (await pool.query("SELECT DISTINCT travel_leg_id FROM documents WHERE travel_leg_id = ANY($1)", [legs.map((l) => l.id)])).rows.map((d) => d.travel_leg_id) : []);
+  // For "sent" and "seen": the same comparison planHashFor/travelAckState make, worked out here in one go.
+  const anyDate = comboKeys.length ? (await pool.query("SELECT id, combo_group_id FROM leads WHERE combo_group_id = ANY($1) ORDER BY date ASC, id ASC", [comboKeys])).rows : [];
+  const wide = [...new Set([...ids, ...anyDate.map((x) => x.id)])];
+  const pLegs = (await pool.query("SELECT id, lead_id, to_lead_id, from_lead_id, group_id, trip_order, mode, from_city, to_city, departure_at, arrival_at, departure_time, arrival_time, status, booking_ref, preferred_service FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [wide])).rows;
+  const pIds = pLegs.map((x) => x.id);
+  const [pMem, pDocs, pSends, pAcks] = await Promise.all([
+    pool.query("SELECT leg_id, team_id FROM travel_leg_members WHERE leg_id = ANY($1)", [pIds]), pool.query("SELECT travel_leg_id, COUNT(*) AS n FROM documents WHERE travel_leg_id = ANY($1) GROUP BY travel_leg_id", [pIds]),
+    pool.query("SELECT team_id, lead_id, plan_hash FROM travel_sends WHERE lead_id = ANY($1)", [wide]), pool.query("SELECT team_id, lead_id, plan_hash FROM travel_acks WHERE lead_id = ANY($1)", [wide]),
+  ]).then((rs) => rs.map((r) => r.rows));
+  const onLeg = new Set(pMem.map((m) => m.leg_id + "|" + m.team_id));
   const norm = (c) => String(c || "").trim().toLowerCase();
   const events = [];
   // A combo (same combo_group_id) is ONE row: its dates share one travel plan.
@@ -6366,11 +6438,13 @@ async function buildTravelDesk(user) {
     const noTicket = myLegs.filter((x) => x.mode !== "stay" && x.status === "booked" && !docLegs.has(x.id));
     const people = [...traveller];
     let sent = 0, seen = 0;
+    const whole = l.combo_group_id ? anyDate.filter((x) => x.combo_group_id === l.combo_group_id).map((x) => x.id) : [l.id];
     for (const t of people) {
-      const hash = await planHashFor(l.id, t);
-      const sd = (await pool.query("SELECT plan_hash FROM travel_sends WHERE team_id = $1 AND lead_id = $2", [t, anchor])).rows[0];
+      const hash = planHashOf(pLegs.filter((x) => (whole.includes(x.lead_id) || whole.includes(x.to_lead_id) || whole.includes(x.from_lead_id)) && onLeg.has(x.id + "|" + t)), pDocs);
+      const sd = pSends.find((x) => x.team_id === t && x.lead_id === anchor);
       if (sd && sd.plan_hash === hash) sent += 1;
-      if ((await travelAckState(l.id, t)).state === "seen") seen += 1;
+      const ak = pAcks.find((x) => x.team_id === t && x.lead_id === whole[0]);
+      if (hash && ak && ak.plan_hash === hash) seen += 1;
     }
     const days = Math.round((new Date(l.date + "T00:00:00Z") - new Date(todayIst + "T00:00:00Z")) / 864e5);
     let next = "All set", kind = "done";
@@ -6414,7 +6488,9 @@ async function checkinLaunchMs() {
 // Departure as a moment in time (IST), or null when the date or time isn't set.
 function legDepartMs(leg) {
   const day = String(leg.departure_at || "").slice(0, 10);
-  const m = /^(\d{1,2}):(\d{2})/.exec(String(leg.departure_time || ""));
+  // Older journeys keep the time inside the date ("2026-12-04T16:39"); midnight there only means "no time given".
+  const inDate = /T(\d{2}:\d{2})/.exec(String(leg.departure_at || ""));
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(leg.departure_time || (inDate && inDate[1] !== "00:00" ? inDate[1] : "")));
   if (!isDayString(day) || !m) return null;
   return Date.parse(`${day}T${m[1].padStart(2, "0")}:${m[2]}:00+05:30`);
 }
@@ -6686,7 +6762,7 @@ app.get("/api/public/me/:token", async (req, res) => {
 // The same for an artist logged into the app.
 app.get("/api/my/portal", requireAuth, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  if (!req.user.team_id) return res.json({ name: req.user.username, upcoming: [], past: [], money: { items: [], payouts: [], owedNow: 0, upcoming: 0, received: 0, receivedThisMonth: 0 } });
+  if (!req.user.team_id) return res.json({ name: req.user.username, upcoming: [], past: [], money: { items: [], payouts: [], history: [], advance: 0, owedNow: 0, upcoming: 0, received: 0, receivedThisMonth: 0 }, checkinsNow: [], ratingsDue: [], myRatings: null });
   const m = (await pool.query("SELECT id, name, role FROM team WHERE id = $1", [req.user.team_id])).rows[0];
   if (!m) return res.status(404).json({ error: "Your login isn't linked to a team member — ask Team TOL." });
   res.json(await buildArtistPortal(await loadArtistPortalFor(m)));
@@ -7158,7 +7234,7 @@ app.get("/join-us", async (req, res) => {
   }
   regFormPage(req, res, !!link.enabled);
 });
-const regUpload = upload.fields([{ name: "file1", maxCount: 1 }, { name: "file2", maxCount: 1 }, { name: "file3", maxCount: 1 }]);
+const regUpload = [upload.fields([{ name: "file1", maxCount: 1 }, { name: "file2", maxCount: 1 }, { name: "file3", maxCount: 1 }]), (req, res, next) => { req.body = harmless({ ...req.body }); next(); }];
 app.post("/join-us", regUpload, async (req, res) => {
   const link = await getRegLink();
   if (!link || !link.enabled) return res.status(404).json({ error: "Registrations are currently closed." });
@@ -7265,7 +7341,7 @@ const cardUpload = upload.fields([{ name: "portrait", maxCount: 1 }, { name: "wi
 app.post("/api/event-cards", requireAuth, requireAnySection(["leads"]), cardUpload, async (req, res) => {
   const portrait = req.files?.portrait?.[0], wide = req.files?.wide?.[0];
   if (!portrait || !wide) return res.status(400).json({ error: "Card images missing" });
-  if (![portrait, wide].every((f) => /^image\/png$/i.test(f.mimetype))) return res.status(400).json({ error: "Card must be PNG" });
+  if (![portrait, wide].every((f) => /^image\/(png|jpeg)$/i.test(f.mimetype))) return res.status(400).json({ error: "Card must be an image" });
   const token = crypto.randomBytes(16).toString("base64url");
   await pool.query("INSERT INTO event_cards (token, portrait, wide, title, description, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
     [token, portrait.buffer, wide.buffer, String(req.body.title || "").slice(0, 120), String(req.body.description || "").slice(0, 240), new Date().toISOString()]);
@@ -7274,7 +7350,7 @@ app.post("/api/event-cards", requireAuth, requireAnySection(["leads"]), cardUplo
 app.get("/card/:token/:which(portrait|wide).png", async (req, res) => {
   const row = (await pool.query(`SELECT ${req.params.which} AS img FROM event_cards WHERE token = $1`, [req.params.token])).rows[0];
   if (!row || !row.img) return res.status(404).send("Not found");
-  res.setHeader("Content-Type", "image/png");
+  res.setHeader("Content-Type", row.img[0] === 0xff ? "image/jpeg" : "image/png");
   res.setHeader("Cache-Control", "public, max-age=86400");
   res.send(row.img);
 });
@@ -7287,7 +7363,7 @@ app.get("/card/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(row.title)} — Together, Out Loud</title>
 <meta property="og:type" content="website"><meta property="og:site_name" content="Together, Out Loud"><meta property="og:title" content="${escHtml(row.title)}"><meta property="og:description" content="${escHtml(row.description)}">
-<meta property="og:image" content="${img}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:url" content="${host}/card/${t}">
+<meta property="og:image" content="${img}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:url" content="${host}/card/${t}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${img}">
 <style>body{margin:0;background:#FBF6EC;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}body{flex-direction:column;gap:14px;font-family:Georgia,serif}img{max-width:100%;max-height:84vh;border-radius:14px;box-shadow:0 8px 30px rgba(60,40,20,.18)}.f{font-size:14px;color:#7a5a3a}.f a{color:#C1602B;text-decoration:none;margin:0 6px}</style></head>
 <body><img src="${host}/card/${t}/portrait.png" alt="${escHtml(row.title)}"><div class="f"><a href="https://www.instagram.com/togetheroutloudclub">Instagram</a>·<a href="https://www.togetheroutloud.in">togetheroutloud.in</a></div></body></html>`);
@@ -7854,6 +7930,16 @@ app.post("/api/admin/backup/email", requireAuth, requireAdmin, async (req, res) 
 app.use((req, res) => {
   if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Not found" });
   res.status(404).sendFile(path.join(__dirname, "public", "404.html"));
+});
+
+// Any failure ends here: a plain message for the person, the details in the log.
+app.use((err, req, res, next) => {
+  const code = err.code === "LIMIT_FILE_SIZE" ? 413 : err.status && err.status < 500 ? err.status : err.code && /^LIMIT_/.test(err.code) ? 400 : 500;
+  if (code >= 500) console.error(`${req.method} ${req.path} failed:`, err);
+  if (res.headersSent) return next(err);
+  const msg = code === 413 ? "That file is too big — the limit is 15 MB." : code >= 500 ? "Something went wrong on our side. Nothing was lost — please try again." : "That request couldn't be read.";
+  if (req.path.startsWith("/api/") || req.method !== "GET") return res.status(code).json({ error: msg });
+  res.status(code).send(msg);
 });
 
 const PORT = process.env.PORT || 3300;

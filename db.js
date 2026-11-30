@@ -365,6 +365,10 @@ async function setup() {
     "CREATE INDEX IF NOT EXISTS idx_legs_from ON travel_legs(from_lead_id)",
     "CREATE INDEX IF NOT EXISTS idx_temp_lead ON temp_artists(lead_id)",
     "CREATE INDEX IF NOT EXISTS idx_feedback_lead ON feedback(lead_id)",
+    "CREATE INDEX IF NOT EXISTS idx_quotes_lead ON quotes(lead_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_msgs_lead ON event_messages(lead_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_users_team ON users(team_id)",
+    "CREATE INDEX IF NOT EXISTS idx_legmem_team ON travel_leg_members(team_id)",
   ];
   // First pass is quiet: on a brand-new database some indexes need columns that later migrations add. They are retried at the end of setup().
   for (const ddl of INDEX_DDL) { try { await pool.query(ddl); } catch (e) { /* retried below */ } }

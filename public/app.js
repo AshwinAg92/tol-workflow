@@ -141,7 +141,7 @@ function openReleaseDateModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="max-width:460px;">
-        <div class="modal-head"><h3>Release ${fmtDate(lead.date)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Release ${fmtDate(lead.date)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small" style="margin-top:0;">${lead.name} is ${lead.stage} for this date. Let the others know it's gone, then move them to Not Interested.</p>
           ${others.map((o) => `
@@ -188,7 +188,7 @@ function confirmDateClash(lead, onProceed) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="max-width:420px;">
-        <div class="modal-head"><h3>Heads up — same date</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Heads up — same date</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div style="background:#FFF4E5; color:#8A5A1F; padding:10px 12px; border-radius:6px; font-size:13.5px; margin-bottom:14px;">
           ⚠️ ${lead.name}'s date (${fmtDate(lead.date)}) is also taken by:
           <ul style="margin:6px 0 0 18px; padding:0;">${dateClashes(lead).map((o) => `<li><b>${o.name}</b> — ${o.stage}${o.city ? ", " + o.city : ""}</li>`).join("")}</ul>
@@ -647,7 +647,7 @@ function openCancelEventModal(lead, held, settleOnly) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:460px; max-width:96vw;">
-          <div class="modal-head"><h3>${settleOnly ? "Settle cancellation" : "Cancel"} — ${escH(lead.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>${settleOnly ? "Settle cancellation" : "Cancel"} — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             ${settleOnly ? "" : `
             <label>Why is it cancelled?</label>
@@ -716,7 +716,7 @@ function openRefundPaidModal(payment, leadName) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:420px; max-width:96vw;">
-          <div class="modal-head"><h3>Refund paid — ${escH(leadName)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>Refund paid — ${escH(leadName)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <p>Refund of <b>${inr(payment.amount)}</b> sent to the client.</p>
             <label>Date paid</label><input id="rfDate" type="date" max="${today}" value="${today}" />
@@ -748,7 +748,7 @@ function openNotInterestedReasonModal(leadName) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:420px; max-width:96vw;">
-          <div class="modal-head"><h3>Why is "${leadName}" not interested?</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>Why is "${leadName}" not interested?</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <label>Reason</label>
             <select id="niReasonSelect">
@@ -1173,12 +1173,21 @@ async function makeEventCardWide(lead, kind) {
 }
 // Uploads the portrait + landscape card and returns the public link whose
 // preview WhatsApp shows inside the chat.
+async function asJpeg(blob) {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
+    const out = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.88));
+    return out && out.size < blob.size ? out : blob;
+  } catch { return blob; }
+}
 async function publishEventCard(lead, kind, portraitBlob) {
   const wide = await makeEventCardWide(lead, kind);
   const first = leadFirstName(lead) || "";
   const fd = new FormData();
-  fd.append("portrait", portraitBlob, "card.png");
-  fd.append("wide", wide, "wide.png");
+  fd.append("portrait", await asJpeg(portraitBlob), "card");
+  fd.append("wide", await asJpeg(wide), "wide");
   fd.append("title", kind === "tentative" ? `${first}, we're holding your date` : `It's official, ${first}!`);
   fd.append("description", `${packageName(lead.event_type)}${lead.date ? " on " + fmtDate(lead.date) : ""}${lead.city ? " in " + lead.city : ""} — with Together, Out Loud`);
   const resp = await fetch("/api/event-cards", { method: "POST", body: fd, credentials: "include" });
@@ -1305,8 +1314,8 @@ async function publishQuoteCard(lead, f) {
   const first = leadFirstName(lead) || "";
   const { amount } = quoteCardFields(f);
   const fd = new FormData();
-  fd.append("portrait", portrait, "card.png");
-  fd.append("wide", wide, "wide.png");
+  fd.append("portrait", await asJpeg(portrait), "card");
+  fd.append("wide", await asJpeg(wide), "wide");
   fd.append("title", `${first}, here's your quotation`);
   fd.append("description", `${f.format || packageName(lead.event_type)}${amount ? " — " + amount : ""}${f.location ? " in " + f.location : ""} — with Together, Out Loud`);
   const resp = await fetch("/api/event-cards", { method: "POST", body: fd, credentials: "include" });
@@ -1695,12 +1704,17 @@ async function downloadQuotePDF({ clientName, date, fields, shareOptions = null 
 
 
 
+// The big lists: the last answer is kept with its fingerprint, and only fetched again when something in it changed.
+const KEPT = {};
+const KEEP_LISTS = new Set(["/api/leads", "/api/quotes"]);
 async function api(path, opts) {
+  const keep = !opts && KEEP_LISTS.has(path);
   const res = await fetch(path, {
     ...opts,
     credentials: "include",
-    headers: { "Content-Type": "application/json", ...(opts?.headers || {}) },
+    headers: { "Content-Type": "application/json", ...(keep ? { "x-have": (KEPT[path] || {}).tag || "" } : {}), ...(opts?.headers || {}) },
   });
+  if (res.status === 401 && CURRENT_USER && !path.startsWith("/api/auth/")) { location.reload(); throw new Error("Your login has ended — please log in again."); }
   if (!res.ok) {
     let message = "Request failed", code = null;
     try { const j = await res.json(); message = j.error || message; code = j.code || null; } catch { /* body wasn't JSON */ }
@@ -1713,6 +1727,12 @@ async function api(path, opts) {
     throw new Error(message);
   }
   if (res.status === 204) return null; // no body to parse (e.g. DELETE responses)
+  if (keep) {
+    const text = await res.text();
+    if (text === '{"__same":true}') { if (KEPT[path]) return JSON.parse(KEPT[path].text); return api(path, { headers: {} }); }
+    if (res.headers.get("x-tag")) KEPT[path] = { tag: res.headers.get("x-tag"), text };
+    return JSON.parse(text);
+  }
   return res.json();
 }
 
@@ -2103,7 +2123,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
       root.innerHTML = `
         <div class="modal-overlay" id="overlay">
           <div class="modal-card" style="max-width:400px;">
-            <div class="modal-head"><h3>Done</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+            <div class="modal-head"><h3>Done</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
             <p style="margin:14px 0;">Followed up with ${sentCount} of ${queue.length}${skippedNoPhone > 0 ? ` (${skippedNoPhone} skipped — no phone number on file)` : ""}.</p>
             <button class="btn-primary" id="bulkWaFinishBtn" style="width:100%;">Close</button>
           </div>
@@ -2132,7 +2152,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
         <div class="modal-card" style="max-width:420px;">
           <div class="modal-head">
             <h3>${lead.name}</h3>
-            <button class="icon-btn" id="closeModal">${ICON_X}</button>
+            <button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button>
           </div>
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
@@ -2185,7 +2205,7 @@ async function openLeadDetailModal(lead) {
       <div class="modal-card">
         <div class="modal-head">
           <h3>${lead.name}${lead.is_b2b ? ` <span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:600; vertical-align:middle;">B2B</span>` : ""}</h3>
-          <button class="icon-btn" id="closeModal">${ICON_X}</button>
+          <button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button>
         </div>
         <div class="modal-body">
           <span class="tag" style="color:${STAGE_COLOR[lead.stage]};">${lead.stage}</span>
@@ -3219,7 +3239,7 @@ function openQuoteViewModal(q) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card">
-          <div class="modal-head"><h3>Quote for ${q.lead_name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>Quote for ${q.lead_name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <p class="muted small">Sent ${fmtDateTime(q.created_at)}</p>
             ${editing ? `
@@ -3401,8 +3421,8 @@ async function renderQuotation(main) {
       <div class="table-head" style="grid-template-columns:1.2fr 1fr 0.8fr 1fr 1fr 0.8fr;">
         <span>Sent to</span><span>Package</span><span>Amount</span><span>Date sent</span><span>Status</span><span></span>
       </div>
-      ${history.map((q) => `
-        <div class="table-row" style="grid-template-columns:1.2fr 1fr 0.8fr 1fr 1fr 0.8fr;">
+      ${history.map((q, qi) => `
+        <div class="table-row" style="grid-template-columns:1.2fr 1fr 0.8fr 1fr 1fr 0.8fr;${qi >= 50 ? " display:none;" : ""}">
           <span>${q.lead_name}</span>
           <span class="muted small">${q.event_type ? packageName(q.event_type) : "—"}</span>
           <span class="mono">${q.amount ? inr(q.amount) : "—"}</span>
@@ -3415,7 +3435,9 @@ async function renderQuotation(main) {
           <span><button class="btn-ghost view-quote-btn" data-quote-id="${q.id}">View</button></span>
         </div>
       `).join("")}
+      ${history.length > 50 ? `<button class="btn-ghost" id="qhAll" style="margin:10px;">Show all ${history.length} quotes</button>` : ""}
     `;
+    historyTable.querySelector("#qhAll")?.addEventListener("click", (e) => { e.currentTarget.remove(); historyTable.querySelectorAll(".table-row").forEach((r) => { r.style.display = ""; }); });
     historyTable.querySelectorAll(".view-quote-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const q = history.find((h) => h.id === btn.dataset.quoteId);
@@ -3660,7 +3682,7 @@ async function renderQuotation(main) {
       root.innerHTML = `
         <div class="modal-overlay" id="overlay">
           <div class="modal-card" style="width:460px; max-width:96vw;">
-            <div class="modal-head"><h3>Quote card</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+            <div class="modal-head"><h3>Quote card</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
             <div class="modal-body">
               <img id="qcImg" src="${url}" alt="Quote card" style="width:100%; border-radius:8px; border:1px solid #E5DFD1;">
               <button class="btn-primary full" id="qcDl" style="margin-top:10px;">⬇️ Download image</button>
@@ -3709,14 +3731,20 @@ async function renderQuotation(main) {
 function calendarGridMarkup() {
   return `
     <div class="cal-nav">
-      <button class="btn-ghost" id="prevMonth">‹</button>
+      <button class="btn-ghost cal-arrow" id="prevMonth" aria-label="Previous month">‹</button>
       <div class="cal-month" id="calMonthLabel"></div>
-      <button class="btn-ghost" id="nextMonth">›</button>
+      <button class="btn-ghost cal-arrow" id="nextMonth" aria-label="Next month">›</button>
+      <button class="btn-ghost cal-today-btn" id="calTodayBtn">Today</button>
+      <span class="muted small cal-summary" id="calSummary"></span>
     </div>
     <div class="cal-grid cal-head">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map((d) => `<div>${d}</div>`).join("")}</div>
     <div class="cal-grid" id="calCells"></div>
+    <div class="cal-legend" id="calLegend"></div>
+    <div class="cal-dayview" id="calDayView"></div>
   `;
 }
+// The day open under the calendar (today to begin with).
+let calPicked = null;
 
 // Re-runs the label/cells update only, without touching anything else on the
 // page — used so month navigation doesn't force a full-page re-render (which
@@ -3740,68 +3768,80 @@ function wireCalendarGrid(container) {
       }
     });
     container.querySelector("#calMonthLabel").textContent = first.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    const todayStr = todayYmd();
+    if (!calPicked) calPicked = todayStr;
+    const monthKey = `${calYear}-${String(calMonth).padStart(2, "0")}`;
+    const inMonth = confirmed.filter((l) => String(l.date || "").startsWith(monthKey));
+    const sure = inMonth.filter((l) => l.stage !== "Tentative").length, held = inMonth.length - sure;
+    container.querySelector("#calSummary").textContent = [`${sure} event${sure === 1 ? "" : "s"}`, held ? `${held} on hold` : ""].filter(Boolean).join(" · ");
+    const isHome = (l) => (l.city || "").trim().toLowerCase() === "siliguri";
+    const kindOf = (l) => (l.stage === "Tentative" ? "hold" : isHome(l) ? "home" : "away");
+    container.querySelector("#calLegend").innerHTML = `<span><i class="cal-key home"></i>Siliguri</span><span><i class="cal-key away"></i>Other cities</span><span><i class="cal-key hold"></i>Tentative</span><span><i class="cal-key off"></i>Blocked</span><span><i class="cal-key now"></i>Today</span>`;
 
     const calCells = container.querySelector("#calCells");
-    calCells.innerHTML = "";
-    cells.forEach((d) => {
-      const evs = d ? (eventsByDay[d] || []) : [];
-      const dateStr = d ? `${calYear}-${String(calMonth).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null;
-      const blocked = dateStr ? isDateBlocked(dateStr) : null;
-      const todayStr = todayYmd();
-      const canQuickAdd = !!d && !blocked && evs.length === 0 && dateStr >= todayStr && hasLeadsAccess() && hasAccountsAccess();
-      calCells.appendChild(el(`
-        <div class="cal-cell${d ? "" : " cal-cell-empty"}"${canQuickAdd ? ` data-quick-add="${dateStr}" title="Add an event on this date"` : ""}${blocked ? ` style="background:repeating-linear-gradient(45deg, #E5DFD1, #E5DFD1 6px, #DCD4C0 6px, #DCD4C0 12px);"` : canQuickAdd ? ` style="cursor:pointer;"` : ""}>
-          ${d ? `<div class="cal-day">${d}</div>` : ""}
-          ${blocked ? `<div class="cal-event cal-event-blocked" data-blocked-date="${dateStr}" style="cursor:pointer; background:#8A6A54;" title="Blocked${blocked.reason ? `: ${blocked.reason}` : ""}">🚫 Blocked</div>` : ""}
-          ${evs.map((ev) => {
-            const isTentative = ev.stage === "Tentative";
-            // Siliguri stays the default brand terracotta (from the .cal-event
-            // CSS class); anywhere else gets peacock teal so out-of-town
-            // events stand out at a glance. Tentative keeps its own dashed
-            // stage-colored treatment regardless of location.
-            const isSiliguri = (ev.city || "").trim().toLowerCase() === "siliguri";
-            const style = isTentative
-              ? `cursor:pointer; background:transparent; border:1px dashed ${STAGE_COLOR.Tentative}; color:${STAGE_COLOR.Tentative};`
-              : isSiliguri
-              ? `cursor:pointer;`
-              : `cursor:pointer; background:#1C7A80;`;
-            return `<div class="cal-event${isTentative ? " cal-event-tentative" : ""}" data-lead-id="${ev.id}" style="${style}" title="${ev.name}${ev.city ? ` — ${ev.city}` : ""}${isTentative ? " (Tentative)" : ""}">${ev.city || "—"}${isTentative ? " ⏳" : ""}</div>`;
-          }).join("")}
-        </div>
-      `));
-    });
-    calCells.querySelectorAll(".cal-event[data-lead-id]").forEach((pill) => {
-      pill.addEventListener("click", () => {
-        const lead = LEADS.find((l) => l.id === pill.dataset.leadId);
-        if (!lead) return;
-        if (EMBED_VIEW || (isBookedEvent(lead) && canAssignTeam())) return openEvent(lead.id);
-        if (hasLeadsAccess()) {
-          leadsSearch = lead.name; leadsOnlyId = lead.id;
-          leadsStageFilter = "all";
-          leadsCityFilter = "";
-          leadsDateFilter = "";
-          leadsQuoteDateFilter = "";
-          currentTab = "leads";
-          renderNav();
-          renderMain();
-        } else if (canAssignTeam()) {
-          openAssignTeamModal(lead.id);
-        }
+    while (cells.length % 7) cells.push(null);
+    calCells.innerHTML = cells.map((d, i) => {
+      if (!d) return `<div class="cal-cell cal-cell-empty"></div>`;
+      const dateStr = `${monthKey}-${String(d).padStart(2, "0")}`;
+      const evs = eventsByDay[d] || [], blocked = isDateBlocked(dateStr);
+      const cls = ["cal-cell", "cal-pick", dateStr === todayStr ? "cal-today" : dateStr < todayStr ? "cal-past" : "", i % 7 === 0 || i % 7 === 6 ? "cal-weekend" : "", blocked ? "cal-off" : "", dateStr === calPicked ? "cal-sel" : ""].filter(Boolean).join(" ");
+      const label = `${fmtDate(dateStr)}${dateStr === todayStr ? ", today" : ""}${evs.length ? `, ${evs.length} event${evs.length > 1 ? "s" : ""}` : ""}${blocked ? ", blocked" : ""}`;
+      return `<div class="${cls}" data-date="${dateStr}" role="button" tabindex="0" aria-label="${escH(label)}"${dateStr === todayStr ? ' aria-current="date"' : ""}>
+        <div class="cal-day">${d}</div>
+        ${blocked ? `<div class="cal-event cal-event-blocked">🚫 Blocked</div>` : ""}
+        ${evs.slice(0, 3).map((ev) => `<div class="cal-event ${kindOf(ev)}" data-lead-id="${ev.id}" title="${escH(ev.name)}${ev.city ? " — " + escH(ev.city) : ""}${ev.stage === "Tentative" ? " (Tentative)" : ""}">${escH(ev.city || "—")}${ev.event_time ? `<span class="cal-ev-time"> ${fmtTimeHM(ev.event_time)}</span>` : ""}</div>`).join("")}
+        ${evs.length > 3 ? `<div class="cal-more">+${evs.length - 3} more</div>` : ""}
+      </div>`;
+    }).join("");
+
+    const openLead = (lead) => {
+      if (!lead) return;
+      if (EMBED_VIEW || (isBookedEvent(lead) && canAssignTeam())) return openEvent(lead.id);
+      if (hasLeadsAccess()) {
+        leadsSearch = lead.name; leadsOnlyId = lead.id;
+        leadsStageFilter = "all"; leadsCityFilter = ""; leadsDateFilter = ""; leadsQuoteDateFilter = "";
+        currentTab = "leads"; renderNav(); renderMain();
+      } else if (canAssignTeam()) openAssignTeamModal(lead.id);
+    };
+    // The picked day, spelled out under the grid — names and times don't fit in a small square.
+    const drawDay = () => {
+      const box = container.querySelector("#calDayView");
+      const evs = LEADS.filter((l) => l.date === calPicked && ["Confirmed", "Completed", "Tentative"].includes(l.stage));
+      const blocked = isDateBlocked(calPicked);
+      const canAdd = !blocked && calPicked >= todayStr && hasLeadsAccess() && hasAccountsAccess();
+      const days = Math.round((new Date(calPicked) - new Date(todayStr)) / 864e5);
+      const when = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : days > 0 ? `in ${days} days` : `${-days} days ago`;
+      box.innerHTML = `<div class="cal-dayhead"><span><b>${new Date(calPicked + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}</b> <span class="muted small">· ${when}</span></span>${canAdd ? `<button class="btn-ghost" id="calAdd">+ Add event</button>` : ""}</div>
+        ${blocked ? `<div class="cal-dayrow off">🚫 Blocked${blocked.reason ? " — " + escH(blocked.reason) : ""}${CURRENT_USER?.accessLevel === "admin" ? ` <button class="link" id="calBlockEdit">Manage</button>` : ""}</div>` : ""}
+        ${evs.map((l) => `<button type="button" class="cal-dayrow ${kindOf(l)}" data-open="${l.id}"><span><b>${escH(l.name)}</b> <span class="muted small">${escH(packageName(l.event_type))}</span><span class="muted small" style="display:block;">${escH([l.event_time ? fmtTimeHM(l.event_time) : "", l.venue, l.city].filter(Boolean).join(" · ") || "Place and time not set")}</span></span><span class="tag" style="color:${STAGE_COLOR[l.stage]}">${l.stage} ›</span></button>`).join("")}
+        ${!evs.length && !blocked ? `<div class="muted small" style="padding:4px 0;">${calPicked < todayStr ? "Nothing was booked." : "Free — nothing booked."}</div>` : ""}`;
+      box.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openLead(LEADS.find((l) => l.id === b.dataset.open))));
+      box.querySelector("#calAdd")?.addEventListener("click", () => openNewLeadModal({ date: calPicked, confirmed: true }));
+      box.querySelector("#calBlockEdit")?.addEventListener("click", () => openBlockedDatesModal(redraw));
+    };
+    const pick = (cell) => {
+      calPicked = cell.dataset.date;
+      calCells.querySelectorAll(".cal-sel").forEach((c) => c.classList.remove("cal-sel"));
+      cell.classList.add("cal-sel");
+      drawDay();
+    };
+    calCells.querySelectorAll(".cal-pick").forEach((cell) => {
+      cell.addEventListener("click", (e) => { const pill = e.target.closest(".cal-event[data-lead-id]"); if (pill) return openLead(LEADS.find((l) => l.id === pill.dataset.leadId)); pick(cell); });
+      cell.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return pick(cell); }
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const all = [...calCells.querySelectorAll(".cal-pick")]; all[all.indexOf(cell) + step]?.focus();
       });
     });
-    calCells.querySelectorAll("[data-quick-add]").forEach((cell) => {
-      cell.addEventListener("click", () => openNewLeadModal({ date: cell.dataset.quickAdd, confirmed: true }));
-    });
-    calCells.querySelectorAll(".cal-event-blocked").forEach((pill) => {
-      pill.addEventListener("click", () => {
-        if (CURRENT_USER?.accessLevel === "admin") openBlockedDatesModal(redraw);
-      });
-    });
+    drawDay();
   }
 
   redraw();
   container.querySelector("#prevMonth").addEventListener("click", () => { calMonth--; if (calMonth < 1) { calMonth = 12; calYear--; } redraw(); });
   container.querySelector("#nextMonth").addEventListener("click", () => { calMonth++; if (calMonth > 12) { calMonth = 1; calYear++; } redraw(); });
+  container.querySelector("#calTodayBtn").addEventListener("click", () => { calPicked = todayYmd(); calYear = Number(calPicked.slice(0, 4)); calMonth = Number(calPicked.slice(5, 7)); redraw(); });
 }
 
 // Personal/off-limits dates (a vacation, etc.) — blocks new public enquiries
@@ -3812,7 +3852,7 @@ function openBlockedDatesModal(onChange) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:480px; max-width:96vw;">
-          <div class="modal-head"><h3>Blocked dates</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>Blocked dates</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <p class="muted small" style="margin-top:0;">Dates you block here can't be booked through the public enquiry form, and show up on the Calendar so nothing gets scheduled over them by mistake.</p>
             ${BLOCKED_DATES.length === 0 ? `<p class="muted small">Nothing blocked right now.</p>` : BLOCKED_DATES.map((b) => `
@@ -3927,7 +3967,7 @@ async function renderCalendar(main) {
         </div>`;
       const row = el(`
         <div class="list-row" style="grid-template-columns:110px 1fr 100px 90px 70px; cursor:pointer; row-gap:2px;">
-          <span class="mono">${fmtDate(l.date)}</span><span>${l.name}${l.occasion ? ` <span class="muted small">— ${l.occasion}</span>` : ""}</span><span class="muted">${l.city || ""}</span>
+          <span class="mono">${fmtDate(l.date)}</span><span>${escH(l.name)}${l.occasion ? ` <span class="muted small">— ${escH(l.occasion)}</span>` : ""}</span><span class="muted">${escH(l.city || "")}</span>
           <span class="tag" style="color:${STAGE_COLOR[l.stage]}">${l.stage}</span>
           <button class="btn-ghost open-event-chat-btn" data-lead-id="${l.id}" data-lead-name="${l.name}" style="font-size:12px; padding:3px 8px;">💬 Chat</button>
           ${crewLine}
@@ -4244,7 +4284,7 @@ function openTravelEventModal(lead, legsAll, ctx, onClose) {
   const stColor = { accepted: "#1C7A80", pending: "#B6752C", declined: "#A6432B", cancel_requested: "#A6432B" };
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:520px;">
-      <div class="modal-head"><h3>${esc(lead.name)} <span class="muted" style="font-weight:400; font-size:14px;">${lead.city ? "(" + esc(lead.city) + ", " : "("}${fmtDate(lead.date)})</span></h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>${esc(lead.name)} <span class="muted" style="font-weight:400; font-size:14px;">${lead.city ? "(" + esc(lead.city) + ", " : "("}${fmtDate(lead.date)})</span></h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         ${prevEventNoteHtml(lead, legsAll, ctx.assignments)}
         <div class="muted small" style="margin:12px 0 4px; font-weight:600; text-transform:uppercase;">Travel &amp; stay</div>
@@ -4409,7 +4449,7 @@ async function renderTravelCalendar(main) {
       const tcDateStr = d ? `${travelCalYear}-${String(travelCalMonth).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null;
       const tcBlocked = tcDateStr ? blockedOn(tcDateStr) : null;
       calCells.appendChild(el(`
-        <div class="cal-cell${d ? "" : " cal-cell-empty"}"${d ? ` data-day="${d}" style="cursor:pointer;${tcBlocked ? " background:repeating-linear-gradient(45deg, #E5DFD1, #E5DFD1 6px, #DCD4C0 6px, #DCD4C0 12px);" : ""}" title="${tcBlocked ? `Blocked${tcBlocked.reason ? `: ${String(tcBlocked.reason).replace(/"/g, "")}` : ""}` : "Click an empty spot to add travel on this date"}"` : ""}>
+        <div class="cal-cell${d ? (tcDateStr === todayYmd() ? " cal-today" : tcDateStr < todayYmd() ? " cal-past" : "") : " cal-cell-empty"}"${d ? ` data-day="${d}" style="cursor:pointer;${tcBlocked ? " background:repeating-linear-gradient(45deg, #E5DFD1, #E5DFD1 6px, #DCD4C0 6px, #DCD4C0 12px);" : ""}" title="${tcBlocked ? `Blocked${tcBlocked.reason ? `: ${String(tcBlocked.reason).replace(/"/g, "")}` : ""}` : "Click an empty spot to add travel on this date"}"` : ""}>
           ${d ? `<div class="cal-day">${d}</div>` : ""}
           ${tcBlocked ? `<div class="cal-event cal-event-blocked" data-blocked-date="${tcDateStr}" style="cursor:pointer; background:#8A6A54;" title="Blocked${tcBlocked.reason ? `: ${tcBlocked.reason}` : ""}">🚫 Blocked</div>` : ""}
           ${dayEvents.map((l) => { const gap = eventTravelGaps(l, legs, tcCtx.assignments).length > 0; return `
@@ -4455,6 +4495,7 @@ async function renderTravelCalendar(main) {
   }
   redraw();
   main.querySelector("#prevMonth").addEventListener("click", () => { travelCalMonth--; if (travelCalMonth < 1) { travelCalMonth = 12; travelCalYear--; } redraw(); });
+  main.querySelector("#calTodayBtn").addEventListener("click", () => { const t = todayYmd(); travelCalYear = Number(t.slice(0, 4)); travelCalMonth = Number(t.slice(5, 7)); redraw(); });
   main.querySelector("#nextMonth").addEventListener("click", () => { travelCalMonth++; if (travelCalMonth > 12) { travelCalMonth = 1; travelCalYear++; } redraw(); });
 
   const listEl = main.querySelector("#travelCalList");
@@ -4586,7 +4627,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:520px; max-width:96vw;">
-          <div class="modal-head"><h3>${leg ? "Edit travel" : "Log travel manually"}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>${leg ? "Edit travel" : "Log travel manually"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <label>What's this trip for?</label>
             <input id="stlLabel" value="${leg?.label || ""}" placeholder="e.g. Scouting venue in Kolkata" />
@@ -4818,7 +4859,7 @@ async function renderTeam(main, subTab = "team") {
       el2.innerHTML = list.length === 0 ? "" : list.map((a) => `
         <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:flex-start;">
           <div><div>${a.message}</div><div class="muted small">${a.created_by} · ${fmtDateTime(a.created_at)}</div></div>
-          <button class="icon-btn" data-delete-announce="${a.id}">${ICON_X}</button>
+          <button class="icon-btn" aria-label="Remove" data-delete-announce="${a.id}">${ICON_X}</button>
         </div>
       `).join("");
       el2.querySelectorAll("[data-delete-announce]").forEach((btn) => {
@@ -4945,7 +4986,7 @@ async function renderTeam(main, subTab = "team") {
           <span class="tag">${u.access_level}</span>
           <span>
             <button class="icon-btn" data-edit-user="${u.id}">${ICON_EDIT}</button>
-            ${u.id === CURRENT_USER.id ? "" : `<button class="icon-btn" data-delete-user="${u.id}">${ICON_X}</button>`}
+            ${u.id === CURRENT_USER.id ? "" : `<button class="icon-btn" aria-label="Remove" data-delete-user="${u.id}">${ICON_X}</button>`}
           </span>
         </div>
       `));
@@ -5020,7 +5061,7 @@ async function openFeeHistoryModal(member, onChange) {
     const money = (v) => (v ? inr(v) : "—");
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>Fee history — ${escH(member.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Fee history — ${escH(member.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <div class="card" style="margin-bottom:12px;"><div class="muted small">Rate in force today</div>
             <div style="font-weight:600;">Local ${money(data.current.local_fee)} · Outstation ${money(data.current.outstation_fee)}</div></div>
@@ -5093,7 +5134,7 @@ async function openArtistLinkModal(member) {
     const msg = `Hi ${first}, here is your personal Together, Out Loud link — your upcoming events, travel plan, tickets and payment status, all in one place. Please save it:\n${url}${loginLine}`;
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:480px; max-width:96vw;">
-        <div class="modal-head"><h3>My-events link — ${escH(member.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>My-events link — ${escH(member.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small" style="margin-top:0;">One private link for ${escH(first)}. It shows only their own events, travel + tickets and pay status, and works without a login — it updates by itself as you add events.${info.username ? ` They have a login too, so the page and the WhatsApp message also point to the login page.` : ""}</p>
           <input id="alUrl" readonly value="${escH(url)}" onclick="this.select()" />
@@ -5132,7 +5173,7 @@ async function openTeamMemberEventsModal(member) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Events for ${member.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Events for ${member.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body"><p class="muted small">Loading…</p></div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
       </div>
@@ -5294,7 +5335,7 @@ function openAddPersonModal(onCreated, defaults = {}) {
   const isAdmin = CURRENT_USER?.accessLevel === "admin";
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card">
-      <div class="modal-head"><h3>Add a person</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>Add a person</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         <label>Name *</label><input id="apName" />
         <label>Instruments (tick all that apply)</label>${instrumentPickerHtml("apInstruments", "")}
@@ -5346,7 +5387,7 @@ function openAddMemberModal(onCreated) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Add team member</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Add team member</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Name</label>
           <input id="nmName" placeholder="e.g. Karan Mehta" />
@@ -5460,7 +5501,7 @@ function openAddLoginForMemberModal(member) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Add login for ${member.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Add login for ${member.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <div class="row-2">
             <div><label>Username</label><input id="alUsername" placeholder="e.g. ${member.name.split(" ")[0].toLowerCase()}" /></div>
@@ -5561,7 +5602,7 @@ function openDuplicatesModal(groups) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card">
-      <div class="modal-head"><h3>Possible duplicates</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>Possible duplicates</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         <p class="muted small">Same name or phone number. Choose which entry to <b>keep</b> \u2014 the other one's events, fees, travel and ID cards move across, blanks are filled in, then the extra entry is removed.</p>
         ${groups.map((g, gi) => `<div class="card" style="padding:10px 12px; margin-bottom:10px;">${g.map((p) => `
@@ -5592,7 +5633,7 @@ function openEditMemberModal(member, linkedUser) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Edit ${member.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Edit ${member.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Name</label>
           <input id="emName" value="${member.name}" />
@@ -5760,7 +5801,7 @@ function openEditLoginModal(user) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Edit login — ${user.username}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Edit login — ${user.username}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Username</label>
           <input id="elUsername" value="${user.username}" />
@@ -5854,7 +5895,7 @@ async function openLeadDocumentsModal(lead) {
         <div class="modal-card" style="max-width:520px;">
           <div class="modal-head">
             <h3>Documents — ${lead.name}</h3>
-            <button class="icon-btn" id="closeModal">${ICON_X}</button>
+            <button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button>
           </div>
           <div class="modal-body">
             ${!waPhone ? `<p class="muted small" style="color:#B6752C; margin-top:0;">No phone number on file for this lead — add one via Edit to enable "Send to client".</p>` : ""}
@@ -5948,7 +5989,7 @@ async function openLeadPaymentsModal(leadId) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Client Payments — ${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Client Payments — ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body"><p class="muted small">Loading…</p></div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
       </div>
@@ -6063,7 +6104,7 @@ async function openLeadPaymentsModal(leadId) {
               <div class="mono">${inr(p.amount)}</div>
               <div class="muted small">${fmtDate(p.payment_date)}${p.payment_mode ? ` · ${p.payment_mode}` : ""}${p.type !== "client_reimbursement" && p.notes ? ` · ${escH(p.notes)}` : ""}${p.type === "client_reimbursement" ? " · settled earlier against a reimbursement — remove it under Reimbursements below" : ""}</div>
             </div>
-            ${p.type === "client_reimbursement" ? "" : `<button class="icon-btn" data-delete-payment="${p.id}">${ICON_X}</button>`}
+            ${p.type === "client_reimbursement" ? "" : `<button class="icon-btn" aria-label="Remove" data-delete-payment="${p.id}">${ICON_X}</button>`}
           </div>
         `).join("")}
       </div>
@@ -6241,7 +6282,7 @@ function openTempArtistDirectoryModal(directory, onBack) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:560px; max-width:96vw;">
-          <div class="modal-head"><h3>Temporary artists — all-time</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>Temporary artists — all-time</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <input type="text" id="taDirSearch" placeholder="🔍 Search by name, phone, city…" value="${query}" style="margin-bottom:12px;" />
             ${filtered.length === 0 ? `<p class="muted small">No matches.</p>` : filtered.map((t) => {
@@ -6602,7 +6643,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:680px; max-width:96vw;">
-        <div class="modal-head"><h3>${escH(lead.name)}${lead.occasion ? ` <span class="muted" style="font-weight:400; font-size:14px;">— ${occasionLabel(lead)}</span>` : ""}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>${escH(lead.name)}${lead.occasion ? ` <span class="muted" style="font-weight:400; font-size:14px;">— ${occasionLabel(lead)}</span>` : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${eventHubHtml(lead)}
           <div class="card" style="margin-bottom:12px; padding:10px 14px;">
@@ -7430,7 +7471,7 @@ async function openRegistrationLinkModal() {
     const active = info.token && info.enabled;
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card">
-        <div class="modal-head"><h3>🔗 Artist registration link</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>🔗 Artist registration link</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small" style="margin-top:0;">Share this link with any artist you want to add. They fill in their own details and upload their ID. Nothing is added to your team until you approve it here in the Team tab.</p>
           ${active ? `
@@ -7475,7 +7516,7 @@ function openRegistrationReviewModal(reg, onDone) {
   const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card">
-      <div class="modal-head"><h3>Review registration</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>Review registration</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         ${reg.duplicateOf ? `<p class="small" style="background:#FFF4E5; color:#8A5A1F; padding:8px 10px; border-radius:6px;">⚠ This phone number already belongs to <b>${esc(reg.duplicateOf.name)}</b> in your team. Reject this if it's the same person.</p>` : ""}
         <label>Name</label><input id="rvName" value="${esc(d.name)}" />
@@ -7571,7 +7612,7 @@ async function openClientPageModal(leadId) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:600px; max-width:96vw;">
-          <div class="modal-head"><h3>🔗 Client event page — ${escH(lead.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>🔗 Client event page — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <p class="muted small" style="margin:0 0 10px;">One private link for the client: their event details, a short form (venue, timings, on-site contact, anything specific) that goes straight into this event, the tech rider, their travel &amp; IDs (once you send them), and a chat with you. It stays open till a week after the event.</p>
             ${info.token ? `
@@ -7763,7 +7804,7 @@ async function openTravelShareModal(leadId) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:680px; max-width:96vw;">
-          <div class="modal-head"><h3>🪪 Send IDs & travel details — ${esc(lead.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>🪪 Send IDs & travel details — ${esc(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <p class="muted small" style="margin:0 0 10px;">Only the team members you tick below are included — nobody else's ID can be reached through the link. The client gets one secure link showing the IDs and the travel plan, plus the same details in the WhatsApp message. The link stays open until the event date, so the client can use it to upload tickets or itineraries and message you; you can revoke it any time.</p>
 
@@ -8579,7 +8620,7 @@ async function openTravelPlanModal(leadId) {
         <div class="modal-card" style="width:640px; max-width:96vw;">
           <div class="modal-head">
             <h3>Travel plan — ${lead.name}${lead.city ? ` <span class="muted" style="font-weight:400; font-size:14px;">(${lead.city}, ${isCombo ? comboLeads.map((c) => fmtDate(c.date)).join(" + ") : fmtDate(lead.date)})</span>` : ""}</h3>
-            <button class="icon-btn" id="closeModal">${ICON_X}</button>
+            <button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button>
           </div>
           <div class="modal-body">
             ${prevNoteHtml}
@@ -9055,7 +9096,7 @@ async function openTravelPlanViewModal(leadId, leadName) {
   try {
     legs = await api(`/api/leads/${leadId}/travel-legs`);
   } catch (err) {
-    root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card"><div class="modal-head"><h3>Travel plan</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div><p class="muted small" style="padding:0 20px 20px;">Couldn't load travel plan.</p></div></div>`;
+    root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card"><div class="modal-head"><h3>Travel plan</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div><p class="muted small" style="padding:0 20px 20px;">Couldn't load travel plan.</p></div></div>`;
     root.querySelector("#closeModal").addEventListener("click", () => (root.innerHTML = ""));
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") root.innerHTML = ""; });
     return;
@@ -9064,7 +9105,7 @@ async function openTravelPlanViewModal(leadId, leadName) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>Travel plan — ${leadName}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Travel plan — ${leadName}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${legs.length === 0 ? `<p class="muted small">No travel added yet for this event.</p>` : legs.map((leg, idx) => {
             const tripLegsHere = leg.group_id ? legs.filter((x) => x.group_id === leg.group_id) : [];
@@ -9547,7 +9588,7 @@ async function renderAccounts(main) {
             </select>
             <label class="muted small" style="display:flex; align-items:center; gap:4px; white-space:nowrap;"><input type="checkbox" class="exp-paid" data-exp-id="${e.id}" ${e.paid ? "checked" : ""} /> Paid</label>
             <button class="btn-ghost exp-save-btn" data-exp-id="${e.id}" style="padding:5px 10px; font-size:12.5px;">Done</button>
-            <button class="icon-btn" data-delete-exp="${e.id}">${ICON_X}</button>
+            <button class="icon-btn" aria-label="Remove" data-delete-exp="${e.id}">${ICON_X}</button>
           </div>
         </div>
       `));
@@ -9601,7 +9642,7 @@ async function renderAccounts(main) {
               <option value="UPI">UPI</option>
             </select>
             <button class="btn-ghost reimb-approve-btn" data-reimb-id="${r.id}" style="padding:5px 10px; font-size:12.5px;">Approve</button>
-            <button class="icon-btn" data-reject-reimb="${r.id}">${ICON_X}</button>
+            <button class="icon-btn" aria-label="Remove" data-reject-reimb="${r.id}">${ICON_X}</button>
           </div>
         </div>
       `));
@@ -10010,7 +10051,7 @@ async function openWrapUpModal(leadId) {
     const closedAt = lead && lead.closed_at;
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card">
-        <div class="modal-head"><h3>Wrap-up — ${escH(lead ? lead.name : "")}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Wrap-up — ${escH(lead ? lead.name : "")}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body"><p>${closedAt ? `✅ Closed on ${fmtDate(closedAt.slice(0, 10))}.` : "This event was played more than six months ago, so it isn't on the wrap-up list."}</p></div>
         <div class="modal-foot">${closedAt ? `<button class="btn-ghost" id="wuReopen">Reopen wrap-up</button>` : `<button class="btn-ghost" id="wuCloseOld">Close it</button>`}<button class="btn-primary" id="wuDone">Done</button></div>
       </div></div>`;
@@ -10037,7 +10078,7 @@ async function openWrapUpModal(leadId) {
   };
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:540px; max-width:96vw;">
-      <div class="modal-head"><h3>Wrap-up — ${escH(w.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>Wrap-up — ${escH(w.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         <p class="muted small" style="margin-top:0;">${escH(`${fmtDate(w.date)} · ${w.place} · ${w.occasion}`)}</p>
         ${checks.map((c) => `
@@ -10127,6 +10168,12 @@ async function renderTeamPay(main) {
   const owing = data.artists.filter((a) => a.owedNow > 0);
   const rest = data.artists.filter((a) => a.owedNow <= 0 && (a.upcoming > 0 || a.items.length || a.advance > 0));
   const advanceTotal = data.artists.reduce((s, a) => s + a.advance, 0);
+  const doubles = [];
+  data.artists.forEach((a) => {
+    const by = {};
+    a.items.filter((i) => i.kind === "fee" && i.leadId).forEach((i) => (by[i.leadId] ||= []).push(i));
+    Object.values(by).filter((l) => l.length > 1).forEach((l) => { const extra = l.slice().reverse().find((i) => !i.paid && !(i.paidAmount > 0)); if (extra) doubles.push({ id: extra.id, amount: extra.amount, amounts: l.map((i) => i.amount), name: a.name, date: extra.date, place: extra.place }); });
+  });
   const owedTotal = owing.reduce((s, a) => s + a.owedNow, 0);
   const upcomingTotal = data.artists.reduce((s, a) => s + a.upcoming, 0);
   // Money actually sent this month (part payments included), plus anything marked paid by hand outside Team Pay.
@@ -10154,6 +10201,7 @@ async function renderTeamPay(main) {
       <div class="card dash-stat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div></div>
     </div>
     ${data.pendingApprovals ? `<div class="card" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🧾 ${data.pendingApprovals} reimbursement request${data.pendingApprovals > 1 ? "s" : ""} waiting for your approval. Once approved, they show up here to pay.</span><button class="btn-ghost" id="tpOpenAccounts">Review in Accounts</button></div>` : ""}
+    ${doubles.length ? `<div class="card" style="margin-bottom:14px; border-color:var(--danger);"><b>⚠ The same fee is entered twice</b>${doubles.map((d) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;"><span>${escH(d.name)} · ${fmtDate(d.date)} · ${escH(d.place)} <span class="muted small">${d.amounts.map(inr).join(" + ")}</span></span><button class="btn-ghost tp-dup" data-id="${escH(d.id)}">Remove the extra ${inr(d.amount)}</button></div>`).join("")}</div>` : ""}
     ${data.needsFee.length ? `
       <div class="card today-section" style="margin-bottom:16px;">
         <div class="today-section-head"><b>✏️ Fee not set</b><span class="muted small">artists on a booked event with no fee</span><span class="today-count">${data.needsFee.length}</span></div>
@@ -10174,6 +10222,11 @@ async function renderTeamPay(main) {
       </div>
     </div>`;
   main.querySelector("#tpRefresh").addEventListener("click", () => renderMain());
+  main.querySelectorAll(".tp-dup").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Remove this extra fee? The other one stays.")) return;
+    b.disabled = true;
+    try { await api(`/api/expenses/${b.dataset.id}`, { method: "DELETE" }); renderMain(); } catch (err) { alert(err.message); b.disabled = false; }
+  }));
   main.querySelector("#tpOpenAccounts")?.addEventListener("click", () => { currentTab = "accounts"; renderNav(); renderMain(); });
   main.querySelectorAll(".tp-fee-save").forEach((b) => b.addEventListener("click", async () => {
     const n = data.needsFee[Number(b.dataset.k)];
@@ -10219,7 +10272,7 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>🧾 Payment history — ${escH(a.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>🧾 Payment history — ${escH(a.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <div class="dash-stats" style="grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px;">
             <div class="card summary-card summary-card-compact"><div class="muted">Paid so far</div><div class="mono big" style="color:var(--success);">${inr(a.paidTotal)}</div></div>
@@ -10288,7 +10341,7 @@ function openArtistPayModal(artist, data, opts = {}) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>Pay ${escH(artist.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Pay ${escH(artist.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body" id="tpBody">
           <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:4px; flex-wrap:wrap;"><button class="btn-ghost" id="tpHistoryBtn" style="font-size:12.5px; padding:4px 10px;">🧾 Payment history</button><button class="btn-ghost" id="tpAddDueBtn" style="font-size:12.5px; padding:4px 10px;">+ Add amount owed</button></div>
           <div class="card" id="tpAddDue" hidden style="padding:10px 12px; margin-bottom:10px;">
@@ -10477,6 +10530,8 @@ function openArtistPayModal(artist, data, opts = {}) {
 async function renderDashboard(main) {
   const isAdmin = CURRENT_USER?.accessLevel === "admin";
   const canCoordinate = isAdmin || canAssignTeam();
+  const deskAsked = canAssignTeam() ? api("/api/travel-desk").catch(() => null) : Promise.resolve(null);
+  const fresh = refreshLeads().catch(() => {}); // the calendar draws from this list
   const [data, announcements, teamNotifs, activity, stickyNote, websiteTraffic, travelLegs, adminNote, teamNotes] = await Promise.all([
     api("/api/dashboard"),
     api("/api/announcements"),
@@ -10488,8 +10543,8 @@ async function renderDashboard(main) {
     isAdmin ? Promise.resolve({ content: "" }) : api("/api/my/admin-note").catch(() => ({ content: "" })),
     isAdmin ? api("/api/admin/team-notes").catch(() => []) : Promise.resolve([]),
   ]);
-  let travelDeskSummary = null;
-  if (canAssignTeam()) { try { travelDeskSummary = await api("/api/travel-desk"); } catch { travelDeskSummary = null; } }
+  const travelDeskSummary = await deskAsked;
+  await fresh;
   main.innerHTML = `
     <div class="view-head">
       <div><h2>Dashboard</h2><p class="muted">The three things that matter today — click any card to see the list.</p></div>
@@ -10501,6 +10556,10 @@ async function renderDashboard(main) {
     </div>
     <div id="gcalSyncNote" class="small" style="display:none; margin:-6px 0 12px; padding:8px 12px; border-radius:8px;"></div>
     ${travelDeskSummary && travelDeskSummary.needsAction > 0 ? `<div class="card" id="travelDeskCard" style="margin-bottom:16px; cursor:pointer; border-color:#C1602B; display:flex; justify-content:space-between; align-items:center; gap:10px;"><div><b>✈ ${travelDeskSummary.needsAction} event${travelDeskSummary.needsAction > 1 ? "s" : ""} need travel action</b><div class="muted small">${escH(travelDeskSummary.events.filter((e) => !e.done).slice(0, 2).map((e) => `${e.name}: ${e.next}`).join(" · "))}</div></div><span class="btn-ghost" style="font-size:12px; padding:3px 10px;">Open Travel Desk →</span></div>` : ""}
+    <div class="card" id="dashCalCard" style="margin-bottom:16px;">
+      <div class="section-label">Calendar</div>
+      ${calendarGridMarkup()}
+    </div>
     <div class="card" id="stickyNoteCard" style="margin-bottom:16px; background:#FBF3D9; border-color:#E8D488;">
       <div class="section-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
         <span>📌 Sticky note</span>
@@ -10538,8 +10597,8 @@ async function renderDashboard(main) {
         <button class="btn-ghost" id="clearAllNotifsBtn" style="font-size:11.5px; padding:3px 8px; font-weight:400;">Clear all</button>
       </div>
       <div class="card reminder-flash" id="teamNotifCard" style="margin-bottom:16px;">
-        ${teamNotifs.map((n) => `
-          <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:flex-start;${n.message.startsWith("\ud83c\udf89 TEAM COMPLETE") ? " background:#E3F4E5; border:2px solid #2E8B3D; border-radius:10px; padding:12px 14px; margin-bottom:8px;" : ""}">
+        ${teamNotifs.map((n, ni) => `
+          <div class="dash-list-item" style="${ni >= 4 && !window.__allAlerts ? "display:none;" : "display:flex;"} justify-content:space-between; align-items:flex-start;${n.message.startsWith("\ud83c\udf89 TEAM COMPLETE") ? " background:#E3F4E5; border:2px solid #2E8B3D; border-radius:10px; padding:12px 14px; margin-bottom:8px;" : ""}">
             <div>
               <div${n.message.startsWith("\ud83c\udf89 TEAM COMPLETE") ? ' style="font-size:16px; font-weight:700; color:#1E6B2B;"' : ""}>${n.message}</div>
               <div class="muted small">${fmtDateTime(n.created_at)}</div>
@@ -10549,10 +10608,11 @@ async function renderDashboard(main) {
                 <button class="btn-primary" data-resolve-cancel="${n.assignment_id}" data-approve="true" style="padding:5px 10px; font-size:12px;">Approve</button>
                 <button class="btn-ghost" data-resolve-cancel="${n.assignment_id}" data-approve="false" style="padding:5px 10px; font-size:12px;">Reject</button>
               ` : ""}
-              <button class="icon-btn" data-dismiss-admin-notif="${n.id}">${ICON_X}</button>
+              <button class="icon-btn" aria-label="Remove" data-dismiss-admin-notif="${n.id}">${ICON_X}</button>
             </div>
           </div>
         `).join("")}
+        ${teamNotifs.length > 4 && !window.__allAlerts ? `<button class="btn-ghost" id="showAllAlerts" style="margin-top:8px;">Show all ${teamNotifs.length}</button>` : ""}
       </div>
     ` : ""}
     ${announcements.length > 0 ? `
@@ -10574,10 +10634,6 @@ async function renderDashboard(main) {
       <button class="card dash-stat dash-stat-click" id="statTentative"><div class="muted">Tentative holds</div><div class="mono big" style="color:${STAGE_COLOR.Tentative}">${data.tentativeBookings.length}</div></button>
       ` : ""}
       <button class="card dash-stat dash-stat-click" id="statUpcoming"><div class="muted">Upcoming events</div><div class="mono big" style="color:${STAGE_COLOR.Confirmed}">${data.upcomingEventsCount}</div></button>
-    </div>
-    <div class="card" id="dashCalCard" style="margin-bottom:16px;">
-      <div class="section-label">Calendar</div>
-      ${calendarGridMarkup()}
     </div>
     ${(() => {
       const todayStr = todayYmd();
@@ -10713,6 +10769,7 @@ async function renderDashboard(main) {
   `;
 
   wireCalendarGrid(main.querySelector("#dashCalCard"));
+  main.querySelector("#showAllAlerts")?.addEventListener("click", (e) => { window.__allAlerts = true; main.querySelectorAll("#teamNotifCard > .dash-list-item").forEach((x) => { x.style.display = "flex"; }); e.currentTarget.remove(); });
   {
     const an = main.querySelector("#adminNoteInput"), anSt = main.querySelector("#adminNoteStatus");
     if (an) {
@@ -11111,7 +11168,7 @@ async function openB2bHistoryModal(contact) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>History — ${contact.name}${contact.company ? ` (${contact.company})` : ""}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>History — ${contact.name}${contact.company ? ` (${contact.company})` : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body"><p class="muted small">Loading…</p></div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
       </div>
@@ -11169,7 +11226,7 @@ function openB2bContactModal(contact, onDone) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:440px; max-width:96vw;">
-        <div class="modal-head"><h3>${contact ? "Edit contact" : "Add B2B contact"}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>${contact ? "Edit contact" : "Add B2B contact"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Name</label>
           <input id="bcName" value="${contact?.name || ""}" placeholder="e.g. Rohit Sharma" />
@@ -11370,7 +11427,7 @@ function openMusicianModal(musician, onDone) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:440px; max-width:96vw;">
-        <div class="modal-head"><h3>${musician ? "Edit musician" : "Add musician"}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>${musician ? "Edit musician" : "Add musician"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Name</label>
           <input id="muName" value="${musician?.name || ""}" placeholder="e.g. Rakesh Verma" />
@@ -11485,7 +11542,7 @@ async function renderDocuments(main) {
             ${clientsWithPhone.map((l) => `<option value="${l.id}">${l.name}</option>`).join("")}
           </select>
         ` : ""}
-        <button class="icon-btn" data-delete-doc="${d.id}">${ICON_X}</button>
+        <button class="icon-btn" aria-label="Remove" data-delete-doc="${d.id}">${ICON_X}</button>
       </div>
     `;
   }
@@ -11618,7 +11675,7 @@ function openTentativeRateModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Tentative hold — ${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Tentative hold — ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small">This moves the lead to Tentative and records the rate being held — not locked in yet.</p>
           ${conflict ? `
@@ -11675,7 +11732,7 @@ function openConfirmEventModal(lead, rateHint) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Confirm ${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Confirm ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small">This moves the lead to Confirmed and records the final closed rate.</p>
           ${conflict ? `
@@ -11786,7 +11843,7 @@ function openBankDetailsModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:520px; max-width:96vw;">
-        <div class="modal-head"><h3>💳 Bank details &amp; UPI QR</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>💳 Bank details &amp; UPI QR</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${bank ? `<textarea id="bdMessage" rows="10" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${escH(message)}</textarea>`
             : `<p class="muted small" style="color:#B6752C;">No bank details saved yet — add them in Settings → “Bank / UPI details for advance payments”, then they fill in here.</p>`}
@@ -11837,7 +11894,7 @@ async function openTentativeConfirmInfoModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Send confirm details to ${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Send confirm details to ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${!(MESSAGE_TEMPLATES.bank_details || "").trim() ? `<p class="muted small" style="color:#B6752C; margin-top:0;">No bank/UPI details on file — add them in Settings so they fill in automatically here.</p>` : ""}
           <textarea id="tiMessage" rows="9" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${message}</textarea>
@@ -12126,7 +12183,7 @@ async function openConfirmationMessageModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Send confirmation to ${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Send confirmation to ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <textarea id="ceMessage" rows="8" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${message}</textarea>
           <div style="margin-top:12px;">
@@ -12311,7 +12368,7 @@ async function openTechRiderModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:700px; max-width:98vw;">
-        <div class="modal-head"><h3>🎛 Tech rider — ${escH(lead.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>🎛 Tech rider — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body" style="max-height:74vh; overflow:auto;">
           <div class="section-label">1 · The band <span id="trCount" class="muted small" style="font-weight:400;"></span></div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -12540,7 +12597,7 @@ async function openCancellationMessageModal(lead, onDone) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Cancellation message — ${escH(lead.name)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Cancellation message — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${unsettled ? `<p class="small" style="margin-top:0; color:#B6752C;">⚠ You haven't decided the refund yet, so the message has no refund details. Settle first (Details → Settle refund) if you want them included.</p>` : ""}
           <textarea id="cxMsg" rows="9" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${escH(message)}</textarea>
@@ -12574,7 +12631,7 @@ async function openThankYouMessageModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Thank ${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Thank ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${!hasFeedbackLink ? `<p class="muted small" style="margin-top:0; color:#B6752C;">Couldn't create the feedback link just now, so this message goes without it.</p>` : ""}
           <img src="/thank-you-image.png" alt="Thank you" style="width:100%; max-width:220px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
@@ -12645,7 +12702,7 @@ function openBulkThankYouModal(leadIds, main) {
       root.innerHTML = `
         <div class="modal-overlay" id="overlay">
           <div class="modal-card" style="max-width:400px;">
-            <div class="modal-head"><h3>Done</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+            <div class="modal-head"><h3>Done</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
             <p style="margin:14px 0;">Thanked ${sentCount} of ${queue.length}${skippedNoPhone > 0 ? ` (${skippedNoPhone} skipped — no phone number on file)` : ""}.</p>
             <button class="btn-primary" id="bulkThanksFinishBtn" style="width:100%;">Close</button>
           </div>
@@ -12664,7 +12721,7 @@ function openBulkThankYouModal(leadIds, main) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="max-width:420px;">
-          <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
           <p class="muted small">Loading message…</p>
@@ -12676,7 +12733,7 @@ function openBulkThankYouModal(leadIds, main) {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="max-width:420px;">
-          <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
           <img src="/thank-you-image.png" alt="Thank you" style="width:100%; max-width:160px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
@@ -12716,7 +12773,7 @@ function openNewLeadModal(opts = {}) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>${quickDate ? `Add event — ${fmtDate(quickDate)}` : "New lead"}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>${quickDate ? `Add event — ${fmtDate(quickDate)}` : "New lead"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${nameFieldsHtml("m", null)}
           <label>Booking type</label>
@@ -12933,7 +12990,7 @@ function openQuickConfirmModal() {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>⚡ Quick confirm</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>⚡ Quick confirm</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Find a past client</label>
           <input id="qcSearch" placeholder="Start typing a name…" autocomplete="off" />
@@ -13072,7 +13129,7 @@ function openEditLeadModal(leadId) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Edit lead</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Edit lead</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${nameFieldsHtml("m", lead)}
           <label>Booking type</label>
@@ -13564,7 +13621,7 @@ async function renderWebsiteContent(main) {
       <div class="dash-list-item" style="margin-bottom:8px;">
         <input data-row-index="${i}" data-field="q" placeholder="Question" value="${row.q || ""}" style="margin-bottom:6px;" />
         <textarea data-row-index="${i}" data-field="a" placeholder="Answer" rows="2">${row.a || ""}</textarea>
-        <button class="icon-btn" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
+        <button class="icon-btn" aria-label="Remove" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
       </div>
     `,
   });
@@ -13577,7 +13634,7 @@ async function renderWebsiteContent(main) {
         <input data-row-index="${i}" data-field="name" placeholder="Client name" value="${row.name || ""}" style="margin-bottom:6px;" />
         <textarea data-row-index="${i}" data-field="quote" placeholder="What they said" rows="2" style="margin-bottom:6px;">${row.quote || ""}</textarea>
         <input data-row-index="${i}" data-field="videoUrl" placeholder="Video URL (optional)" value="${row.videoUrl || ""}" />
-        <button class="icon-btn" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
+        <button class="icon-btn" aria-label="Remove" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
       </div>
     `,
   });
@@ -13590,7 +13647,7 @@ async function renderWebsiteContent(main) {
         <input data-row-index="${i}" data-field="outlet" placeholder="Outlet name" value="${row.outlet || ""}" style="margin-bottom:6px;" />
         <input data-row-index="${i}" data-field="quote" placeholder="Headline / quote" value="${row.quote || ""}" style="margin-bottom:6px;" />
         <input data-row-index="${i}" data-field="link" placeholder="Link" value="${row.link || ""}" />
-        <button class="icon-btn" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
+        <button class="icon-btn" aria-label="Remove" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
       </div>
     `,
   });
@@ -13602,7 +13659,7 @@ async function renderWebsiteContent(main) {
       <div class="dash-list-item" style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
         <input data-row-index="${i}" data-field="name" placeholder="Name" value="${row.name || ""}" style="flex:1;" />
         <input data-row-index="${i}" data-field="role" placeholder="Role" value="${row.role || ""}" style="flex:1;" />
-        <button class="icon-btn" data-remove-row="${i}">${ICON_X}</button>
+        <button class="icon-btn" aria-label="Remove" data-remove-row="${i}">${ICON_X}</button>
       </div>
     `,
   });
@@ -13614,7 +13671,7 @@ async function renderWebsiteContent(main) {
       <div class="dash-list-item" style="margin-bottom:8px;">
         <input data-row-index="${i}" data-field="title" placeholder="Format title (e.g. Bhajan Jamming)" value="${row.title || ""}" style="margin-bottom:6px;" />
         <textarea data-row-index="${i}" data-field="blurb" placeholder="Description" rows="2">${row.blurb || ""}</textarea>
-        <button class="icon-btn" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
+        <button class="icon-btn" aria-label="Remove" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
       </div>
     `,
   });
@@ -13628,7 +13685,7 @@ async function renderWebsiteContent(main) {
         <input data-row-index="${i}" data-field="subhead" placeholder="Subhead" value="${row.subhead || ""}" style="margin-bottom:6px;" />
         <input data-row-index="${i}" data-field="imageUrl" placeholder="Image URL (optional)" value="${row.imageUrl || ""}" style="margin-bottom:6px;" />
         <input data-row-index="${i}" data-field="videoUrl" placeholder="Video URL (optional)" value="${row.videoUrl || ""}" />
-        <button class="icon-btn" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
+        <button class="icon-btn" aria-label="Remove" data-remove-row="${i}" style="margin-top:6px;">${ICON_X} Remove</button>
       </div>
     `,
   });
@@ -13951,7 +14008,7 @@ function openNotInterestedReportModal() {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
         <div class="modal-card" style="width:480px; max-width:96vw;">
-          <div class="modal-head"><h3>Not Interested reasons</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-head"><h3>Not Interested reasons</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px;">
               <button class="btn-ghost" id="niReportPrev" style="padding:4px 10px;">‹</button>
@@ -14577,8 +14634,16 @@ function initBackNavigation() {
 
 // ---------- Main dispatch ----------
 function renderMain() {
-  const main = document.getElementById("main");
+  let main = document.getElementById("main");
   if (typeof recordTabHistory === "function") recordTabHistory();
+  // Moving to another screen: a fresh, empty container. A slower screen still loading keeps writing into the old one,
+  // which is no longer on the page, so it can't overwrite the screen you moved to — and the tap shows something at once.
+  if (window._lastRenderedTab !== currentTab) {
+    const blank = main.cloneNode(false);
+    blank.innerHTML = `<div class="screen-loading" role="status">Loading…</div>`;
+    main.replaceWith(blank);
+    main = blank;
+  }
   // Without this, switching tabs (or logging back in) can leave the view
   // scrolled to wherever the previous screen was, instead of starting fresh
   // at the top.
@@ -14874,7 +14939,7 @@ function openPerformerDay(day, events) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:440px; max-width:96vw;">
-      <div class="modal-head"><h3>${fmtDate(day)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>${fmtDate(day)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         ${evs.length ? evs.map((e) => perfEventRow(e)).join("") : off.length
           ? `<p>You've marked yourself unavailable${off[0].note ? ` — ${perfEsc(off[0].note)}` : ""}.</p><button class="btn-ghost" id="dayUnoff">I'm available after all</button>`
@@ -15205,7 +15270,7 @@ async function perfRespond(assignmentId, value) {
 async function openRatingsModal(focusTeamId) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:680px; max-width:96vw;">
-    <div class="modal-head"><h3>⭐ Artist ratings</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-head"><h3>⭐ Artist ratings</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
     <div class="modal-body" id="ratingsBody"><p class="muted">Loading…</p></div></div></div>`;
   const close = () => { root.innerHTML = ""; };
   root.querySelector("#closeModal").addEventListener("click", close);
@@ -15301,7 +15366,7 @@ function renderPerformerRatingLock(body, portal) {
 function openPerformerRatingModal(ev) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card perf-sheet" style="width:560px; max-width:96vw;">
-    <div class="modal-head"><h3>⭐ Rate your team — ${perfEsc(ev.place)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-head"><h3>⭐ Rate your team — ${perfEsc(ev.place)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
     <div class="modal-body"><p class="muted small" style="margin-top:0;">${fmtDate(ev.date)} · three quick stars for each person. Anonymous — no one sees who gave which stars.</p>
       ${ratingFormHtml(ev)}<button class="btn-primary" id="rateSend">Send ratings</button><div class="small" id="rateMsg" style="margin-top:6px; color:#A6432B;"></div></div></div></div>`;
   const close = () => { root.innerHTML = ""; };
@@ -15367,7 +15432,7 @@ function openPerformerEvent(leadId) {
     const ack = e.travelAck || { state: "none" };
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card perf-sheet" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>${perfEsc(e.place)}</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>${perfEsc(e.place)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;">
             <span class="muted">${perfEsc(e.experience)} · ${fmtDate(e.date)}${e.tentative ? " · tentative" : ""}</span>
@@ -15473,7 +15538,7 @@ async function openEventChat(leadId, leadName) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>${leadName} — chat</h3><button class="icon-btn" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>${leadName} — chat</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <div id="chatMessages" class="chat-messages"></div>
           <div style="display:flex; gap:8px; margin-top:10px;">
@@ -15597,6 +15662,19 @@ function wirePushNotifBanner(card) {
       btn.disabled = false;
     }
   });
+}
+
+// A CRM left open overnight: when you come back to it on a new day, the screen redraws so "today" is right.
+{
+  let day = todayYmd();
+  const check = () => {
+    if (document.hidden || todayYmd() === day) return;
+    day = todayYmd(); calPicked = null;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+    if (CURRENT_USER && CURRENT_USER.accessLevel !== "performer" && !typing && !document.querySelector("#modalRoot")?.innerHTML && ["today", "dashboard", "calendar", "travelcal"].includes(currentTab)) renderMain();
+  };
+  document.addEventListener("visibilitychange", check);
+  setInterval(check, 60000);
 }
 
 // ---------- Boot ----------
