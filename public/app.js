@@ -859,10 +859,13 @@ function loadLogoDataUrl() {
     img.crossOrigin = "anonymous";
     img.onload = () => {
       const canvas = document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
-      canvas.getContext("2d").drawImage(img, 0, 0);
-      _logoDataUrl = canvas.toDataURL("image/png");
+      const k = Math.min(1, 320 / Math.max(img.width, img.height));
+      canvas.width = Math.round(img.width * k);
+      canvas.height = Math.round(img.height * k);
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0, canvas.width, canvas.height);
+      _logoDataUrl = canvas.toDataURL("image/jpeg", 0.92);
       resolve(_logoDataUrl);
     };
     img.onerror = () => resolve(null); // PDF still works without the logo if it fails to load
@@ -897,7 +900,7 @@ async function pdfLetterhead(doc, title, subtitle) {
   const marginX = 14;
   const logo = await loadLogoDataUrl();
   if (logo) {
-    try { doc.addImage(logo, "PNG", marginX, 10, 22, 22); } catch { /* skip logo if it fails */ }
+    try { doc.addImage(logo, "JPEG", marginX, 10, 22, 22); } catch { /* skip logo if it fails */ }
   }
   const textX = logo ? marginX + 26 : marginX;
   doc.setTextColor(...PDF_COLORS.rust);
@@ -11976,7 +11979,7 @@ const stageIntroLink = (lead) => `${window.location.origin}/stage-intro/${encode
 // A contract-style booking agreement. The WhatsApp message stays short; this carries every detail.
 async function buildConfirmationPdfBase64(lead) {
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
+  const doc = new jsPDF({ compress: true });
   const ml = comboMain(lead) || lead; // a combo's price and payments sit on its main date
   const finalAmount = Number(ml.final_amount || ml.quote_amount || 0);
   const received = Number(ml.received || 0);
@@ -12107,14 +12110,14 @@ async function publishConfirmationPdf(lead) {
   } catch (err) { console.error("Confirmation PDF failed:", err); return null; }
 }
 
+// Opens at once. The agreement PDF, the documents list, the rider and the card are all prepared behind it at the same
+// time and drop into place; sending waits for the PDF, so a message never goes out without its link.
+const PDF_PENDING = "⏳ (link is being prepared…)";
 async function openConfirmationMessageModal(lead) {
   const root = document.getElementById("modalRoot");
-  const docs = await api("/api/documents");
-  const leadDocs = docs.filter((d) => d.lead_id === lead.id);
-  const generalDocs = docs.filter((d) => !d.lead_id);
-  // The customised rider built for this event (Tech rider button), if one has been saved.
-  let riderToken = null;
-  try { riderToken = (await api(`/api/leads/${lead.id}/tech-rider`)).token || null; } catch (e) { riderToken = null; }
+  let docs = [], riderToken = null;
+  const docsAsked = api("/api/documents").catch(() => []);
+  const riderAsked = api(`/api/leads/${lead.id}/tech-rider`).then((r) => r.token || null).catch(() => null);
   const firstName = leadFirstName(lead) || "there";
   const ml = comboMain(lead) || lead; // a combo's price and payments sit on its main date
   const finalAmount = ml.final_amount || ml.quote_amount || 0;
@@ -12123,7 +12126,7 @@ async function openConfirmationMessageModal(lead) {
   const isPheras = lead.event_type === "pheras";
   const amountLine = ml.final_amount ? `\nTotal: ₹${Number(ml.final_amount).toLocaleString("en-IN")}` : "";
   const tpl = MESSAGE_TEMPLATES.confirmed || TEMPLATE_META.confirmed.default;
-  const pdfLink = await publishConfirmationPdf(lead);
+  const buildMessage = (pdfLink) => {
   let message = fillTemplate(pdfLink ? tpl : (MESSAGE_TEMPLATES.confirmed ? tpl : TEMPLATE_META.confirmed.longDefault), {
     pdfLink: pdfLink || "",
     firstName,
@@ -12175,17 +12178,20 @@ async function openConfirmationMessageModal(lead) {
   const introBlock = `🎤 Stage introduction — please have your host or emcee announce this just before we come on stage:\n${stageIntroLink(lead)}`;
   const introAt = message.match(/\n(We look forward|Warm regards,)/);
   if (stageIntroFor(lead)) message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
+  return message;
+  };
+  const firstDraft = buildMessage(PDF_PENDING);
   const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
-  const waLink = digitsOnly ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}` : null;
-  const mailLink = lead.email ? `mailto:${lead.email}?subject=${encodeURIComponent("Your event is confirmed — Together, Out Loud")}&body=${encodeURIComponent(message)}` : null;
+  const waLink = !!digitsOnly, mailLink = !!lead.email;
   const hasBankQr = MESSAGE_TEMPLATES.bank_qr_document_id && MESSAGE_TEMPLATES.bank_qr_document_id !== "none";
 
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Send confirmation to ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Send confirmation to ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
-          <textarea id="ceMessage" rows="8" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${message}</textarea>
+          <textarea id="ceMessage" rows="8" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
+          <div class="muted small" id="cePdfState" role="status">⏳ Preparing the agreement PDF… you can read and edit meanwhile.</div>
           <div style="margin-top:12px;">
             <div class="muted small" style="margin-bottom:6px;">Shown in WhatsApp as a card preview above your message:</div>
             <img id="cardPreview" alt="" style="width:100%; max-width:300px; border-radius:10px; border:1px solid #EAD9BE; display:none;" />
@@ -12202,6 +12208,27 @@ async function openConfirmationMessageModal(lead) {
             </label>
             ${!(MESSAGE_TEMPLATES.bank_details || "").trim() ? `<p class="muted small" style="margin-top:4px; color:#B6752C;">No bank/UPI details on file — add them in Settings to enable this.</p>` : ""}
           </div>
+          <div id="ceExtras"></div>
+        </div>
+        <div class="modal-foot">
+          ${waLink ? `<button class="btn-ghost" id="waBtn">💬 WhatsApp</button>` : `<span class="muted small">No phone on file</span>`}
+          ${mailLink ? `<button class="btn-ghost" id="mailBtn">✉️ Email</button>` : ""}
+          <button class="btn-primary" id="doneBtn">Done</button>
+        </div>
+      </div>
+    </div>
+  `;
+  const close = () => { root.innerHTML = ""; renderMain(); };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#doneBtn").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const ta = root.querySelector("#ceMessage"), here = () => document.body.contains(ta);
+  ta.value = firstDraft;
+  Promise.all([docsAsked, riderAsked]).then(([d, t]) => {
+    if (!here()) return;
+    docs = d; riderToken = t;
+    const leadDocs = docs.filter((x) => x.lead_id === lead.id), generalDocs = docs.filter((x) => !x.lead_id);
+    root.querySelector("#ceExtras").innerHTML = `
           ${riderToken ? `
             <div style="margin-top:14px;">
               <label class="check-row" style="font-size:13.5px;">
@@ -12231,19 +12258,16 @@ async function openConfirmationMessageModal(lead) {
               <p class="muted small" style="margin-top:6px;">WhatsApp/email can't attach real files from a link like this — checked documents get added as links inside the message instead.</p>
             </div>
           ` : ""}
-        </div>
-        <div class="modal-foot">
-          ${waLink ? `<button class="btn-ghost" id="waBtn">💬 WhatsApp</button>` : `<span class="muted small">No phone on file</span>`}
-          ${mailLink ? `<button class="btn-ghost" id="mailBtn">✉️ Email</button>` : ""}
-          <button class="btn-primary" id="doneBtn">Done</button>
-        </div>
-      </div>
-    </div>
-  `;
-  const close = () => { root.innerHTML = ""; renderMain(); };
-  root.querySelector("#closeModal").addEventListener("click", close);
-  root.querySelector("#doneBtn").addEventListener("click", close);
-  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+`;
+  });
+  // The PDF: its link replaces the "being prepared" note wherever that now is, keeping anything typed meanwhile.
+  const pdfReady = publishConfirmationPdf(lead).then((link) => {
+    if (!here()) return;
+    if (link) ta.value = ta.value.split(PDF_PENDING).join(link);
+    else if (ta.value === firstDraft) ta.value = buildMessage(null);
+    else ta.value = ta.value.split("\n").filter((l, i, all) => !l.includes(PDF_PENDING) && !(/\(PDF\):\s*$/.test(l) && (all[i + 1] || "").includes(PDF_PENDING))).join("\n");
+    root.querySelector("#cePdfState").textContent = link ? "✓ Agreement PDF is ready and linked in the message." : "⚠ The PDF couldn't be prepared. Close and try again, or send without it.";
+  });
   // Doc links are appended fresh at send-time rather than baked into the
   // textarea, so re-checking boxes or clicking WhatsApp then Email never
   // duplicates a link that's already there.
@@ -12283,17 +12307,22 @@ async function openConfirmationMessageModal(lead) {
   let cardLink = null;
   if (waLink) root.querySelector("#waBtn").addEventListener("click", async (e) => {
     const btn = e.currentTarget; if (btn.disabled) return;
-    const text = finalMessage();
-    btn.disabled = true;
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = "Preparing…";
     try {
       await cardReady;
       if (cardBlob && !cardLink) cardLink = await publishEventCard(lead, "confirmed", cardBlob);
     } catch (err) { cardLink = null; }
-    btn.disabled = false;
+    await pdfReady;
+    btn.disabled = false; btn.textContent = label;
+    if (!here()) return;
+    const text = finalMessage();
     const full = cardLink ? withCardLinkAtEnd(text, cardLink) : text;
     goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(full)}`);
   });
-  if (mailLink) root.querySelector("#mailBtn").addEventListener("click", () => {
+  if (mailLink) root.querySelector("#mailBtn").addEventListener("click", async () => {
+    await pdfReady;
+    if (!here()) return;
     window.location.href = `mailto:${lead.email}?subject=${encodeURIComponent("Your event is confirmed — Together, Out Loud")}&body=${encodeURIComponent(finalMessage())}`;
   });
 }
