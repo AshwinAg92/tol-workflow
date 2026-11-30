@@ -98,10 +98,16 @@ function setSessionCookie(res, userId) {
 function clearSessionCookie(res) {
   res.setHeader("Set-Cookie", `tol_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`);
 }
+// The only things an artist's login may call: their own screens. Everything else (leads, calendar, team, templates…)
+// is the office's, whatever the route itself checks — so a new route is closed to artists unless it's added here.
+const ARTIST_API = /^\/api\/(my\/|push\/|announcements$|messages\/general$|tasks\/[^/]+$|leads\/[^/]+\/travel-legs$)/;
 async function requireAuth(req, res, next) {
-  const user = await getSessionUser(req);
-  if (!user) return res.status(401).json({ error: "Not authenticated" });
-  req.user = user;
+  try {
+    const user = await getSessionUser(req);
+    if (!user) return res.status(401).json({ error: "Not authenticated" });
+    req.user = user;
+    if (!["admin", "staff"].includes(user.access_level) && !ARTIST_API.test(req.path)) return res.status(403).json({ error: "Not available for this account" });
+  } catch (err) { return next(err); }
   next();
 }
 function requireAdmin(req, res, next) {
@@ -2554,6 +2560,7 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
   const hasLeads = userHasSection(req.user, "leads");
   const canAssignTeam = userHasSection(req.user, "assign_team");
   if (!hasLeads && !canAssignTeam) return res.status(403).json({ error: "You don't have permission to update this event" });
+  if (!(await leadInManagerScope(req.user, req.params.id))) return scopeDeny(res);
 
   // Completed events are a closed record — no edits at all, with one deliberate
   // escape hatch: a Leads-access user can move the stage away from Completed
@@ -3118,7 +3125,7 @@ app.post("/api/public/assignment/:token/note", async (req, res) => {
 
 // Generates the lead's feedback token on first use, same lazy pattern as
 // event_assignments' confirm_token.
-app.post("/api/leads/:id/feedback-link", requireAuth, async (req, res) => {
+app.post("/api/leads/:id/feedback-link", requireAuth, requireSection("leads"), async (req, res) => {
   const lead = (await pool.query("SELECT id, feedback_token FROM leads WHERE id = $1", [req.params.id])).rows[0];
   if (!lead) return res.status(404).json({ error: "Lead not found" });
   let token = lead.feedback_token;
@@ -4108,7 +4115,7 @@ app.post("/api/my/events/:leadId/messages", requireAuth, async (req, res) => {
     await pool.query(`
       INSERT INTO admin_notifications (id, message, assignment_id, created_at)
       VALUES ($1, $2, NULL, $3)
-    `, [uuid(), `${authorName} messaged in ${lead?.name || "an event"}: "${snippet}"`, new Date().toISOString()]);
+    `, [uuid(), `${escHtml(authorName)} messaged in ${escHtml(lead?.name || "an event")}: "${escHtml(snippet)}"`, new Date().toISOString()]);
   }
 });
 
@@ -4127,7 +4134,7 @@ app.post("/api/messages/general", requireAuth, async (req, res) => {
   await pool.query(`
     INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at)
     VALUES ($1, $2, NULL, 'admin', $3)
-  `, [uuid(), `${authorName}: "${body.trim()}"`, new Date().toISOString()]);
+  `, [uuid(), `${escHtml(authorName)}: "${escHtml(body.trim())}"`, new Date().toISOString()]);
   res.status(201).json({ ok: true });
 });
 
@@ -4260,7 +4267,7 @@ app.get("/api/team", requireAuth, async (req, res) => {
   const showMoney = canSeeMoney(req.user);
   if (showMoney) await syncAllFees();
   const feeRows = showMoney ? (await pool.query("SELECT team_id, local_fee, outstation_fee, effective_from, created_at FROM team_fee_history ORDER BY effective_from DESC, created_at DESC")).rows : [];
-  const team = (await pool.query("SELECT * FROM team")).rows.map(({ local_fee, outstation_fee, reg_details, notes, legacy_musician_id, ...m }) => ({
+  const team = (await pool.query("SELECT * FROM team")).rows.map(({ local_fee, outstation_fee, reg_details, notes, legacy_musician_id, portal_token, ...m }) => ({
     ...m,
     ...(req.user.access_level === "admin" ? { reg_details, notes } : {}),
     ...(showMoney ? { local_fee, outstation_fee, fee_history: feeRows.filter((f) => f.team_id === m.id).map(({ team_id, ...f }) => f) } : {}),
@@ -5436,7 +5443,7 @@ app.patch("/api/tasks/:id", requireAuth, async (req, res) => {
   res.json((await pool.query("SELECT * FROM tasks WHERE id = $1", [req.params.id])).rows[0]);
 });
 
-app.delete("/api/tasks/:id", requireAuth, async (req, res) => {
+app.delete("/api/tasks/:id", requireAuth, requireSection("tasks"), async (req, res) => {
   await pool.query("DELETE FROM tasks WHERE id = $1", [req.params.id]);
   res.status(204).end();
 });
