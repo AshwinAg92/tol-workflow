@@ -6441,14 +6441,17 @@ function eventHubHtml(lead) {
           <div><span class="muted small">Received</span><b class="mono" style="color:var(--success);">${inr(m.received)}</b></div>
           <div><span class="muted small">Balance</span><b class="mono" style="color:${m.balance > 0 ? "var(--danger)" : "var(--success)"};">${inr(m.balance)}</b></div>
         </div>
-        ${booked0 ? `<div class="ev-profit" data-profit><span class="muted small">Working out profit…</span></div>` : ""}
         ${m.balance > 0 && lead.stage === "Confirmed" && due ? `<div class="muted small">Balance due by ${fmtDate(due)}</div>` : ""}
         <div class="ev-actions">
           <button class="btn-primary" type="button" data-ev="payments">💰 Payments &amp; receipts</button>
           ${CURRENT_USER?.accessLevel === "admin" && !lead.no_travel ? `<button class="btn-ghost" type="button" data-ev="payments2">🍽 Travel food</button>` : ""}
           ${m.balance > 0 && phone ? `<button class="btn-ghost" type="button" data-ev="remind">💬 Remind client</button>` : ""}
         </div>
-      </div>`;
+      </div>${booked0 ? `
+      <div class="card ev-card" data-tab="money">
+        <div class="section-label" style="margin-top:0;">Profit</div>
+        <div class="ev-profit" data-profit><span class="muted small">Working out profit…</span></div>
+      </div>` : ""}`;
   }
   const booked = lead.stage === "Confirmed" || lead.stage === "Completed";
   const fileButtons = [
@@ -6568,11 +6571,9 @@ function tabTeamWindow(root, leadId, justAdded) {
     let tab;
     if (el.dataset.tab) tab = el.dataset.tab;
     else if (el.querySelector("#openTravelPlanFromTeamBtn, #assignOpenTravelBtn")) tab = "travel";
-    else if (el.classList.contains("dash-stats")) tab = "money";
     else if (el.id === "venueInput" || (el.tagName === "LABEL" && /^\s*Venue\s*$/.test(text))) tab = "details";
     else {
       if (el.classList.contains("card") && /Lineup for this event/.test(text)) current = "team";
-      if (el.classList.contains("section-label") && /Other event expenses|Artist reimbursements/.test(text)) current = "money";
       tab = current;
     }
     el.dataset.tab = tab;
@@ -6653,9 +6654,27 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   // Everything spent on this event — artist fees and other costs together —
   // so it's clear at a glance what's gone out, without having to add up
   // every row or go check Accounts.
-  const totalExpensesAmount = leadExpenses.reduce((s, e) => s + e.amount, 0);
-  const totalExpensesPaid = leadExpenses.filter((e) => e.paid).reduce((s, e) => s + e.amount, 0);
-  const totalExpensesPending = totalExpensesAmount - totalExpensesPaid;
+  const paidOf = (e) => (e.paid ? Number(e.amount) : Math.min(Number(e.amount), Number(e.paid_amount) || 0));
+  const spendHtml = (list) => {
+    const total = list.reduce((s, e) => s + Number(e.amount), 0), paid = list.reduce((s, e) => s + paidOf(e), 0);
+    return !list.length ? "" : `<div class="ev-money"><div><span class="muted small">Total</span><b class="mono">${inr(total)}</b></div><div><span class="muted small">Paid</span><b class="mono" style="color:var(--success);">${inr(paid)}</b></div><div><span class="muted small">To pay</span><b class="mono" style="color:${total - paid > 0 ? "var(--danger)" : "var(--success)"};">${inr(total - paid)}</b></div></div>`;
+  };
+  const expenseRowHtml = (e) => {
+    const claim = e.category === "reimbursement";
+    return `<div class="ev-exp">
+      <div class="tp-ev-row">
+        <span class="today-row-main"><b>${escH(claim ? (e.notes || "Expense") : e.head)}</b><span class="muted small">${expenseStatusHtml(e)}</span>${e.notes && !claim ? `<span class="muted small">📝 ${escH(e.notes)}</span>` : ""}</span>
+        <b class="mono">${inr(e.amount)}</b>
+        <span class="ev-exp-btns">${claim ? "" : `<button class="btn-ghost edit-expense-payment-btn" data-expense-id="${e.id}">${e.paid ? "Edit" : "Pay / edit"}</button>`}<button class="icon-btn remove-other-expense-btn" data-expense-id="${e.id}" aria-label="Remove ${escH(claim ? (e.notes || "expense") : e.head)}" title="Remove">🗑</button></span>
+      </div>
+      ${claim ? "" : expensePaymentForm(e, { editHeadAmount: true })}
+    </div>`;
+  };
+  const expenseGroupsHtml = () => {
+    const groups = [["To pay", otherExpenses.filter((e) => e.category !== "reimbursement" && !e.paid)], ["Paid by us", otherExpenses.filter((e) => e.category !== "reimbursement" && e.paid)],
+      ["Paid by the team", otherExpenses.filter((e) => e.category === "reimbursement")]].filter(([, l]) => l.length);
+    return groups.map(([label, l]) => `<div class="ev-exp-group"><span>${label}</span><span class="mono">${inr(l.reduce((s, e) => s + Number(e.amount), 0))}</span></div>${l.map(expenseRowHtml).join("")}`).join("");
+  };
 
   const statusLabel = { pending: "Pending response", accepted: "Accepted", declined: "Declined" };
   const statusColor = { pending: "#B6752C", accepted: "#1C7A80", declined: "#A6432B" };
@@ -6778,13 +6797,6 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             <button class="btn-ghost" id="openTravelPlanFromTeamBtn">🧳 Travel plan</button>
             ${isAdmin ? `<button class="btn-ghost" id="openTravelShareBtn">🪪 Send IDs & travel details to client</button>` : ""}
           </div>
-          ${isAdmin && leadExpenses.length > 0 ? `
-            <div class="dash-stats" style="grid-template-columns:repeat(3,1fr); margin-bottom:14px; gap:8px;">
-              <div class="card summary-card summary-card-compact"><div class="muted">Total expenses</div><div class="mono big">${inr(totalExpensesAmount)}</div></div>
-              <div class="card summary-card summary-card-compact"><div class="muted">Paid</div><div class="mono big" style="color:#1C7A80;">${inr(totalExpensesPaid)}</div></div>
-              <div class="card summary-card summary-card-compact"><div class="muted">Pending</div><div class="mono big" style="color:${totalExpensesPending > 0 ? "#A6432B" : "#1C7A80"};">${inr(totalExpensesPending)}</div></div>
-            </div>
-          ` : ""}
           <label>Venue</label>
           <input id="venueInput" placeholder="e.g. Radhika Function Hall, MG Road" value="${lead.venue || ""}" style="margin-bottom:14px;" />
           ${(() => {
@@ -6893,7 +6905,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           `;
           })()}
           <p class="muted small" style="margin-top:4px;">Not every artist uses their own login — use the status dropdown to record their response yourself.</p>
-          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Enter a fee next to any artist above and it's saved as an expense against this event — no need to add it separately in Accounts.</p>` : ""}
+          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Enter a fee next to any artist above. It then shows in Money, under Team payments.</p>` : ""}
           <button class="btn-ghost full" id="addMemberInlineBtn" style="margin-top:10px;">+ Add a new person to the team list</button>
 
           ${isAdmin ? `
@@ -6911,51 +6923,39 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                   ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
                 </div>`).join("")}
                 ${noFee.map((n) => `<div class="tp-ev-row"><span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small" style="color:var(--danger);">Fee not set — enter it in the Team tab</span></span></div>`).join("")}
-                <button class="link small" id="evOpenTeamPay" style="margin-top:8px;">All artists in Team Pay ›</button>
+                <button class="btn-ghost" id="evOpenTeamPay" style="margin-top:8px; padding:7px 12px; font-size:13px;">All artists in Team Pay ›</button>
               </div>`;
             })() : ""}
-            <div class="section-label" style="margin-top:20px;">Event expenses (travel, cabs, venue, decor…)</div>
-            <div id="otherExpensesList">
-              ${otherExpenses.length === 0 ? `<p class="muted small">None added yet.</p>` : otherExpenses.map((e) => `
-                <div class="card" style="margin-bottom:8px; padding:10px 14px;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                    <div style="min-width:0;">
-                      <div class="mono" style="font-size:16px; font-weight:700;">${inr(e.amount)} <span style="font-family:inherit; font-size:13px; font-weight:600;">${escH(e.category === "reimbursement" ? (e.notes || "Expense") : e.head)}</span></div>
-                      <div class="muted small">${expenseStatusHtml(e)}</div>
-                      ${e.notes && e.category !== "reimbursement" ? `<div class="muted small" style="margin-top:2px;">📝 ${e.notes}</div>` : ""}
-                    </div>
-                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-                      ${e.category === "reimbursement" ? "" : `<button class="btn-ghost edit-expense-payment-btn" data-expense-id="${e.id}" style="font-size:12px; padding:4px 8px;">Edit</button>`}
-                      <button class="btn-ghost remove-other-expense-btn" data-expense-id="${e.id}" style="font-size:12px; padding:4px 9px; color:#A6432B;">🗑</button>
-                    </div>
-                  </div>
-                  ${e.category === "reimbursement" ? "" : expensePaymentForm(e, { editHeadAmount: true })}
+            <div class="card ev-card" data-tab="money" id="evExpenses">
+              <div class="section-label" style="margin-top:0;">Event expenses</div>
+              ${spendHtml(otherExpenses)}
+              <div id="otherExpensesList">${otherExpenses.length ? expenseGroupsHtml() : `<p class="muted small" style="margin:0;">Travel, cabs, venue, decor and other costs of this event. None added yet.</p>`}</div>
+              <details class="ev-add"><summary>+ Add expense</summary>
+                <div class="row-2">
+                  <div><label for="otherExpenseHead">What for</label><input id="otherExpenseHead" placeholder="e.g. Travel, Venue rental, Decor" /></div>
+                  <div><label for="otherExpenseAmount">Amount ₹</label><input id="otherExpenseAmount" type="number" inputmode="numeric" min="1" /></div>
                 </div>
-              `).join("")}
+                <label for="otherExpenseMode">Paid?</label>
+                <select id="otherExpenseMode">
+                  <option value="UPI">We paid · UPI</option>
+                  <option value="Cash">We paid · Cash</option>
+                  <option value="Card">We paid · Card</option>
+                  <option value="">We'll pay · not paid yet</option>
+                </select>
+                <button class="btn-primary" id="addOtherExpenseBtn" style="margin-top:10px;">Add expense</button>
+                <p class="muted small" style="margin:8px 0 0;">Something an artist paid that the client pays back? Add it in 💰 Payments &amp; receipts → Add a reimbursement → Who paid.</p>
+              </details>
             </div>
-            <div class="row-2" style="margin-top:8px;">
-              <input id="otherExpenseHead" placeholder="e.g. Travel, Venue rental, Decor" />
-              <input id="otherExpenseAmount" type="number" placeholder="Amount ₹" />
-            </div>
-            <select id="otherExpenseMode" style="margin-top:8px;">
-              <optgroup label="Team TOL">
-                <option value="UPI">We paid · UPI</option>
-                <option value="Cash">We paid · Cash</option>
-                <option value="Card">We paid · Card</option>
-                <option value="">We'll pay · not paid yet</option>
-              </optgroup>
-            </select>
-            <p class="muted small" style="margin:6px 0 0;">Something an artist paid that the client pays back? Add it in 💰 Payments &amp; receipts → Add a reimbursement → Who paid.</p>
-            <button class="btn-ghost full" id="addOtherExpenseBtn" style="margin-top:8px;">+ Add expense</button>
           ` : ""}
 
-          <div class="section-label" style="margin-top:16px;">${isAdmin ? "Claims from artists — waiting for you" : "Artist reimbursements"}</div>
-          ${isAdmin && !adminPending.length ? `<p class="muted small" style="margin:0 0 8px;">None waiting. Artists claim from their own link; anything a team member paid can also be added above under Event expenses → Who paid.</p>` : ""}
+          <div class="card ev-card" data-tab="money" id="evClaims">
+          <div class="section-label" style="margin-top:0;">${isAdmin ? "Claims from artists" : "Artist reimbursements"}</div>
+          ${isAdmin && !adminPending.length ? `<p class="muted small" style="margin:0;">None waiting for approval. Artists claim from their own link.</p>` : ""}
           ${isAdmin && adminPending.length ? `
             <div id="reimbApprovals" style="margin-bottom:8px;">
               ${adminPending.map((r) => `
                 <div class="dash-list-item">
-                  <div>${r.head.replace(/^Reimbursement — /, "")}${r.notes ? ` <span class="muted small">— ${r.notes}</span>` : ""}</div>
+                  <div>${escH(r.head.replace(/^Reimbursement — /, ""))}${r.notes ? ` <span class="muted small">— ${escH(r.notes)}</span>` : ""}</div>
                   <div class="muted small">requested by ${r.requested_by || "—"} · <span style="color:#B6752C;">Pending approval</span></div>
                   <div class="small" style="margin-top:4px;">${(r.receipts || []).length ? r.receipts.map((x, i) => /^image\//.test(x.mime || "") ? `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener" title="Open full size"><img src="/api/reimbursement-receipts/${x.id}/file" alt="Slip ${i + 1}" class="slip-thumb" loading="lazy" /></a>` : `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener">📎 Receipt ${i + 1}</a>`).join(" ") : `<span style="color:#B6752C;">⚠ No receipt attached</span>`}</div>
                   <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px;">
@@ -6995,6 +6995,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           <input id="reimbReceipt" type="file" accept="image/*,application/pdf" multiple style="margin-top:2px;" />
           <button class="btn-ghost full" id="addReimbursementBtn" style="margin-top:8px;">+ Submit reimbursement</button>
           <p class="muted small" style="margin-top:4px;">Sent to admin for approval and payment — this is separate from the artist's performance fee.</p>
+          </div>
           </div>
         </div>
         <div class="modal-foot">

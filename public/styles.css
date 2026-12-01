@@ -684,3 +684,11 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .ev-talk-item.client { background:#FFFDF6; border:1px solid #E8D488; }
 .ev-talk .btn-ghost { min-height:32px; padding:4px 11px; font-size:12.5px; margin-top:6px; }
 .ev-talk-head .btn-ghost { margin-top:0; }
+.ev-profit { border-top:0; margin-top:0; padding-top:0; }
+.ev-exp-group { display:flex; justify-content:space-between; gap:8px; margin-top:12px; font-size:12.5px; font-weight:600; color:var(--muted, #8A6A54); }
+.ev-exp-btns { display:flex; align-items:center; gap:4px; flex-shrink:0; }
+.ev-exp .expense-payment-form { padding-bottom:10px; }
+.ev-add { margin-top:12px; border-top:1px solid var(--hairline); padding-top:8px; }
+.ev-add summary { list-style:none; cursor:pointer; padding:8px 0; font-weight:600; color:#B5541C; }
+.ev-add label { display:block; margin:6px 0 4px; }
+.ev-add summary::-webkit-details-marker { display:none; }
