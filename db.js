@@ -1135,12 +1135,20 @@ async function setup() {
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('agreement_v2', '1', $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
   // Stage introductions: the approved wording, switched on once (anything already saved in Settings is kept).
   {
-    const { STAGE_INTRO_DEFAULT, STAGE_INTRO_SHRADDHANJALI_DEFAULT } = require("./config");
+    const { STAGE_INTRO_DEFAULT, STAGE_INTRO_PHERAS_DEFAULT, STAGE_INTRO_SATSANG_DEFAULT, STAGE_INTRO_SHRADDHANJALI_DEFAULT } = require("./config");
     const now = new Date().toISOString();
     const first = await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('stage_intro_approved_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [now]);
     if (first.rows.length) {
       for (const [k, t] of [["stage_intro", STAGE_INTRO_DEFAULT], ["stage_intro_shraddhanjali", STAGE_INTRO_SHRADDHANJALI_DEFAULT]]) {
         await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING", [k, t, now]);
+      }
+    }
+    // The second wording (with Vedic Musical Pheras), approved by Ashwin on 1 Dec 2026: replaces the first once, keeping a copy of it.
+    const second = await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('stage_intro_approved_v2', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [now]);
+    if (second.rows.length) {
+      await pool.query("INSERT INTO message_templates (key, template, updated_at) SELECT 'stage_intro_previous', template, $1 FROM message_templates WHERE key = 'stage_intro' ON CONFLICT (key) DO NOTHING", [now]);
+      for (const [k, t] of [["stage_intro", STAGE_INTRO_DEFAULT], ["stage_intro_pheras", STAGE_INTRO_PHERAS_DEFAULT], ["stage_intro_satsang", STAGE_INTRO_SATSANG_DEFAULT]]) {
+        await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET template = $2, updated_at = $3", [k, t, now]);
       }
     }
   }

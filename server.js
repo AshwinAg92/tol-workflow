@@ -7648,8 +7648,8 @@ app.get("/card/:token", async (req, res) => {
 // ---------- Stage introduction ----------
 // What the host or emcee announces before we come on stage. No client details on it, so one link per experience.
 async function stageIntroText(eventType) {
-  const memorial = eventType === "shraddhanjali";
-  const row = (await pool.query("SELECT template FROM message_templates WHERE key = $1", [memorial ? "stage_intro_shraddhanjali" : "stage_intro"])).rows[0];
+  const own = { shraddhanjali: "stage_intro_shraddhanjali", pheras: "stage_intro_pheras", satsang: "stage_intro_satsang" };
+  const row = (await pool.query("SELECT template FROM message_templates WHERE key = $1", [own[eventType] || "stage_intro"])).rows[0];
   const experience = eventType === "jam_pheras_both" ? "Bhajan Jamming and Musical Pheras" : (PACKAGES.find((p) => p.id === eventType)?.name || "a live musical experience");
   if (!row || !row.template) return null; // a draft until an admin reads it and presses Save in Settings
   return row.template.replace(/\{experience\}/g, () => experience);
