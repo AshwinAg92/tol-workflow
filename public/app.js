@@ -10257,11 +10257,137 @@ function teamPayItemLabel(i) {
   return { title: `${fmtDate(i.date)} · ${i.place}`, sub: [packageName(i.eventType), i.stage === "Cancelled" ? "cancelled event" : ""].filter(Boolean).join(" · ") };
 }
 
+// ---- Payments made: one list for Team Pay's "Payments made" tab, an artist's history and their pay sheet.
+// Each entry is a Team Pay payment, or something marked paid by hand on the event.
+function teamPayEntries(a) {
+  const covered = (p) => (p.covers && p.covers.length
+    ? p.covers.map((c) => ({ i: a.items.find((x) => x.id === c.expenseId), amount: c.amount })).filter((x) => x.i)
+    : a.items.filter((i) => i.payoutId === p.id).map((i) => ({ i, amount: i.amount })));
+  const made = a.payouts.map((p) => ({ key: p.id, p, a, date: p.paidOn, amount: p.amount, mode: p.mode, reference: p.reference, note: p.note, lines: covered(p) }));
+  const through = {};
+  made.forEach((e) => e.lines.forEach(({ i, amount }) => { through[i.id] = (through[i.id] || 0) + amount; }));
+  const hand = a.items.filter((i) => i.paidAmount - (through[i.id] || 0) > 0).map((i) => ({ key: "hand-" + i.id, item: i, a, date: i.paymentDate, amount: i.paidAmount - (through[i.id] || 0), mode: i.mode, hand: true, editable: i.paid && !through[i.id] && !i.payoutId, lines: [{ i, amount: i.paidAmount - (through[i.id] || 0) }] }));
+  return [...made, ...hand].sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")) || y.amount - x.amount);
+}
+function teamPayEntryHtml(e, { name = false } = {}) {
+  const how = [e.mode, e.reference ? `ref ${e.reference}` : "", e.hand ? "marked paid on the event" : ""].filter(Boolean).join(" · ");
+  const lines = e.lines.map(({ i, amount }) => escH(teamPayItemLabel(i).title) + (amount < i.amount ? ` (${inr(amount)} of ${inr(i.amount)})` : "")).join("; ");
+  const p = e.p, can = p || e.editable;
+  return `<div class="tp-history tp-entry" data-entry="${escH(e.key)}">
+    <div class="tp-entry-head"><span class="today-row-main">${name ? `<b>${escH(e.a.name)}</b>` : ""}<span class="muted small">${e.date ? fmtDate(e.date) : "date not noted"}${how ? ` · ${escH(how)}` : ""}</span></span><b class="mono">${inr(e.amount)}</b></div>
+    ${p && p.extraTotal > 0 ? `<div class="small" style="color:#9A5E12;">Included ${inr(p.extraTotal)} extra · ${p.extra > 0 ? `${inr(p.extra)} still held as an advance` : "all adjusted since"}</div>` : ""}
+    <div class="muted small">${lines}${e.note ? `${lines ? " · " : ""}📝 ${escH(e.note)}` : ""}</div>
+    <div class="tp-entry-btns">
+      ${can ? `<button class="btn-ghost" data-pe="edit">Edit</button>` : ""}
+      ${p && (e.a.phone || "").replace(/\D/g, "") ? `<button class="btn-ghost" data-pe="wa">💬 Send summary</button>` : ""}
+      ${can ? `<button class="btn-ghost" data-pe="undo" style="color:var(--danger);">${p ? "Undo" : "Mark unpaid"}</button>` : ""}
+    </div>
+    <div data-pe-box></div>
+  </div>`;
+}
+function teamPaySummary(a, lines, p, stillOwed) {
+  const first = a.name.split(" ")[0], list = lines.map(({ i, amount }) => `• ${teamPayItemLabel(i).title}: ${inr(amount)}${amount < i.amount ? ` (part of ${inr(i.amount)})` : ""}`);
+  const text = `Hi ${first}, we've sent you ${inr(p.amount)} by ${p.mode} on ${fmtDate(p.paidOn)}${p.reference ? ` (ref ${p.reference})` : ""}.${list.length ? `\n\nThis covers:\n${list.join("\n")}` : ""}${p.extra > 0 ? `\n\nAdvance, adjusted against your next dues: ${inr(p.extra)}` : ""}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}\n\nThank you for playing with Together, Out Loud 🎶`;
+  goWhatsApp(`https://wa.me/${(a.phone || "").replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
+}
+function wireTeamPayEntries(box, entries, data, after) {
+  box.querySelectorAll(".tp-entry").forEach((row) => {
+    const e = entries.find((x) => x.key === row.dataset.entry), form = row.querySelector("[data-pe-box]"), $ = (s) => row.querySelector(s);
+    $('[data-pe="wa"]')?.addEventListener("click", () => teamPaySummary(e.a, e.lines, e.p, 0));
+    $('[data-pe="undo"]')?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      if (!confirm(`${e.p ? "Undo" : "Mark unpaid"}: ${inr(e.amount)} to ${e.a.name}${e.date ? ` on ${fmtDate(e.date)}` : ""}?\n\nWhat it paid goes back to owed.`)) return;
+      btn.disabled = true;
+      try {
+        if (e.p) await api(`/api/team-pay/payouts/${e.p.id}`, { method: "DELETE" });
+        else await api(`/api/expenses/${e.item.id}`, { method: "PATCH", body: JSON.stringify({ paid: false, paymentDate: null, paymentMode: null }) });
+        await after();
+      } catch (err) { btn.disabled = false; alert(err.message); }
+    });
+    $('[data-pe="edit"]')?.addEventListener("click", () => {
+      if (form.innerHTML) { form.innerHTML = ""; return; }
+      const modes = [...new Set([...data.modes, e.mode].filter(Boolean))];
+      form.innerHTML = `<div class="tp-edit-form">
+        <div class="row-2"><div><label>Amount paid ₹</label><input type="number" min="1" inputmode="numeric" data-f="amount" value="${e.amount}" /></div><div><label>Paid on</label><input type="date" data-f="paidOn" value="${escH(e.date || "")}" max="${data.today}" data-no-clear /></div></div>
+        <div class="row-2"><div><label>Paid by</label><select data-f="mode">${e.mode ? "" : `<option value="">Not noted</option>`}${modes.map((m) => `<option value="${escH(m)}" ${m === e.mode ? "selected" : ""}>${escH(m)}</option>`).join("")}</select></div>${e.p ? `<div><label>Reference</label><input data-f="reference" maxlength="80" value="${escH(e.reference || "")}" /></div>` : ""}</div>
+        ${e.p ? `<label>Note</label><input data-f="note" maxlength="300" value="${escH(e.note || "")}" />` : ""}
+        <div class="small" data-f-note style="margin-top:6px; color:#9A5E12;"></div>
+        <p class="muted small" style="margin:6px 0 0;">This corrects the record only. No money is sent or taken back.</p>
+        <div class="tp-entry-btns"><button class="btn-primary" data-f-save>Save</button><button class="btn-ghost" data-f-cancel>Cancel</button></div>
+      </div>`;
+      const f = (k) => form.querySelector(`[data-f="${k}"]`), note = form.querySelector("[data-f-note]");
+      f("amount").addEventListener("input", () => {
+        const n = Math.round(Number(f("amount").value)) || 0, d = n - e.amount;
+        note.textContent = !n || !d ? "" : !e.p ? `The fee or cost itself becomes ${inr(n)}.` : d > 0 ? `${inr(d)} more: it clears anything else already due, and the rest is kept as an advance.`
+          : e.p.extra >= -d ? `${inr(-d)} less: it comes off their advance.` : `${e.p.extra > 0 ? `${inr(e.p.extra)} comes off their advance and ` : ""}${inr(-d - Math.max(0, e.p.extra))} goes back to owed, the latest fee first.`;
+      });
+      form.querySelector("[data-f-cancel]").addEventListener("click", () => { form.innerHTML = ""; });
+      form.querySelector("[data-f-save]").addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget, amount = Math.round(Number(f("amount").value)), paidOn = f("paidOn").value;
+        if (!(amount > 0)) return alert("Enter the amount that was paid.");
+        if (e.p && !paidOn) return alert("Pick the date it was paid.");
+        if (paidOn > data.today) return alert("The date can't be in the future.");
+        btn.disabled = true;
+        try {
+          if (e.p) await api(`/api/team-pay/payouts/${e.p.id}`, { method: "PATCH", body: JSON.stringify({ was: e.amount, amount, paidOn, mode: f("mode").value || null, reference: f("reference").value, note: f("note").value }) });
+          else await api(`/api/expenses/${e.item.id}`, { method: "PATCH", body: JSON.stringify({ ...(amount !== e.item.amount ? { amount } : {}), paymentDate: paidOn || null, paymentMode: f("mode").value || null }) });
+          await after();
+        } catch (err) { btn.disabled = false; alert(err.message); }
+      });
+    });
+  });
+}
+// What's on screen in Team Pay: kept while you move around.
+const teamPayView = { tab: "pay", artist: "", period: "month", from: "", to: "", mode: "" };
+function teamPayRange(v, today) {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)), pad = (n) => String(n).padStart(2, "0");
+  if (v.period === "month") return [today.slice(0, 7) + "-01", today.slice(0, 7) + "-31"];
+  if (v.period === "last") { const ym = m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`; return [ym + "-01", ym + "-31"]; }
+  if (v.period === "year") { const s = m >= 4 ? y : y - 1; return [`${s}-04-01`, `${s + 1}-03-31`]; }
+  if (v.period === "custom") return [v.from || "", v.to || "9999"];
+  return ["", "9999"];
+}
+function drawTeamPayments(box, data, reload) {
+  const v = teamPayView, who = data.artists.filter((a) => !v.artist || a.id === v.artist);
+  const all = who.flatMap(teamPayEntries), [from, to] = teamPayRange(v, data.today);
+  const shown = all.filter((e) => (v.period === "all" || (e.date && e.date.slice(0, 10) >= from && e.date.slice(0, 10) <= to)) && (!v.mode || (e.mode || "none") === v.mode)).sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")));
+  const sum = (l) => l.reduce((s, e) => s + e.amount, 0), modes = [...new Set(data.artists.flatMap(teamPayEntries).map((e) => e.mode || "none"))].sort();
+  const one = v.artist && who[0], by = {};
+  shown.forEach((e) => { (by[e.a.id] ||= { a: e.a, t: 0, n: 0 }).t += e.amount; by[e.a.id].n += 1; });
+  const months = {};
+  shown.forEach((e) => { const k = e.date ? e.date.slice(0, 7) : ""; (months[k] ||= []).push(e); });
+  const monthName = (k) => (k ? new Date(k + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" }) : "Date not noted");
+  box.innerHTML = `
+    <div class="card tp-filter">
+      <div><label for="tpfPeriod">Period</label><select id="tpfPeriod">${[["month", "This month"], ["last", "Last month"], ["year", "This financial year"], ["all", "All time"], ["custom", "Pick dates"]].map(([k, l]) => `<option value="${k}" ${v.period === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div><label for="tpfMode">Paid by</label><select id="tpfMode"><option value="">Any way</option>${modes.map((m) => `<option value="${escH(m)}" ${v.mode === m ? "selected" : ""}>${m === "none" ? "Not noted" : escH(m)}</option>`).join("")}</select></div>
+      ${v.period === "custom" ? `<div><label for="tpfFrom">From</label><input type="date" id="tpfFrom" value="${v.from}" max="${data.today}" /></div><div><label for="tpfTo">To</label><input type="date" id="tpfTo" value="${v.to}" max="${data.today}" /></div>` : ""}
+    </div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="tp-total" style="margin:0;"><span>${shown.length} payment${shown.length === 1 ? "" : "s"}${one ? ` to ${escH(one.name)}` : ""}</span><b class="mono" style="color:var(--success);">${inr(sum(shown))}</b></div>
+      ${one ? `<div class="ev-money" style="margin-top:10px;"><div><span class="muted small">Paid in all</span><b class="mono" style="color:var(--success);">${inr(one.paidTotal)}</b></div><div><span class="muted small">${one.owedNow < 0 ? "Balance" : "Owed now"}</span><b class="mono" style="color:${one.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(one.owedNow)}</b></div><div><span class="muted small">Coming up</span><b class="mono">${inr(one.upcoming)}</b></div></div><button class="btn-primary" id="tpfPay">💸 Pay ${escH(one.name.split(" ")[0])}</button>`
+        : Object.keys(by).length > 1 ? `<div style="margin-top:8px;">${Object.values(by).sort((x, y) => y.t - x.t).map((x) => `<button class="tp-by" data-by="${escH(x.a.id)}"><span>${escH(x.a.name)} <span class="muted small">${x.n} payment${x.n === 1 ? "" : "s"}</span></span><span class="mono">${inr(x.t)} ›</span></button>`).join("")}</div>` : ""}
+    </div>
+    ${shown.length ? Object.keys(months).sort((a, b) => b.localeCompare(a)).map((k) => `<div class="card" style="margin-bottom:14px;"><div class="ev-exp-group" style="margin-top:0;"><span>${monthName(k)}</span><span class="mono">${inr(sum(months[k]))}</span></div>${months[k].map((e) => teamPayEntryHtml(e, { name: !one })).join("")}</div>`).join("")
+      : `<div class="card"><p class="muted" style="margin:0;">No payments${one ? ` to ${escH(one.name)}` : ""} here${all.length ? `. There ${all.length === 1 ? "is 1" : `are ${all.length}`} in all.` : " yet."}</p>${all.length ? `<button class="btn-ghost" id="tpfAll" style="margin-top:8px;">Show all time</button>` : ""}</div>`}`;
+  const redraw = () => drawTeamPayments(box, data, reload), $ = (s) => box.querySelector(s);
+  $("#tpfPeriod").addEventListener("change", (e) => { v.period = e.target.value; redraw(); });
+  $("#tpfMode").addEventListener("change", (e) => { v.mode = e.target.value; redraw(); });
+  $("#tpfFrom")?.addEventListener("change", (e) => { v.from = e.target.value; redraw(); });
+  $("#tpfTo")?.addEventListener("change", (e) => { v.to = e.target.value; redraw(); });
+  $("#tpfAll")?.addEventListener("click", () => { v.period = "all"; v.mode = ""; redraw(); });
+  $("#tpfPay")?.addEventListener("click", () => openArtistPayModal(one, data));
+  box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtist"); if (s) s.value = v.artist; redraw(); }));
+  wireTeamPayEntries(box, shown, data, reload);
+}
+
 async function renderTeamPay(main) {
   main.innerHTML = `<div class="view-head"><div><h2>Team Pay</h2><p class="muted">What each artist is owed, and paying them in one go.</p></div></div><p class="muted">Loading…</p>`;
   const data = await api("/api/team-pay");
   if (currentTab !== "teampay") return;
   const month = data.today.slice(0, 7);
+  if (teamPayView.artist && !data.artists.some((a) => a.id === teamPayView.artist)) teamPayView.artist = "";
+  const mine = (a) => !teamPayView.artist || a.id === teamPayView.artist;
   const owing = data.artists.filter((a) => a.owedNow > 0);
   const rest = data.artists.filter((a) => a.owedNow <= 0 && (a.upcoming > 0 || a.items.length || a.advance > 0));
   const advanceTotal = data.artists.reduce((s, a) => s + a.advance, 0);
@@ -10274,14 +10400,14 @@ async function renderTeamPay(main) {
   const owedTotal = owing.reduce((s, a) => s + a.owedNow, 0);
   const upcomingTotal = data.artists.reduce((s, a) => s + a.upcoming, 0);
   // Money actually sent this month (part payments included), plus anything marked paid by hand outside Team Pay.
-  const paidThisMonth = data.artists.reduce((s, a) => s + a.payouts.filter((p) => (p.paidOn || "").startsWith(month)).reduce((t, p) => t + p.amount, 0)
-    + a.items.filter((i) => i.paid && !i.payoutId && (i.paymentDate || "").startsWith(month)).reduce((t, i) => t + i.amount, 0), 0);
+  const made = data.artists.flatMap(teamPayEntries), madeThisMonth = made.filter((e) => (e.date || "").startsWith(month));
+  const paidThisMonth = madeThisMonth.reduce((s, e) => s + e.amount, 0), paidEver = made.reduce((s, e) => s + e.amount, 0);
   const artistRow = (a) => {
     const due = a.items.filter((i) => !i.paid && i.due);
     const oldest = due.map((i) => i.date).filter(Boolean).sort()[0];
     const meta = a.owedNow > 0
-      ? `${due.length} item${due.length > 1 ? "s" : ""} to pay${oldest ? ` · since ${fmtDate(oldest)}` : ""}${a.upcoming ? ` · ${inr(a.upcoming)} coming up` : ""}`
-      : a.upcoming ? `${a.items.filter((i) => !i.paid && !i.due).length} upcoming event${a.items.filter((i) => !i.paid && !i.due).length > 1 ? "s" : ""}` : `${inr(a.paidTotal)} paid so far`;
+      ? `${due.length} item${due.length > 1 ? "s" : ""} to pay${oldest ? ` · since ${fmtDate(oldest)}` : ""}${a.upcoming ? ` · ${inr(a.upcoming)} coming up` : ""}${a.paidTotal ? ` · ${inr(a.paidTotal)} paid so far` : ""}`
+      : a.upcoming ? `${a.items.filter((i) => !i.paid && !i.due).length} upcoming event${a.items.filter((i) => !i.paid && !i.due).length > 1 ? "s" : ""}${a.paidTotal ? ` · ${inr(a.paidTotal)} paid so far` : ""}` : `${inr(a.paidTotal)} paid so far`;
     const tag = a.owedNow < 0 ? `<span class="today-row-tag today-tone-warn">${inr(a.owedNow)} balance</span>` : a.owedNow ? `<span class="today-row-tag today-tone-danger">${inr(a.owedNow)} due</span>`
       : a.upcoming ? `<span class="today-row-tag today-tone-warn">${inr(a.upcoming)} later</span>`
       : `<span class="today-row-tag today-tone-ok">Paid up</span>`;
@@ -10295,15 +10421,21 @@ async function renderTeamPay(main) {
     <div class="today-stats">
       <div class="card dash-stat"><div class="muted">Owed now</div><div class="mono big" style="color:${owedTotal ? "var(--danger)" : "var(--success)"};">${inr(owedTotal)}</div><div class="muted small">${owing.length} artist${owing.length === 1 ? "" : "s"}${advanceTotal ? ` · ${inr(advanceTotal)} paid extra to others` : ""}</div></div>
       <div class="card dash-stat"><div class="muted">Coming up</div><div class="mono big">${inr(upcomingTotal)}</div><div class="muted small">events not yet played</div></div>
-      <div class="card dash-stat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div></div>
+      <button type="button" class="card dash-stat dash-stat-click tp-stat" id="tpPaidStat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div><div class="muted small">${inr(paidEver)} paid in all · see payments ›</div></button>
     </div>
+    <div class="tp-bar">
+      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button></div>
+      <select id="tpArtist" aria-label="Artist"><option value="">All artists</option>${data.artists.filter((a) => a.items.length || a.payouts.length).sort((x, y) => x.name.localeCompare(y.name)).map((a) => `<option value="${escH(a.id)}" ${teamPayView.artist === a.id ? "selected" : ""}>${escH(a.name)}</option>`).join("")}</select>
+    </div>
+    <div id="tpMade" hidden></div>
+    <div id="tpToPay">
     ${data.pendingApprovals ? `<div class="card" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🧾 ${data.pendingApprovals} reimbursement request${data.pendingApprovals > 1 ? "s" : ""} waiting for your approval. Once approved, they show up here to pay.</span><button class="btn-ghost" id="tpOpenAccounts">Review in Accounts</button></div>` : ""}
     ${doubles.length ? `<div class="card" style="margin-bottom:14px; border-color:var(--danger);"><b>⚠ The same fee is entered twice</b>${doubles.map((d) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;"><span>${escH(d.name)} · ${fmtDate(d.date)} · ${escH(d.place)} <span class="muted small">${d.amounts.map(inr).join(" + ")}</span></span><button class="btn-ghost tp-dup" data-id="${escH(d.id)}">Remove the extra ${inr(d.amount)}</button></div>`).join("")}</div>` : ""}
     ${data.needsFee.length ? `
       <div class="card today-section" style="margin-bottom:16px;">
         <div class="today-section-head"><b>✏️ Fee not set</b><span class="muted small">artists on a booked event with no fee</span><span class="today-count">${data.needsFee.length}</span></div>
         ${data.needsFee.map((n, k) => `
-          <div class="tp-fee-row">
+          <div class="tp-fee-row" data-artist="${escH(n.teamId)}">
             <span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small">${escH(`${fmtDate(n.date)} · ${n.place} · ${packageName(n.eventType)}`)}</span></span>
             <span class="tp-fee-set"><input type="number" min="1" inputmode="numeric" class="tp-fee-input" data-k="${k}" placeholder="Fee ₹" value="${n.suggested || ""}" /><button class="btn-ghost tp-fee-save" data-k="${k}">Save</button></span>
           </div>`).join("")}
@@ -10317,7 +10449,22 @@ async function renderTeamPay(main) {
         <div class="today-section-head"><b>🎵 Everyone else</b><span class="muted small">upcoming or paid up</span></div>
         ${rest.length ? rest.map(artistRow).join("") : `<p class="muted small" style="margin:8px 0 0;">No other artists with fees yet.</p>`}
       </div>
+    </div>
     </div>`;
+  // Saving a correction redraws everything, at the same place on the page.
+  const reload = async () => { const y = main.scrollTop, wy = window.scrollY; await renderTeamPay(main); main.scrollTop = y; window.scrollTo(0, wy); };
+  const show = () => {
+    const onMade = teamPayView.tab === "made";
+    main.querySelector("#tpMade").hidden = !onMade;
+    main.querySelector("#tpToPay").hidden = onMade;
+    main.querySelectorAll("[data-tpt]").forEach((b) => { const on = (b.dataset.tpt === "made") === onMade; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
+    if (onMade) drawTeamPayments(main.querySelector("#tpMade"), data, reload);
+    else main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
+  };
+  main.querySelectorAll("[data-tpt]").forEach((b) => b.addEventListener("click", () => { teamPayView.tab = b.dataset.tpt; show(); }));
+  main.querySelector("#tpArtist").addEventListener("change", (e) => { teamPayView.artist = e.target.value; if (teamPayView.artist && teamPayView.period === "month") teamPayView.period = "all"; show(); });
+  main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtist").value = ""; show(); });
+  show();
   main.querySelector("#tpRefresh").addEventListener("click", () => renderMain());
   main.querySelectorAll(".tp-dup").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm("Remove this extra fee? The other one stays.")) return;
@@ -10354,15 +10501,7 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
   let data;
   try { data = await api("/api/team-pay"); } catch (err) { root.innerHTML = ""; return alert(err.message); }
   const a = data.artists.find((x) => x.id === teamId) || { name: member?.name || "Artist", items: [], payouts: [], owedNow: 0, upcoming: 0, paidTotal: 0 };
-  const covered = (p) => (p.covers && p.covers.length
-    ? p.covers.map((c) => ({ i: a.items.find((x) => x.id === c.expenseId), amount: c.amount })).filter((x) => x.i)
-    : a.items.filter((i) => i.payoutId === p.id).map((i) => ({ i, amount: i.amount })));
-  const byHand = a.items.filter((i) => i.paid && !i.payoutId && !a.payouts.some((p) => (p.covers || []).some((c) => c.expenseId === i.id)));
-  // One list, newest first: Team Pay payments and items marked paid by hand.
-  const entries = [
-    ...a.payouts.map((p) => ({ date: p.paidOn, amount: p.amount, how: [p.mode, p.reference ? `ref ${p.reference}` : ""].filter(Boolean).join(" · "), note: [p.extra > 0 ? `${inr(p.extra)} extra, held as an advance` : "", p.note].filter(Boolean).join(" · "), lines: covered(p) })),
-    ...byHand.map((i) => ({ date: i.paymentDate, amount: i.amount, how: [i.mode, "marked paid by hand"].filter(Boolean).join(" · "), lines: [{ i, amount: i.amount }] })),
-  ].sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")));
+  const entries = teamPayEntries(a);
   const years = {};
   entries.forEach((e) => { const y = String(e.date || "").slice(0, 4) || "—"; years[y] = (years[y] || 0) + e.amount; });
   const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); };
@@ -10377,11 +10516,7 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
             <div class="card summary-card summary-card-compact"><div class="muted">Coming up</div><div class="mono big">${inr(a.upcoming)}</div></div>
           </div>
           ${Object.keys(years).length > 1 ? `<p class="muted small" style="margin:0 0 10px;">${Object.entries(years).sort((x, y) => y[0].localeCompare(x[0])).map(([y, t]) => `${y}: ${inr(t)}`).join(" · ")}</p>` : ""}
-          ${entries.length ? entries.map((e) => `
-            <div class="tp-history">
-              <div style="display:flex; justify-content:space-between; gap:8px; align-items:baseline;"><b class="mono">${inr(e.amount)}</b><span class="muted small">${e.date ? fmtDate(e.date) : "date not noted"}${e.how ? ` · ${escH(e.how)}` : ""}</span></div>
-              <div class="muted small">${e.lines.map(({ i, amount }) => escH(teamPayItemLabel(i).title) + (amount < i.amount ? ` — ${inr(amount)} of ${inr(i.amount)}` : "")).join("; ")}${e.note ? ` · ${escH(e.note)}` : ""}</div>
-            </div>`).join("") : `<p class="muted small">No payments to ${escH(a.name.split(" ")[0])} yet.</p>`}
+          ${entries.length ? entries.map((e) => teamPayEntryHtml(e)).join("") : `<p class="muted small">No payments to ${escH(a.name.split(" ")[0])} yet.</p>`}
           <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
             ${data.artists.some((x) => x.id === teamId) ? `<button class="btn-primary" id="phPay">💸 Pay ${escH(a.name.split(" ")[0])}</button>` : ""}
           </div>
@@ -10390,15 +10525,13 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
     </div>`;
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  wireTeamPayEntries(root, entries, data, async () => { if (opts.onChange) opts.onChange(); await openArtistPaymentHistory(teamId, opts); });
   root.querySelector("#phPay")?.addEventListener("click", () => { root.innerHTML = ""; const full = data.artists.find((x) => x.id === teamId); if (full) openArtistPayModal(full, data, opts.onClose ? { onClose: opts.onClose } : {}); });
 }
 
 function openArtistPayModal(artist, data, opts = {}) {
   const root = document.getElementById("modalRoot");
-  // What one payment covered: its own record of amounts per item (older payments: the items stamped with it).
-  const coveredBy = (p) => (p.covers && p.covers.length
-    ? p.covers.map((c) => ({ i: artist.items.find((x) => x.id === c.expenseId), amount: c.amount })).filter((x) => x.i)
-    : artist.items.filter((i) => i.payoutId === p.id).map((i) => ({ i, amount: i.amount })));
+  const sheetEntries = teamPayEntries(artist).filter((e) => e.p);
   const dueItems = artist.items.filter((i) => !i.paid && i.due);
   const laterItems = artist.items.filter((i) => !i.paid && !i.due);
   const paidItems = artist.items.filter((i) => i.paid).sort((x, y) => (y.date || y.paymentDate || "").localeCompare(x.date || x.paymentDate || ""));
@@ -10471,18 +10604,7 @@ function openArtistPayModal(artist, data, opts = {}) {
             </div>
           ${paidItems.length ? `<div class="section-label">Paid (${paidItems.length}) — every event and reimbursement</div>${paidItems.map(paidRow).join("")}` : ""}
           ${artist.payouts.length ? `<div class="section-label">Payments made</div>` : ""}
-          ${artist.payouts.map((p) => {
-            const covered = coveredBy(p);
-            return `<div class="tp-history">
-              <div style="display:flex; justify-content:space-between; gap:8px; align-items:baseline;"><b class="mono">${inr(p.amount)}</b><span class="muted small">${fmtDate(p.paidOn)} · ${escH(p.mode || "")}${p.reference ? ` · ref ${escH(p.reference)}` : ""}</span></div>
-              ${p.extraTotal > 0 ? `<div class="small" style="color:#9A5E12;">Included ${inr(p.extraTotal)} extra · ${p.extra > 0 ? `${inr(p.extra)} still held as an advance` : "all adjusted since"}</div>` : ""}
-              <div class="muted small">${covered.map(({ i, amount }) => escH(teamPayItemLabel(i).title) + (amount < i.amount ? ` (${inr(amount)} of ${inr(i.amount)})` : "")).join("; ")}${p.note ? ` · ${escH(p.note)}` : ""}</div>
-              <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
-                ${digits ? `<button class="btn-ghost tp-wa" data-payout="${escH(p.id)}" style="font-size:12px; padding:4px 10px;">💬 Send summary</button>` : ""}
-                <button class="btn-ghost tp-undo" data-payout="${escH(p.id)}" style="font-size:12px; padding:4px 10px; color:var(--danger);">Undo</button>
-              </div>
-            </div>`;
-          }).join("")}
+          ${sheetEntries.map((e) => teamPayEntryHtml(e)).join("")}
         </div>
       </div>
     </div>`;
@@ -10490,11 +10612,7 @@ function openArtistPayModal(artist, data, opts = {}) {
   q("#closeModal").addEventListener("click", close);
   q("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
 
-  const summaryText = (covered, p, stillOwed) => {
-    const lines = covered.map(({ i, amount }) => `• ${teamPayItemLabel(i).title}: ${inr(amount)}${amount < i.amount ? ` (part of ${inr(i.amount)})` : ""}`);
-    return `Hi ${firstName}, we've sent you ${inr(p.amount)} by ${p.mode} on ${fmtDate(p.paidOn)}${p.reference ? ` (ref ${p.reference})` : ""}.${lines.length ? `\n\nThis covers:\n${lines.join("\n")}` : ""}${p.extra > 0 ? `\n\nAdvance, adjusted against your next dues: ${inr(p.extra)}` : ""}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}\n\nThank you for playing with Together, Out Loud 🎶`;
-  };
-  const sendSummary = (covered, p, stillOwed) => goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(summaryText(covered, p, stillOwed))}`);
+  const sendSummary = (covered, p, stillOwed) => teamPaySummary(artist, covered, p, stillOwed);
 
   // The amount box follows the ticked total until you type your own (smaller) amount.
   let amountTyped = false;
@@ -10572,7 +10690,7 @@ function openArtistPayModal(artist, data, opts = {}) {
   });
   // Correcting a paid amount reloads Team Pay with this artist open, so every total is redrawn.
   const reopen = () => { if (opts.onClose) return close(); teamPayOpenArtist = artist.id; root.innerHTML = ""; renderMain(); };
-  q("#tpHistoryBtn").addEventListener("click", () => openArtistPaymentHistory(artist.id, { onClose: () => openArtistPayModal(artist, data, opts) }));
+  q("#tpHistoryBtn").addEventListener("click", () => openArtistPaymentHistory(artist.id, (() => { let changed = false; return { onChange: () => { changed = true; }, onClose: () => (changed ? reopen() : openArtistPayModal(artist, data, opts)) }; })()));
   q("#tpAddDueBtn").addEventListener("click", () => { q("#tpAddDue").hidden = false; q("#tpAddDueBtn").hidden = true; q("#tpDueAmt").focus(); });
   q("#tpDueCancel").addEventListener("click", () => { q("#tpAddDue").hidden = true; q("#tpAddDueBtn").hidden = false; });
   q("#tpDueSave").addEventListener("click", async (e) => {
@@ -10609,19 +10727,7 @@ function openArtistPayModal(artist, data, opts = {}) {
       reopen();
     } catch (err) { b.disabled = false; alert(err.message); }
   }));
-  root.querySelectorAll(".tp-wa").forEach((b) => b.addEventListener("click", () => {
-    const p = artist.payouts.find((x) => x.id === b.dataset.payout);
-    sendSummary(coveredBy(p), p, 0);
-  }));
-  root.querySelectorAll(".tp-undo").forEach((b) => b.addEventListener("click", async () => {
-    const p = artist.payouts.find((x) => x.id === b.dataset.payout);
-    if (!confirm(`Undo the ${inr(p.amount)} payment to ${artist.name} on ${fmtDate(p.paidOn)}? What it paid goes back to owed.`)) return;
-    b.disabled = true;
-    try {
-      await api(`/api/team-pay/payouts/${p.id}`, { method: "DELETE" });
-      close();
-    } catch (err) { b.disabled = false; alert(err.message); }
-  }));
+  wireTeamPayEntries(root, sheetEntries, data, reopen);
 }
 
 async function renderDashboard(main) {

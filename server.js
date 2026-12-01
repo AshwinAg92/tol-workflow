@@ -5536,6 +5536,69 @@ app.post("/api/team-pay/payouts", requireAuth, requireSection("accounts"), requi
   logActivity(req, `Paid ${member.name} ₹${total.toLocaleString("en-IN")} by ${mode} for ${items.length} item${items.length === 1 ? "" : "s"}${extra ? ` (₹${extra.toLocaleString("en-IN")} extra)` : ""}`, null);
 });
 
+// Correct a payment already recorded (no money moves). More than before: the difference clears anything else due, and the
+// rest is an advance. Less: it comes off this payment's advance first, then what it covered, newest fee first — back to owed.
+app.patch("/api/team-pay/payouts/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const fail = (status, error) => Object.assign(new Error(error), { status });
+  const client = await pool.connect();
+  let was, now;
+  try {
+    await client.query("BEGIN");
+    was = (await client.query("SELECT p.*, t.name FROM team_payouts p JOIN team t ON t.id = p.team_id WHERE p.id = $1 FOR UPDATE OF p", [req.params.id])).rows[0];
+    if (!was) throw fail(404, "Payment not found. It may have been undone.");
+    const b = req.body || {}, given = (k) => b[k] !== undefined;
+    now = {
+      amount: given("amount") ? Math.round(Number(b.amount)) : Number(was.amount), paidOn: given("paidOn") ? String(b.paidOn || "") : was.paid_on,
+      mode: given("mode") ? b.mode : was.mode, reference: given("reference") ? cleanText(b.reference, 80) : was.reference, note: given("note") ? cleanText(b.note, 300) : was.note,
+    };
+    if (!(now.amount > 0)) throw fail(400, "Enter the amount that was paid. To remove the payment, use Undo.");
+    if (now.amount > 10000000) throw fail(400, "That amount looks too large.");
+    if (!isDayString(now.paidOn) || now.paidOn > todayIST()) throw fail(400, "Pick the date it was paid (today or earlier).");
+    if (now.mode !== was.mode && !TEAM_PAY_MODES.includes(now.mode)) throw fail(400, "Pick how it was paid.");
+    if (given("was") && Number(b.was) !== Number(was.amount)) throw fail(409, "This payment has changed since you opened it. Refresh and try again.");
+    const diff = now.amount - Number(was.amount);
+    if (diff) {
+      const items = (await client.query(`SELECT i.expense_id, i.amount, e.category FROM team_payout_items i JOIN expenses e ON e.id = i.expense_id LEFT JOIN leads l ON l.id = e.lead_id
+        WHERE i.payout_id = $1 ORDER BY (e.category = 'artist_fee') DESC, l.date DESC NULLS FIRST, e.created_at DESC FOR UPDATE OF e`, [was.id])).rows;
+      if (items.reduce((s, i) => s + Number(i.amount), 0) + Number(was.extra || 0) !== Number(was.amount)) throw fail(409, "This is an older payment whose amount can't be changed. Undo it and enter it again.");
+      if (diff > 0) await client.query("UPDATE team_payouts SET extra = extra + $1 WHERE id = $2", [diff, was.id]);
+      else {
+        let cut = -diff;
+        const fromExtra = Math.min(cut, Number(was.extra || 0));
+        cut -= fromExtra;
+        if (fromExtra) await client.query("UPDATE team_payouts SET extra = extra - $1, extra_total = GREATEST(0, extra_total - $1) WHERE id = $2", [fromExtra, was.id]);
+        for (const i of items) {
+          if (cut <= 0) break;
+          const take = Math.min(cut, Number(i.amount));
+          cut -= take;
+          if (take === Number(i.amount)) await client.query("DELETE FROM team_payout_items WHERE payout_id = $1 AND expense_id = $2", [was.id, i.expense_id]);
+          else await client.query("UPDATE team_payout_items SET amount = amount - $1 WHERE payout_id = $2 AND expense_id = $3", [take, was.id, i.expense_id]);
+          await client.query(`UPDATE expenses SET paid_amount = GREATEST(0, paid_amount - $1), paid = 0, payment_date = NULL, payment_mode = NULL, member_received = 0, member_received_at = NULL,
+            payout_id = (SELECT x.payout_id FROM team_payout_items x JOIN team_payouts tp ON tp.id = x.payout_id WHERE x.expense_id = $2 ORDER BY tp.paid_on DESC, tp.created_at DESC LIMIT 1) WHERE id = $2`, [take, i.expense_id]);
+        }
+      }
+    }
+    await client.query("UPDATE team_payouts SET amount = $1, paid_on = $2, mode = $3, reference = $4, note = $5 WHERE id = $6", [now.amount, now.paidOn, now.mode, now.reference, now.note, was.id]);
+    await client.query("UPDATE expenses SET payment_date = $1, payment_mode = $2 WHERE payout_id = $3 AND paid = 1", [now.paidOn, now.mode, was.id]);
+    if (diff > 0) {
+      await drawAdvance(client, was.team_id);
+      await client.query("UPDATE team_payouts SET extra_total = GREATEST(extra_total, extra) WHERE id = $1", [was.id]); // only what stayed as an advance counts as extra
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error("Team Pay edit failed:", err.message);
+    return res.status(500).json({ error: "Couldn't save the change. Nothing was changed — please try again." });
+  } finally { client.release(); }
+  await applyAdvances(was.team_id);
+  res.json({ ok: true });
+  const rs = (n) => "₹" + Number(n).toLocaleString("en-IN");
+  const what = [Number(was.amount) !== now.amount && `${rs(was.amount)} → ${rs(now.amount)}`, was.paid_on !== now.paidOn && `date ${was.paid_on} → ${now.paidOn}`, was.mode !== now.mode && `${was.mode || "—"} → ${now.mode}`,
+    (was.reference || "") !== (now.reference || "") && "reference", (was.note || "") !== (now.note || "") && "note"].filter(Boolean);
+  if (what.length) logActivity(req, `Corrected a payment to ${was.name} (${rs(now.amount)}, ${now.paidOn}): ${what.join(", ")}`, null);
+});
+
 // Undo a payout: everything it covered goes back to unpaid.
 app.delete("/api/team-pay/payouts/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const p = (await pool.query("SELECT p.*, t.name FROM team_payouts p JOIN team t ON t.id = p.team_id WHERE p.id = $1", [req.params.id])).rows[0];

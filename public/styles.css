@@ -697,3 +697,20 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tk-chip { min-height:34px; padding:4px 12px; border:1px solid var(--line, #E8E2D4); border-radius:999px; background:#fff; color:var(--ink); font:inherit; font-size:13px; font-weight:400; cursor:pointer; }
 .tk-chip.on { background:#E3F1EE; border-color:#1C7A80; color:#1C7A80; font-weight:600; }
 .tk-chip:disabled { opacity:.5; }
+.tp-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:14px; }
+.tp-bar select, .tp-filter select, .tp-filter input { padding:9px 10px; border:1px solid var(--hairline); border-radius:8px; font:inherit; font-size:16px; background:#fff; width:100%; box-sizing:border-box; }
+.tp-bar select { width:auto; flex:1 1 200px; max-width:320px; }
+.tp-tabs { display:flex; border:1px solid var(--hairline); border-radius:10px; overflow:hidden; background:#fff; }
+.tp-tabs button { padding:10px 16px; border:0; background:none; font:inherit; color:var(--ink); cursor:pointer; }
+.tp-tabs button.on { background:#C1602B; color:#fff; font-weight:600; }
+#tpToPay[hidden], #tpMade[hidden] { display:none; }
+.tp-stat { border:1px solid var(--line, #E8DCC8) !important; text-align:left; font:inherit; color:inherit; cursor:pointer; }
+.tp-filter { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:14px; }
+.tp-filter label, .tp-edit-form label { display:block; font-size:12.5px; color:var(--muted, #8A6A54); margin:0 0 4px; }
+.tp-by { display:flex; justify-content:space-between; gap:10px; width:100%; padding:9px 0; border:0; border-top:1px solid var(--hairline); background:none; font:inherit; color:inherit; text-align:left; cursor:pointer; }
+.tp-entry:last-child { border-bottom:0; }
+.tp-entry-head { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+.tp-entry-btns { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+.tp-entry-btns .btn-ghost, .tp-entry-btns .btn-primary { font-size:12.5px; padding:5px 12px; }
+.tp-edit-form { margin-top:8px; padding:12px; background:var(--cream); border-radius:10px; }
+.tp-edit-form input, .tp-edit-form select { width:100%; padding:9px 10px; border:1px solid var(--hairline); border-radius:8px; font:inherit; font-size:16px; background:#fff; box-sizing:border-box; margin:0 0 8px; }
