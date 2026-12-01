@@ -692,3 +692,8 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .ev-add summary { list-style:none; cursor:pointer; padding:8px 0; font-weight:600; color:#B5541C; }
 .ev-add label { display:block; margin:6px 0 4px; }
 .ev-add summary::-webkit-details-marker { display:none; }
+.tk-who { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0; color:var(--muted, #8A6A54); }
+.tk-ask { padding:8px 10px; background:#FBF3D9; border:1px solid #E8D488; border-radius:8px; color:#8A5A1F; font-weight:600; }
+.tk-chip { min-height:34px; padding:4px 12px; border:1px solid var(--line, #E8E2D4); border-radius:999px; background:#fff; color:var(--ink); font:inherit; font-size:13px; font-weight:400; cursor:pointer; }
+.tk-chip.on { background:#E3F1EE; border-color:#1C7A80; color:#1C7A80; font-weight:600; }
+.tk-chip:disabled { opacity:.5; }

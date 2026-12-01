@@ -343,6 +343,24 @@ const legWhenText = (leg) => leg.mode === "stay"
   leg.arrival_time ? `Arrives at ${fmtTimeHM(leg.arrival_time)}` : "",
   leg.arrival_at ? `Returns ${fmtDate(leg.arrival_at.slice(0, 10))}` : "",
 ].filter(Boolean).join(" · ");
+// "Booked", or "1 of 3 booked" while only some of the people on a journey have a ticket.
+const legGot = (leg) => (leg.members || []).filter((m) => m.booked).length;
+const legStatusText = (leg) => ((leg.status || "not_booked") === "not_booked" && legGot(leg) ? `${legGot(leg)} of ${leg.members.length} booked` : TRAVEL_STATUS_LABELS[leg.status] || leg.status);
+// Under each ticket: who it is for. Tapping a name says it is theirs (or not).
+function ticketPeopleHtml(leg, t) {
+  const on = leg.members || [], who = t.people || [];
+  if (on.length < 2) return "";
+  const all = on.every((m) => who.includes(m.teamId));
+  return `<div class="tk-who${who.length ? "" : " tk-ask"}"><span class="small">${who.length ? "Ticket for" : "Who is this ticket for?"}</span>${on.map((m) => { const y = who.includes(m.teamId); return `<button type="button" class="tk-chip${y ? " on" : ""}" aria-pressed="${y}" data-tk="${t.id}" data-tk-team="${m.teamId}">${y ? "✓ " : ""}${escH(String(m.name).split(" ")[0])}</button>`; }).join("")}${all ? "" : `<button type="button" class="tk-chip" data-tk="${t.id}" data-tk-all="1">Everyone</button>`}</div>`;
+}
+function wireTicketPeople(root, after) {
+  root.querySelectorAll("[data-tk]").forEach((b) => b.addEventListener("click", async () => {
+    b.closest(".tk-who").querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    try { await api(`/api/travel-tickets/${b.dataset.tk}/people`, { method: "PUT", body: JSON.stringify(b.dataset.tkAll ? { all: true } : { teamId: b.dataset.tkTeam, on: b.getAttribute("aria-pressed") !== "true" }) }); }
+    catch (err) { alert(err.message); }
+    await after();
+  }));
+}
 const TRAVEL_STATUS_LABELS = { not_booked: "Not booked yet", booked: "Booked", self_arranged: "Self-arranged" };
 
 // Preset reasons for moving a lead to Not Interested — feeds the month-end
@@ -4177,7 +4195,7 @@ function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
       g = { date: x.date, type, from, to, mode: l.mode, people: [], tickets: [], forName };
       groups.set(key, g);
     }
-    if (!g.people.some((p) => p.name === nameOf(a))) g.people.push({ name: nameOf(a), status: l.status });
+    if (!g.people.some((p) => p.name === nameOf(a))) g.people.push({ name: nameOf(a), status: (l.status || "not_booked") === "not_booked" && (l.members || []).some((m) => m.teamId === a.member?.id && m.booked) ? "booked" : l.status });
     // Every ticket uploaded on the journeys in this line, once each — opened straight from here.
     (l.tickets || []).forEach((t) => { if (!g.tickets.some((x) => x.id === t.id)) g.tickets.push(t); });
   };
@@ -4555,7 +4573,7 @@ async function renderTravelCalendar(main) {
           <div style="flex:1; min-width:0;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
               <div style="font-weight:600;">${legTypeBadge(leg.leg_type)}${route || legLabel(leg)}</div>
-              <span class="tag" style="color:${statusColor}; flex-shrink:0;">${TRAVEL_STATUS_LABELS[leg.status] || leg.status}</span>
+              <span class="tag" style="color:${statusColor}; flex-shrink:0;">${legStatusText(leg)}</span>
             </div>
             <div class="muted small">${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${leg.arrival_at && leg.departure_at ? ` · returns ${new Date(leg.arrival_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}</div>
             <div class="muted small">${legLabel(leg)} · ${names}</div>
@@ -4685,7 +4703,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
                     <div class="doc-row" style="padding:6px 0;">
                       <div class="doc-name"><a href="${t.url}" target="_blank">🎫 ${t.original_name}</a></div>
                       <button class="icon-btn" data-delete-ticket="${t.id}" title="Delete">${ICON_X}</button>
-                    </div>
+                    </div>${ticketPeopleHtml(leg, t)}
                   `).join("")}
                 </div>
               ` : ""}
@@ -4783,6 +4801,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
         openStandaloneTravelLegModal(leg.id, onDone);
       });
     });
+    if (leg) wireTicketPeople(root, () => openStandaloneTravelLegModal(leg.id, onDone));
   })();
 }
 
@@ -7377,7 +7396,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           const when = l.departure_at ? fmtDate(String(l.departure_at).slice(0, 10)) : "date not set";
           const what = l.mode === "stay" ? `Night stay in ${l.to_city || l.from_city || "?"}` : `${l.from_city || "?"} → ${l.to_city || "?"} (${TRAVEL_MODE_LABELS[l.mode] || "travel"})`;
           const ct = l.booked_by === "tol" ? cancelText(l) : "";
-          return `• ${when} · ${what}${l.status && l.status !== "not_booked" ? ` — already BOOKED, cancel the ticket separately${ct ? ` (${ct})` : ""}` : ""}`;
+          return `• ${when} · ${what}${(l.status && l.status !== "not_booked") || (l.members || []).some((m) => m.booked && reallyLeaving.includes(m.teamId)) ? ` — already BOOKED, cancel the ticket separately${ct ? ` (${ct})` : ""}` : ""}`;
         });
         dropFromTravel = confirm(`${who.join(" and ")} ${who.length > 1 ? "are" : "is"} still on this event's travel plan:\n\n${lines.join("\n")}\n\nOK — take ${who.length > 1 ? "them" : who[0]} off these journeys too\nCancel — leave the travel as it is (the travel plan will flag it)`);
       }
@@ -8500,6 +8519,7 @@ async function openTravelPlanModal(leadId) {
     }).join("");
   }
 
+  const reloadLegs = async () => { const fresh = await api(`/api/leads/${leadId}/travel-legs`); legs.length = 0; legs.push(...fresh); renderModal(); };
   function legCard(leg, pos) {
     const editing = editingLegId === leg.id;
     if (editing) return legForm({ leg });
@@ -8517,7 +8537,7 @@ async function openTravelPlanModal(leadId) {
             <div style="font-weight:600;">${leg.mode === "stay" ? `<span class="tag" style="background:#EEE6F5; color:#6B4A8A; margin-right:6px;">🌙 Night stay</span>` : legTypeBadge(leg.display_type || leg.leg_type)}${names}</div>
             <div class="muted small">${leg.mode === "stay" ? `${escH(leg.to_city || "City not set")}${leg.preferred_service ? " · " + escH(leg.preferred_service) : " · hotel not set"}` : `${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${route ? ` · ${route}` : ""}`}</div>
           </div>
-          <span class="tag" style="color:${statusColor}; flex-shrink:0;">${TRAVEL_STATUS_LABELS[leg.status] || leg.status}</span>
+          <span class="tag" style="color:${statusColor}; flex-shrink:0;">${legStatusText(leg)}</span>
         </div>
         ${(() => { const pr = legProblems(leg, tcAssign, tcAllLegs); return pr.length ? `<div class="small" style="margin-top:6px; padding:6px 10px; background:#FDECE6; border-radius:8px; color:#A6432B;">${pr.map((x) => `⚠ ${escH(x)}`).join("<br>")}</div>` : ""; })()}
         ${legWhenText(leg) ? `<div class="muted small" style="margin-top:6px;">${legWhenText(leg)}</div>` : ""}
@@ -8535,10 +8555,11 @@ async function openTravelPlanModal(leadId) {
               <div class="doc-row" style="padding:6px 0;">
                 <div class="doc-name"><a href="${t.url}" target="_blank">🎫 ${t.original_name}</a></div>
                 <button class="icon-btn" data-delete-ticket="${t.id}" data-leg-id="${leg.id}" title="Delete">${ICON_X}</button>
-              </div>
+              </div>${ticketPeopleHtml(leg, t)}
             `).join("")}
           </div>
         ` : ""}
+        ${leg.tickets.length && (leg.members || []).some((m) => !m.booked) && leg.mode !== "stay" ? `<div class="small" style="margin-top:4px; color:#B6752C;">No ticket yet for ${leg.members.filter((m) => !m.booked).map((m) => escH(m.name)).join(", ")}</div>` : ""}
         ${`<div style="display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap;">
           <label class="btn-ghost" style="font-size:12px; padding:3px 8px; cursor:pointer;">+ Add ticket<input type="file" data-ticket-upload="${leg.id}" style="display:none;" /></label>
           <button class="btn-ghost" data-edit-leg="${leg.id}" style="font-size:12px; padding:3px 8px;">Edit</button>
@@ -9125,11 +9146,10 @@ async function openTravelPlanModal(leadId) {
     root.querySelectorAll("[data-delete-ticket]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         await api(`/api/documents/${btn.dataset.deleteTicket}`, { method: "DELETE" });
-        const leg = legs.find((l) => l.id === btn.dataset.legId);
-        if (leg) leg.tickets = leg.tickets.filter((t) => t.id !== btn.dataset.deleteTicket);
-        renderModal();
+        await reloadLegs();
       });
     });
+    wireTicketPeople(root, reloadLegs);
     // One spelling per city: suggest the cities already used (artists' base cities, events, earlier journeys) and tidy a typed one to match.
     const cityNames = (() => {
       const seen = new Map();
@@ -9186,7 +9206,7 @@ async function openTravelPlanViewModal(leadId, leadName) {
                     <div style="font-weight:600;">${tripPos ? `<span style="color:#6B4488;">${tripPos}.</span> ` : ""}${names}</div>
                     <div class="muted small">${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${route ? ` · ${route}` : ""}${leg.mode === "stay" && leg.preferred_service ? ` · ${escH(leg.preferred_service)}` : ""}</div>
                   </div>
-                  <span class="tag" style="color:${statusColor}; flex-shrink:0;">${TRAVEL_STATUS_LABELS[leg.status] || leg.status}</span>
+                  <span class="tag" style="color:${statusColor}; flex-shrink:0;">${legStatusText(leg)}</span>
                 </div>
                 ${legWhenText(leg) ? `<div class="muted small" style="margin-top:6px;">${legWhenText(leg)}</div>` : ""}
                 ${leg.booking_ref ? `<div class="muted small" style="margin-top:2px;">Ref: ${leg.booking_ref}</div>` : ""}
@@ -10832,7 +10852,7 @@ async function renderDashboard(main) {
             <div class="dash-list-item dash-travel-item-click" data-open-travel-leg="${leg.id}" data-lead-id="${leg.lead_id || ""}">
               <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
                 <div>${route || label} <span class="mono muted small">${dt ? fmtDate(dt.slice(0, 10)) : ""}</span></div>
-                <span class="tag" style="color:${statusColor}; flex-shrink:0; font-size:11px;">${TRAVEL_STATUS_LABELS[leg.status] || leg.status}</span>
+                <span class="tag" style="color:${statusColor}; flex-shrink:0; font-size:11px;">${legStatusText(leg)}</span>
               </div>
               <div class="muted">${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${leg.lead_id ? ` · ${label}` : ""}</div>
               ${leg.notes ? `<div style="font-weight:700; margin-top:3px;">📝 ${leg.notes}</div>` : ""}
@@ -12071,7 +12091,7 @@ function prepText(lead, p, tech) {
       d.soundcheck_time ? `${ok} Soundcheck: ${fmtTimeHM(d.soundcheck_time)}` : `${ask} Soundcheck: please share the time`, d.event_time ? `${ok} Event: ${fmtTimeHM(d.event_time)}` : `${ask} Event: please share the time`].join("\n");
   };
   const money = !hasFee ? "" : [`Total: ${inr(m.total)}`, `Received: ${inr(m.received)}`, m.balance > 0 ? `*Balance: ${inr(m.balance)}*\n${Agreement.PAY_BY}` : "✅ Fully paid, thank you!"].join("\n");
-  const legs = t.legs.map((l) => `${l.done ? ok : l.theirs && l.ticket && !has.includes("travel") ? ask : "⏳"} ${l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel"}: ${l.from || "?"} → ${l.to || "?"}${l.date ? `, ${fmtDate(l.date)}` : ", date to be confirmed"}${l.depart ? `, ${fmtTimeHM(l.depart)}` : ""}${l.arrive ? ` (arrives ${fmtTimeHM(l.arrive)})` : ""}${l.people ? `, ${l.people} ${l.people === 1 ? "person" : "people"}` : ""}${l.done ? "" : l.theirs && l.ticket && !has.includes("travel") ? " – please book" : " – we will confirm"}`);
+  const legs = t.legs.map((l) => `${l.done ? ok : l.theirs && l.ticket && !has.includes("travel") ? ask : "⏳"} ${l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel"}: ${l.from || "?"} → ${l.to || "?"}${l.date ? `, ${fmtDate(l.date)}` : ", date to be confirmed"}${l.depart ? `, ${fmtTimeHM(l.depart)}` : ""}${l.arrive ? ` (arrives ${fmtTimeHM(l.arrive)})` : ""}${l.people ? `, ${l.people} ${l.people === 1 ? "person" : "people"}` : ""}${l.done ? "" : l.got ? ` – ${l.got} of ${l.people} booked` : ""}${l.done ? "" : l.theirs && l.ticket && !has.includes("travel") ? (l.got ? ", please book the rest" : " – please book") : " – we will confirm"}`);
   const travel = main.no_travel ? "" : [...legs, t.tickets && !t.all && t.booked === t.tickets ? "Some of the team's travel is still to be added." : "", !legs.length ? (has.includes("travel") ? "Our travel is being arranged by us." : `${ask} Tickets for ${team}, both ways: please share them once booked.`) : ""].filter(Boolean).join("\n");
   const host = (id, label, c, ours, detail, okText) => (has.includes(id) ? `✅ ${label}: ${ours}` : known(c) || okText ? `✅ ${label}: ${[okText, known(c) ? person(c) : "", c && c.address].filter(Boolean).join(", ")}` : `${ask} ${label}: ${detail}`);
   const food = any("food_notes");

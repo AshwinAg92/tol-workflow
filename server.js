@@ -221,6 +221,27 @@ const scopeDeny = (res) => res.status(403).json({ error: "You can only manage ev
 const cleanTime = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || "")) ? String(v) : null);
 const fmt12 = (hm) => { if (!hm) return ""; const [h, m] = String(hm).split(":").map(Number); return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`; };
 // The event an onward journey leaves from. Only meaningful for an onward leg, and never the event itself.
+// ---- Tickets belong to people. A journey becomes Booked when everyone on it has a ticket, and goes back if that stops
+// being true (unless someone set the status by hand).
+const { peopleInName } = require("./tickets");
+const MY_STATUS = "CASE WHEN COALESCE(tl.status, 'not_booked') = 'not_booked' AND tm.booked = 1 THEN 'booked' ELSE tl.status END";
+async function refreshLegBooking(legId) {
+  await pool.query(`UPDATE travel_leg_members m SET booked = CASE WHEN EXISTS (SELECT 1 FROM ticket_people p JOIN documents d ON d.id = p.doc_id
+    WHERE d.travel_leg_id = m.leg_id AND p.team_id = m.team_id) THEN 1 ELSE 0 END WHERE m.leg_id = $1`, [legId]);
+  const n = (await pool.query("SELECT COUNT(*)::int AS n, COALESCE(SUM(booked), 0)::int AS b FROM travel_leg_members WHERE leg_id = $1", [legId])).rows[0];
+  const now = new Date().toISOString();
+  if (n.n > 0 && n.b === n.n) await pool.query("UPDATE travel_legs SET status = 'booked', booked_auto = 1, updated_at = $1 WHERE id = $2 AND COALESCE(status, 'not_booked') = 'not_booked'", [now, legId]);
+  else await pool.query("UPDATE travel_legs SET status = 'not_booked', booked_auto = 0, updated_at = $1 WHERE id = $2 AND status = 'booked' AND booked_auto = 1", [now, legId]);
+}
+// A new ticket: the only traveller, a hotel booking (everyone), or whoever the file is named after. Otherwise it asks.
+async function assignNewTicket(docId, legId, fileName) {
+  const on = (await pool.query("SELECT t.id, t.name, l.mode FROM travel_leg_members m JOIN team t ON t.id = m.team_id JOIN travel_legs l ON l.id = m.leg_id WHERE m.leg_id = $1", [legId])).rows;
+  const who = on.length === 1 || (on[0] && on[0].mode === "stay") ? on.map((m) => m.id) : peopleInName(fileName, on);
+  for (const t of who) await pool.query("INSERT INTO ticket_people (doc_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [docId, t]);
+  // With nobody on the journey yet, a ticket still means it is booked.
+  if (!on.length) await pool.query("UPDATE travel_legs SET status = 'booked', updated_at = $1 WHERE id = $2 AND status = 'not_booked'", [new Date().toISOString(), legId]);
+  else await refreshLegBooking(legId);
+}
 async function cleanToLead(v, selfLeadId, legType, needType) {
   if (legType !== needType || !v || v === selfLeadId) return null;
   const r = (await pool.query("SELECT id FROM leads WHERE id = $1", [String(v)])).rows[0];
@@ -1043,6 +1064,8 @@ app.post("/api/team/:id/merge", requireAuth, requireAdmin, async (req, res) => {
     }
     await client.query("DELETE FROM travel_leg_members WHERE team_id = $1 AND leg_id IN (SELECT leg_id FROM travel_leg_members WHERE team_id = $2)", [fromId, keepId]);
     await client.query("UPDATE travel_leg_members SET team_id = $1 WHERE team_id = $2", [keepId, fromId]);
+    await client.query("INSERT INTO ticket_people (doc_id, team_id) SELECT doc_id, $1 FROM ticket_people WHERE team_id = $2 ON CONFLICT DO NOTHING", [keepId, fromId]);
+    await client.query("DELETE FROM ticket_people WHERE team_id = $1", [fromId]);
     const shares = (await client.query("SELECT token, team_ids FROM travel_shares")).rows;
     for (const sh of shares) {
       let ids; try { ids = JSON.parse(sh.team_ids || "[]"); } catch { continue; }
@@ -3433,12 +3456,12 @@ app.get("/api/leads/:id/travel-legs", requireAuth, async (req, res) => {
   });
   const legIds = legs.map((l) => l.id);
   const [members, tickets] = legIds.length > 0 ? await Promise.all([
-    pool.query(`SELECT travel_leg_members.leg_id, team.id AS team_id, team.name AS team_name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id = ANY($1)`, [legIds]),
-    pool.query(`SELECT ${DOC_LIST_COLUMNS} FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds]),
+    pool.query(`SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name AS team_name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id = ANY($1)`, [legIds]),
+    pool.query(`SELECT ${DOC_LIST_COLUMNS}, ARRAY(SELECT p.team_id FROM ticket_people p WHERE p.doc_id = documents.id) AS people FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds]),
   ]) : [{ rows: [] }, { rows: [] }];
   res.json(await hideAdminTravel(req.user, orderLegs(legs).map((leg) => ({
     ...legForUser(leg, req.user),
-    members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name })),
+    members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name, booked: !!m.booked })),
     tickets: tickets.rows.filter((t) => t.travel_leg_id === leg.id).map((t) => ({ ...t, url: `/api/documents/${t.id}/file` })),
   }))));
 });
@@ -3507,12 +3530,12 @@ app.get("/api/travel-legs", requireAuth, requireCapability("assign_team"), async
   if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); legs = legs.filter((l) => l.lead_id && ids && ids.has(l.lead_id)); }
   const legIds = legs.map((l) => l.id);
   const [members, tickets] = legIds.length > 0 ? await Promise.all([
-    pool.query(`SELECT travel_leg_members.leg_id, team.id AS team_id, team.name AS team_name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id = ANY($1)`, [legIds]),
-    pool.query(`SELECT ${DOC_LIST_COLUMNS} FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds]),
+    pool.query(`SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name AS team_name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id = ANY($1)`, [legIds]),
+    pool.query(`SELECT ${DOC_LIST_COLUMNS}, ARRAY(SELECT p.team_id FROM ticket_people p WHERE p.doc_id = documents.id) AS people FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds]),
   ]) : [{ rows: [] }, { rows: [] }];
   res.json(await hideAdminTravel(req.user, legs.map((leg) => ({
     ...legForUser(leg, req.user),
-    members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name })),
+    members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name, booked: !!m.booked })),
     tickets: tickets.rows.filter((t) => t.travel_leg_id === leg.id).map((t) => ({ ...t, url: `/api/documents/${t.id}/file` })),
   }))));
 });
@@ -3639,7 +3662,7 @@ app.get("/api/travel-legs/cancel-windows", requireAuth, requireAdmin, async (req
     SELECT tl.id, tl.lead_id, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.cancel_policy, tl.cancel_until, tl.cancel_note, l.stage
     FROM travel_legs tl JOIN leads l ON l.id = tl.lead_id
     WHERE tl.booked_by = 'tol' AND tl.cancel_policy IN ('free', 'charge') AND tl.cancel_until IS NOT NULL
-      AND COALESCE(tl.status, 'not_booked') <> 'not_booked' AND tl.cancel_until >= $1 AND tl.cancel_until <= $2`, [from.slice(0, 10), to])).rows
+      AND (COALESCE(tl.status, 'not_booked') <> 'not_booked' OR EXISTS (SELECT 1 FROM travel_leg_members b WHERE b.leg_id = tl.id AND b.booked = 1)) AND tl.cancel_until >= $1 AND tl.cancel_until <= $2`, [from.slice(0, 10), to])).rows
     .filter((l) => (l.cancel_until.length === 10 ? l.cancel_until + "T23:59" : l.cancel_until) >= from);
   if (!legs.length) return res.json([]);
   const ids = legs.map((l) => l.id);
@@ -3795,6 +3818,7 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
     updates.push(`updated_at = $${values.length}`);
     values.push(req.params.id);
     await pool.query(`UPDATE travel_legs SET ${updates.join(", ")} WHERE id = $${values.length}`, values);
+    if (req.body.status !== undefined && req.body.status !== leg.status) await pool.query("UPDATE travel_legs SET booked_auto = 0 WHERE id = $1", [req.params.id]);
   }
 
   // Membership is replaced wholesale when teamIds is given, rather than
@@ -3810,7 +3834,9 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
     }
     if (removed.length > 0) {
       await pool.query(`DELETE FROM travel_leg_members WHERE leg_id = $1 AND team_id = ANY($2)`, [req.params.id, removed]);
+      await pool.query("DELETE FROM ticket_people WHERE team_id = ANY($2) AND doc_id IN (SELECT id FROM documents WHERE travel_leg_id = $1)", [req.params.id, removed]);
     }
+    if (newlyAdded.length || removed.length) await refreshLegBooking(req.params.id);
   }
 
   res.json(legForUser((await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0], req.user));
@@ -3845,10 +3871,25 @@ app.post("/api/travel-legs/:id/tickets", requireAuth, requireCapability("assign_
     INSERT INTO documents (id, lead_id, travel_leg_id, original_name, notes, uploaded_at, mime_type, file_data)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
   `, [id, leg.lead_id, leg.id, req.file.originalname, req.body.notes || null, new Date().toISOString(), req.file.mimetype, req.file.buffer]);
-  // A ticket on the journey means it is booked.
-  if (leg.status === "not_booked") await pool.query("UPDATE travel_legs SET status = 'booked', updated_at = $1 WHERE id = $2", [new Date().toISOString(), leg.id]);
+  await assignNewTicket(id, leg.id, req.file.originalname);
   const doc = (await pool.query(`SELECT ${DOC_LIST_COLUMNS} FROM documents WHERE id = $1`, [id])).rows[0];
   res.status(201).json({ ...doc, url: `/api/documents/${doc.id}/file` });
+});
+
+// Who a ticket is for: { teamId, on } for one person, or { all: true } for everyone on the journey.
+app.put("/api/travel-tickets/:docId/people", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  const d = (await pool.query("SELECT d.id, d.travel_leg_id, l.lead_id FROM documents d JOIN travel_legs l ON l.id = d.travel_leg_id WHERE d.id = $1", [req.params.docId])).rows[0];
+  if (!d) return res.status(404).json({ error: "Ticket not found" });
+  if (!(await leadInManagerScope(req.user, d.lead_id))) return scopeDeny(res);
+  const on = (await pool.query("SELECT team_id FROM travel_leg_members WHERE leg_id = $1", [d.travel_leg_id])).rows.map((r) => r.team_id);
+  const who = req.body.all ? on : on.filter((t) => t === req.body.teamId);
+  if (!who.length) return res.status(400).json({ error: "That person isn't on this journey." });
+  for (const t of who) {
+    if (req.body.all || req.body.on) await pool.query("INSERT INTO ticket_people (doc_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [d.id, t]);
+    else await pool.query("DELETE FROM ticket_people WHERE doc_id = $1 AND team_id = $2", [d.id, t]);
+  }
+  await refreshLegBooking(d.travel_leg_id);
+  res.json({ ok: true });
 });
 
 // ---------- Temporary artists — one-off performers hired for a single event, not part of the permanent team ----------
@@ -5627,7 +5668,8 @@ app.post("/api/documents", requireAuth, requireAnySection(["documents", "leads"]
 });
 
 app.delete("/api/documents/:id", requireAuth, requireAnySection(["documents", "leads"]), async (req, res) => {
-  await pool.query("DELETE FROM documents WHERE id = $1", [req.params.id]);
+  const gone = (await pool.query("DELETE FROM documents WHERE id = $1 RETURNING travel_leg_id", [req.params.id])).rows[0];
+  if (gone && gone.travel_leg_id) await refreshLegBooking(gone.travel_leg_id);
   res.status(204).end();
 });
 
@@ -5816,11 +5858,13 @@ async function attachClientFileToLeg(fileId, legId) {
   if (!f) return { error: "File not found", status: 404 };
   const leg = (await pool.query("SELECT id, lead_id FROM travel_legs WHERE id = $1", [legId])).rows[0];
   if (!leg || !(await comboLeadIds(f.lead_id)).includes(leg.lead_id)) return { error: "That journey isn't part of this event.", status: 400 };
+  const old = f.leg_id;
   if (f.document_id) await pool.query("DELETE FROM documents WHERE id = $1", [f.document_id]).catch(() => {});
   const docId = uuid();
   await pool.query("INSERT INTO documents (id, lead_id, travel_leg_id, original_name, notes, uploaded_at, mime_type, file_data) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
     [docId, leg.lead_id, leg.id, f.original_name, `Uploaded by ${f.uploader_name || "client"} via travel link${f.label ? " \u2014 " + f.label : ""}`, new Date().toISOString(), f.mime_type, f.file_data]);
-  await pool.query("UPDATE travel_legs SET status = 'booked', updated_at = $1 WHERE id = $2 AND status = 'not_booked'", [new Date().toISOString(), leg.id]);
+  if (old && old !== leg.id) await refreshLegBooking(old);
+  await assignNewTicket(docId, leg.id, f.original_name + " " + (f.label || ""));
   await pool.query("UPDATE travel_share_files SET leg_id = $1, document_id = $2 WHERE id = $3", [leg.id, docId, fileId]);
   return { ok: true };
 }
@@ -6329,7 +6373,7 @@ app.post("/api/leads/:id/combo-main", requireAuth, requireSection("leads"), requ
 });
 // What an artist's plan for one event currently says (journeys + stays they are on). A change in any of it = a new hash.
 async function planHashFor(leadId, teamId) {
-  const { rows } = await pool.query(`SELECT tl.id, tl.group_id, tl.trip_order, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.arrival_at, tl.departure_time, tl.arrival_time, tl.status, tl.booking_ref, tl.preferred_service
+  const { rows } = await pool.query(`SELECT tl.id, tl.group_id, tl.trip_order, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.arrival_at, tl.departure_time, tl.arrival_time, ${MY_STATUS} AS status, tl.booking_ref, tl.preferred_service
     FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $2
     WHERE ${COMBO_LEG_WHERE('tl.')}`, [leadId, teamId]);
   if (!rows.length) return null;
@@ -6391,7 +6435,7 @@ async function artistPlanText(leadId, teamId) {
   const lead = (await pool.query("SELECT venue, city, date FROM leads WHERE id = $1", [leadId])).rows[0];
   const member = (await pool.query("SELECT name FROM team WHERE id = $1", [teamId])).rows[0];
   if (!lead || !member) return null;
-  const legsRaw = (await pool.query(`SELECT tl.* FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $2
+  const legsRaw = (await pool.query(`SELECT tl.*, ${MY_STATUS} AS status FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $2
     WHERE ${COMBO_LEG_WHERE('tl.')}`, [leadId, teamId])).rows;
   if (!legsRaw.length) return null;
   const legs = orderLegs(legsRaw);
@@ -6474,10 +6518,11 @@ async function buildTravelDesk(user) {
   const pLegs = (await pool.query("SELECT id, lead_id, to_lead_id, from_lead_id, group_id, trip_order, mode, from_city, to_city, departure_at, arrival_at, departure_time, arrival_time, status, booking_ref, preferred_service FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [wide])).rows;
   const pIds = pLegs.map((x) => x.id);
   const [pMem, pDocs, pSends, pAcks] = await Promise.all([
-    pool.query("SELECT leg_id, team_id FROM travel_leg_members WHERE leg_id = ANY($1)", [pIds]), pool.query("SELECT travel_leg_id, COUNT(*) AS n FROM documents WHERE travel_leg_id = ANY($1) GROUP BY travel_leg_id", [pIds]),
+    pool.query("SELECT leg_id, team_id, booked FROM travel_leg_members WHERE leg_id = ANY($1)", [pIds]), pool.query("SELECT travel_leg_id, COUNT(*) AS n FROM documents WHERE travel_leg_id = ANY($1) GROUP BY travel_leg_id", [pIds]),
     pool.query("SELECT team_id, lead_id, plan_hash FROM travel_sends WHERE lead_id = ANY($1)", [wide]), pool.query("SELECT team_id, lead_id, plan_hash FROM travel_acks WHERE lead_id = ANY($1)", [wide]),
   ]).then((rs) => rs.map((r) => r.rows));
-  const onLeg = new Set(pMem.map((m) => m.leg_id + "|" + m.team_id));
+  const onLeg = new Map(pMem.map((m) => [m.leg_id + "|" + m.team_id, m.booked]));
+  const unsaidLegs = new Set(legs.length ? (await pool.query("SELECT DISTINCT d.travel_leg_id FROM documents d WHERE d.travel_leg_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM ticket_people p WHERE p.doc_id = d.id)", [legs.map((l) => l.id)])).rows.map((d) => d.travel_leg_id) : []);
   const norm = (c) => String(c || "").trim().toLowerCase();
   const events = [];
   // A combo (same combo_group_id) is ONE row: its dates share one travel plan.
@@ -6505,7 +6550,7 @@ async function buildTravelDesk(user) {
     let sent = 0, seen = 0;
     const whole = l.combo_group_id ? anyDate.filter((x) => x.combo_group_id === l.combo_group_id).map((x) => x.id) : [l.id];
     for (const t of people) {
-      const hash = planHashOf(pLegs.filter((x) => (whole.includes(x.lead_id) || whole.includes(x.to_lead_id) || whole.includes(x.from_lead_id)) && onLeg.has(x.id + "|" + t)), pDocs);
+      const hash = planHashOf(pLegs.filter((x) => (whole.includes(x.lead_id) || whole.includes(x.to_lead_id) || whole.includes(x.from_lead_id)) && onLeg.has(x.id + "|" + t)).map((x) => ((x.status || "not_booked") === "not_booked" && onLeg.get(x.id + "|" + t) ? { ...x, status: "booked" } : x)), pDocs);
       const sd = pSends.find((x) => x.team_id === t && x.lead_id === anchor);
       if (sd && sd.plan_hash === hash) sent += 1;
       const ak = pAcks.find((x) => x.team_id === t && x.lead_id === whole[0]);
@@ -6516,6 +6561,7 @@ async function buildTravelDesk(user) {
     const noTravel = grp.some((x) => x.no_travel);
     if (noTravel && !myLegs.length) { next = "No travel needed"; kind = "done"; }
     else if (missing.length) { next = `Add travel for ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` +${missing.length - 3}` : ""}`; kind = "plan"; }
+    else if (unbooked.some((x) => unsaidLegs.has(x.id))) { const n = unbooked.filter((x) => unsaidLegs.has(x.id)).length; next = `Say who ${n} ticket${n > 1 ? "s are" : " is"} for`; kind = "tickets"; }
     else if (unbooked.length) { next = `Book ${unbooked.length} item${unbooked.length > 1 ? "s" : ""}`; kind = "book"; }
     else if (noTicket.length) { next = `Attach ${noTicket.length} ticket${noTicket.length > 1 ? "s" : ""}`; kind = "tickets"; }
     else if (!people.length && crew.length === 0) { next = "Assign the team"; kind = "plan"; }
@@ -6605,7 +6651,7 @@ async function raiseCheckinPenalty(leg, teamId, kind, minutesLate) {
 }
 // Save one artist's check-in photo for a journey.
 async function saveCheckin(teamId, legId, file) {
-  const leg = (await pool.query(`SELECT tl.* FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $2 WHERE tl.id = $1`, [legId, teamId])).rows[0];
+  const leg = (await pool.query(`SELECT tl.*, ${MY_STATUS} AS status FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $2 WHERE tl.id = $1`, [legId, teamId])).rows[0];
   if (!leg) return { status: 404, error: "That journey isn't on your plan." };
   if ((await founderTeamIds()).has(teamId)) return { status: 400, error: "Check-ins aren't needed for you." };
   const now = Date.now();
@@ -6634,10 +6680,10 @@ async function runCheckinWatch() {
   const from = new Date(launch + 5.5 * 3600e3).toISOString().slice(0, 10);
   const to = new Date(Date.now() + 5.5 * 3600e3 + 86400e3).toISOString().slice(0, 10);
   const { rows } = await pool.query(`
-    SELECT tl.*, tm.team_id, c.taken_at, c.late
+    SELECT tl.*, ${MY_STATUS} AS status, tm.team_id, c.taken_at, c.late
     FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id JOIN leads l ON l.id = tl.lead_id
     LEFT JOIN travel_checkins c ON c.leg_id = tl.id AND c.team_id = tm.team_id
-    WHERE tl.mode IN ('flight','train','bus') AND tl.status IN ('booked','self_arranged') AND l.stage IN ('Confirmed','Completed')
+    WHERE tl.mode IN ('flight','train','bus') AND (tl.status IN ('booked','self_arranged') OR tm.booked = 1) AND l.stage IN ('Confirmed','Completed')
       AND LEFT(tl.departure_at, 10) >= $1 AND LEFT(tl.departure_at, 10) <= $2
       AND EXISTS (SELECT 1 FROM event_assignments ea WHERE ea.team_id = tm.team_id AND ea.status <> 'declined'
         AND ea.lead_id IN (tl.lead_id, COALESCE(tl.to_lead_id, tl.lead_id), COALESCE(tl.from_lead_id, tl.lead_id)))`, [from, to]);
@@ -6758,7 +6804,7 @@ async function sendTravelReminders() {
         SELECT tl.id, tl.mode, tl.from_city, tl.to_city, tl.departure_time, tl.booking_ref, tl.status, tm.team_id, l.id AS lead_id
         FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id JOIN leads l ON l.id = tl.lead_id
         JOIN event_assignments ea ON ea.lead_id = l.id AND ea.team_id = tm.team_id
-        WHERE LEFT(tl.departure_at, 10) = $1 AND tl.mode <> 'stay' AND tl.status IN ('booked','self_arranged')
+        WHERE LEFT(tl.departure_at, 10) = $1 AND tl.mode <> 'stay' AND (tl.status IN ('booked','self_arranged') OR tm.booked = 1)
           AND l.stage = 'Confirmed' AND ea.status <> 'declined'`, [when]);
       for (const r of rows) {
         const won = await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`${kind}:${r.id}:${r.team_id}`, new Date().toISOString()]);
@@ -6814,7 +6860,7 @@ async function loadArtistPortalFor(m) {
   const leadIds = [...new Set([...rows.map((r) => r.lead_id), ...comboSibs.map((x) => x.id)])];
   const legs = leadIds.length ? (await pool.query(`
     SELECT tl.id, tl.lead_id, tl.to_lead_id, tl.from_lead_id, tl.leg_type, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.arrival_at,
-           tl.departure_time, tl.arrival_time, tl.status, tl.booking_ref, tl.preferred_service, tl.travel_class, tl.manager_notes, tl.group_id, tl.trip_order
+           tl.departure_time, tl.arrival_time, ${MY_STATUS} AS status, tl.booking_ref, tl.preferred_service, tl.travel_class, tl.manager_notes, tl.group_id, tl.trip_order
     FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $1
     WHERE tl.lead_id = ANY($2) OR tl.to_lead_id = ANY($2) OR tl.from_lead_id = ANY($2)
     ORDER BY tl.departure_at ASC NULLS LAST
@@ -7037,7 +7083,7 @@ app.get("/api/leads/:id/checkins", requireAuth, requireCapability("assign_team")
   const ids = legs.map((l) => l.id);
   if (!ids.length) return res.json([]);
   const [members, cis, pens] = await Promise.all([
-    pool.query("SELECT m.leg_id, t.id AS team_id, t.name FROM travel_leg_members m JOIN team t ON t.id = m.team_id WHERE m.leg_id = ANY($1) ORDER BY t.name", [ids]).then((r) => r.rows),
+    pool.query("SELECT m.leg_id, m.booked, t.id AS team_id, t.name FROM travel_leg_members m JOIN team t ON t.id = m.team_id WHERE m.leg_id = ANY($1) ORDER BY t.name", [ids]).then((r) => r.rows),
     pool.query("SELECT id, leg_id, team_id, taken_at, late FROM travel_checkins WHERE leg_id = ANY($1)", [ids]).then((r) => r.rows),
     pool.query("SELECT * FROM travel_penalties WHERE leg_id = ANY($1)", [ids]).then(async (r) => { const on = await penaltiesSince(); return r.rows.filter((x) => on || x.status === "applied"); }),
   ]);
@@ -7046,7 +7092,7 @@ app.get("/api/leads/:id/checkins", requireAuth, requireCapability("assign_team")
   for (const l of legs.sort((a, b) => (legDepartMs(a) || 0) - (legDepartMs(b) || 0))) {
     const people = members.filter((m) => m.leg_id === l.id && !founders.has(m.team_id)).map((m) => {
       const ci = cis.find((c) => c.leg_id === l.id && c.team_id === m.team_id) || null;
-      const info = checkinInfo(l, ci, launch);
+      const info = checkinInfo(l.status === "not_booked" && m.booked ? { ...l, status: "booked" } : l, ci, launch);
       if (!info) return null;
       const pen = pens.find((x) => x.leg_id === l.id && x.team_id === m.team_id);
       return { teamId: m.team_id, name: m.name, ...info, photoId: ci ? ci.id : null,
@@ -7158,11 +7204,11 @@ const TICKET_MODES = new Set(["flight", "train", "bus"]);
 async function travelStatusFor(leadId) {
   const combo = await comboLeadIds(leadId);
   const all = (await pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, departure_time, arrival_time, preferred_service, travel_class, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [combo])).rows;
-  const mem = all.length ? (await pool.query("SELECT leg_id, team_id FROM travel_leg_members WHERE leg_id = ANY($1)", [all.map((l) => l.id)])).rows : [];
+  const mem = all.length ? (await pool.query("SELECT leg_id, team_id, booked FROM travel_leg_members WHERE leg_id = ANY($1)", [all.map((l) => l.id)])).rows : [];
   const leads = (await pool.query("SELECT id, city, stage FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled'", [combo])).rows;
   const crew = (await pool.query("SELECT DISTINCT t.id, t.base_city FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined'", [leads.map((l) => l.id)])).rows;
   const norm = (c) => String(c || "").trim().toLowerCase(), done = (l) => ["booked", "self_arranged"].includes(l.status);
-  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, departure_time: l.departure_time || String(l.departure_at || "").slice(11, 16) || null, arrival_time: l.arrival_time || String(l.arrival_at || "").slice(11, 16) || null, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length }));
+  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, departure_time: l.departure_time || String(l.departure_at || "").slice(11, 16) || null, arrival_time: l.arrival_time || String(l.arrival_at || "").slice(11, 16) || null, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length, got: mem.filter((m) => m.leg_id === l.id && m.booked).length }));
   const own = legs.filter((l) => TICKET_MODES.has(l.mode) && combo.includes(l.lead_id) && l.booked_by !== "other");
   const trips = {};
   legs.forEach((l) => mem.filter((m) => m.leg_id === l.id).forEach((m) => (trips[m.team_id] = (trips[m.team_id] || 0) + (l.arrival_at && String(l.arrival_at).slice(0, 10) > String(l.departure_at || "").slice(0, 10) && !l.group_id ? 2 : 1))));
@@ -7194,7 +7240,7 @@ app.get("/api/leads/:id/prep", requireAuth, requireAdmin, async (req, res) => {
     if (c[0]) tech = { name: "", phone: c[0].contact };
   }
   res.json({ travel: { tickets: t.tickets, booked: t.booked, all: t.all, stayBooked: t.stayBooked, stay: t.stay, line: travelLine(t),
-      legs: t.legs.map((l) => ({ mode: l.mode, from: l.from_city, to: l.to_city, date: String(l.departure_at || "").slice(0, 10), depart: l.departure_time, arrive: l.arrival_time, people: l.people, done: l.done, theirs: l.theirs, ticket: TICKET_MODES.has(l.mode) })) },
+      legs: t.legs.map((l) => ({ mode: l.mode, from: l.from_city, to: l.to_city, date: String(l.departure_at || "").slice(0, 10), depart: l.departure_time, arrive: l.arrival_time, people: l.people, got: l.got, done: l.done, theirs: l.theirs, ticket: TICKET_MODES.has(l.mode) })) },
     token: page.rows[0] ? page.rows[0].token : null, rider: rider.rows[0] ? rider.rows[0].token : null, tech });
 });
 app.post("/api/leads/:id/prep-sent", requireAuth, requireAdmin, async (req, res) => {
@@ -7225,7 +7271,7 @@ app.get("/api/leads/:id/travel-status", requireAuth, requireAdmin, async (req, r
 });
 // The schedule as the client sees it: routes, dates, times and whether each is booked. No names, IDs, PNRs or tickets —
 // those go only through the travel details we choose to send.
-const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")} — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</b><span style="white-space:nowrap;color:${l.done ? "#1C7A80" : "#A6432B"}"><b>${l.done ? "✓ Booked" : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b></span></div>
+const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")} — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</b><span style="white-space:nowrap;color:${l.done ? "#1C7A80" : "#A6432B"}"><b>${l.done ? "✓ Booked" : l.got ? `${l.got} of ${l.people} booked` : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b></span></div>
   ${l.departure_at || l.departure_time ? `<div class="m">Depart: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : `<div class="m">Date to be confirmed</div>`}${l.arrival_time ? `<div class="m">Arrive: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}
   ${l.preferred_service && l.theirs && !l.done ? `<div class="m">Please book: <b>${escHtml(l.preferred_service)}</b>${l.travel_class ? " · " + escHtml(l.travel_class) : ""}</div>` : ""}
   <div class="m">${l.people ? `${l.people} ${l.people === 1 ? "person" : "people"}` : "Travellers to be confirmed"}${!l.theirs ? ` · ${l.byTol ? "booked by Team Together, Out Loud" : "arranged separately, no need to book"}` : ""}</div></div>`).join("");
@@ -7238,7 +7284,7 @@ async function tripPartsHtml(s) {
   const ticketDocs = s.include_tickets ? (await pool.query("SELECT id, original_name, mime_type, travel_leg_id FROM documents WHERE travel_leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)) ORDER BY uploaded_at ASC", [combo])).rows : [];
   const [legs, members] = await Promise.all([
     pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
-    pool.query("SELECT travel_leg_members.leg_id, team.id AS team_id, team.name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
+    pool.query("SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
   ]);
   legs.rows = orderLegs(legs.rows.filter((l) => l.mode !== "stay"));
   const notYours = (l) => !combo.includes(l.lead_id) || l.booked_by === "other" || l.booked_by === "tol";
@@ -7249,7 +7295,7 @@ async function tripPartsHtml(s) {
       ${notYours(l) && !["booked", "self_arranged"].includes(l.status) ? `<div class="m" style="color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : ""}
       ${!notYours(l) && l.preferred_service ? `<div class="m">${["booked", "self_arranged"].includes(l.status) ? "Booked" : "Please book"}: <b>${escHtml(l.preferred_service)}</b></div>` : ""}${!notYours(l) && l.travel_class ? `<div class="m">Class: ${escHtml(l.travel_class)}</div>` : ""}${notYours(l) ? "" : l.food_included === "included" ? `<div class="m">Food: included</div>` : l.food_included === "not_included" ? `<div class="m">Food: not included</div>` : ""}
       ${l.departure_at || l.departure_time ? `<div class="m">Depart: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : ""}${l.arrival_time ? `<div class="m">Arrive: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}${l.arrival_at ? `<div class="m">Return: ${escHtml(fmtWall(String(l.arrival_at).slice(0, 10)))}</div>` : ""}
-      <div style="margin-top:6px">Travelling: ${who.map(escHtml).join(", ")}</div>
+      <div style="margin-top:6px">Travelling: ${who.map(escHtml).join(", ")}</div>${!["booked", "self_arranged"].includes(l.status) && members.rows.some((m) => m.leg_id === l.id && m.booked) ? `<div class="m">${(() => { const on = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)), list = (b) => on.filter((m) => !!m.booked === b).map((m) => escHtml(m.name)).join(", "); return [list(true) ? `✓ Booked: ${list(true)}` : "", list(false) ? `Still to be booked: <b>${list(false)}</b>` : ""].filter(Boolean).join("<br>"); })()}</div>` : ""}
       ${ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("")}</div>`;
   }).join("");
   const idCards = [...trav.team, ...trav.guests].map((t) => `<div class="c"><b>${escHtml(t.name)}</b>

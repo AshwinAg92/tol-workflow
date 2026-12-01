@@ -1110,6 +1110,27 @@ async function setup() {
   // Travel food billed to the client: {people, meals, rate, final}. An estimate until the actual bills are entered.
   await pool.query("ALTER TABLE payments ADD COLUMN IF NOT EXISTS food TEXT");
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS payments_one_food ON payments(lead_id) WHERE food IS NOT NULL");
+  // Whose ticket is it? A journey is Booked only when everyone on it has one.
+  await pool.query(`CREATE TABLE IF NOT EXISTS ticket_people (doc_id TEXT REFERENCES documents(id) ON DELETE CASCADE, team_id TEXT REFERENCES team(id) ON DELETE CASCADE, PRIMARY KEY (doc_id, team_id))`);
+  await pool.query("ALTER TABLE travel_leg_members ADD COLUMN IF NOT EXISTS booked INTEGER NOT NULL DEFAULT 0");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS booked_auto INTEGER NOT NULL DEFAULT 0");
+  // Once: tickets already here are for everyone on the journey, unless the file is named after only some of them ("Ashwin.pdf").
+  if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'ticket_people_v1'")).rows.length) {
+    const { peopleInName } = require("./tickets");
+    const docs = (await pool.query("SELECT id, travel_leg_id, original_name FROM documents WHERE travel_leg_id IS NOT NULL")).rows;
+    const mem = (await pool.query("SELECT m.leg_id, t.id, t.name FROM travel_leg_members m JOIN team t ON t.id = m.team_id")).rows;
+    for (const d of docs) {
+      const on = mem.filter((m) => m.leg_id === d.travel_leg_id), named = peopleInName(d.original_name, on);
+      for (const id of named.length ? named : on.map((m) => m.id)) await pool.query("INSERT INTO ticket_people (doc_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [d.id, id]);
+    }
+    await pool.query("UPDATE travel_leg_members m SET booked = 1 WHERE EXISTS (SELECT 1 FROM ticket_people p JOIN documents d ON d.id = p.doc_id WHERE d.travel_leg_id = m.leg_id AND p.team_id = m.team_id)");
+    await pool.query("UPDATE travel_legs tl SET booked_auto = 1 WHERE status = 'booked' AND EXISTS (SELECT 1 FROM documents d WHERE d.travel_leg_id = tl.id)");
+    const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+    const r = await pool.query(`UPDATE travel_legs tl SET status = 'not_booked' WHERE booked_auto = 1 AND (departure_at IS NULL OR LEFT(departure_at, 10) >= $1)
+      AND EXISTS (SELECT 1 FROM travel_leg_members m WHERE m.leg_id = tl.id AND m.booked = 0)`, [today]);
+    console.log("Tickets linked to people; journeys no longer fully booked: " + r.rowCount);
+    await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('ticket_people_v1', '1', $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
+  }
   // The clear agreement, requirements message and client-page table: wording approved by Ashwin on 30 Nov 2026.
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('agreement_v2', '1', $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
   // Stage introductions: the approved wording, switched on once (anything already saved in Settings is kept).
