@@ -10144,6 +10144,7 @@ async function openWrapUpModal(leadId) {
   const required = checks.filter((c) => c.key !== "feedback");
   const ready = required.every((c) => c.done);
   const actionFor = (c) => {
+    if (c.done && c.key === "thanks") return w.phone ? `<button class="btn-ghost" data-wu="thanks">Send again</button>` : "";
     if (c.done) return "";
     if (c.key === "client") return `<button class="btn-ghost" data-wu="client">Record payment</button>`;
     if (c.key === "artists") return `<button class="btn-ghost" data-wu="artists">Pay artists</button>`;
@@ -12964,11 +12965,11 @@ async function openThankYouMessageModal(lead) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Thank ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>Thank ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${!hasFeedbackLink ? `<p class="muted small" style="margin-top:0; color:#B6752C;">Couldn't create the feedback link just now, so this message goes without it.</p>` : ""}
           <img src="/thank-you-image.png" alt="Thank you" style="width:100%; max-width:220px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
-          <textarea id="tyMessage" rows="8" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${message}</textarea>
+          <textarea id="tyMessage" rows="8" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${escH(message)}</textarea>
           <p class="muted small" style="margin-top:6px; margin-bottom:0;">Opens WhatsApp straight to ${lead.name}'s number. The link in the message unfurls into the thank-you image as a preview card — WhatsApp can't attach a file to a specific chat from here directly.</p>
         </div>
         <div class="modal-foot">
@@ -13007,7 +13008,6 @@ function markThankedBeforeLeaving(lead) {
 }
 
 async function markLeadThanked(lead) {
-  if (lead.thanked_at) return;
   const thankedAt = new Date().toISOString();
   try {
     await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ thankedAt }) });

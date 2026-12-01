@@ -3284,7 +3284,7 @@ app.get("/api/wrapup", requireAuth, requireSection("accounts"), requireAdmin, as
       date: g.map((l) => l.date).sort().pop(), city: lead.city, place: placeOf(lead), eventType: lead.event_type, occasion: occasionPhrase(lead),
       phone: lead.whatsapp_number || lead.phone || "", feedbackToken: lead.feedback_token,
       balance, artistUnpaid, artistsUnpaid: g.reduce((s, l) => s + Number(a[l.id]?.unpaid_artists || 0), 0),
-      thanked: g.some((l) => l.thanked_at), thankedAt: g.map((l) => l.thanked_at).filter(Boolean).sort()[0] || null, rating,
+      thanked: g.some((l) => l.thanked_at), thankedAt: g.map((l) => l.thanked_at).filter(Boolean).sort().pop() || null, rating,
     };
   });
   res.json(items);
