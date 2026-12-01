@@ -221,6 +221,8 @@ async function setup() {
   // thanked, and keeps the lead-card button from implying it's unsent once
   // it's actually gone out.
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS thanked_at TEXT`);
+  // When the pre-event confirmation went out, and the event date(s) it was for: "<when>|<dates>". A moved date asks again.
+  await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS prep_sent TEXT`);
   // Unguessable token (lazily generated) powering the public no-login feedback
   // form linked from the thank-you message — same pattern as event_assignments'
   // confirm_token below.

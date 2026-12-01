@@ -7162,7 +7162,7 @@ async function travelStatusFor(leadId) {
   const leads = (await pool.query("SELECT id, city, stage FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled'", [combo])).rows;
   const crew = (await pool.query("SELECT DISTINCT t.id, t.base_city FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined'", [leads.map((l) => l.id)])).rows;
   const norm = (c) => String(c || "").trim().toLowerCase(), done = (l) => ["booked", "self_arranged"].includes(l.status);
-  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length }));
+  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, departure_time: l.departure_time || String(l.departure_at || "").slice(11, 16) || null, arrival_time: l.arrival_time || String(l.arrival_at || "").slice(11, 16) || null, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length }));
   const own = legs.filter((l) => TICKET_MODES.has(l.mode) && combo.includes(l.lead_id) && l.booked_by !== "other");
   const trips = {};
   legs.forEach((l) => mem.filter((m) => m.leg_id === l.id).forEach((m) => (trips[m.team_id] = (trips[m.team_id] || 0) + (l.arrival_at && String(l.arrival_at).slice(0, 10) > String(l.departure_at || "").slice(0, 10) && !l.group_id ? 2 : 1))));
@@ -7175,6 +7175,43 @@ async function travelStatusFor(leadId) {
 const journeys = (n) => `${n} journey${n === 1 ? "" : "s"}`;
 // One line for the client, or "" when there's nothing in the schedule yet.
 const travelLine = (t) => (!t.tickets ? "" : t.all ? `All tickets are booked (${journeys(t.tickets)}).` : `${t.booked} of ${journeys(t.tickets)} booked so far${t.booked === t.tickets ? "; some of the team's travel is still to be added" : ""}.`);
+// Everything the pre-event confirmation needs that the browser doesn't already have. Opening it makes the client's link if there isn't one.
+const TECH_KEY = "tech_manager";
+app.get("/api/leads/:id/prep", requireAuth, requireAdmin, async (req, res) => {
+  const id = await comboMainId(req.params.id);
+  const lead = (await pool.query("SELECT id, name, stage FROM leads WHERE id = $1", [id])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Event not found" });
+  if (!canSeeMoney(req.user)) return res.status(403).json({ error: "Accounts access needed" });
+  const combo = await comboLeadIds(id);
+  const [t, page, rider, saved] = await Promise.all([travelStatusFor(id),
+    pool.query("SELECT token FROM client_pages WHERE lead_id = $1 AND revoked = 0 ORDER BY created_at DESC LIMIT 1", [id]),
+    pool.query("SELECT token, data FROM tech_riders WHERE lead_id = ANY($1) ORDER BY (lead_id = $2) DESC LIMIT 1", [combo, id]),
+    pool.query("SELECT template FROM message_templates WHERE key = $1", [TECH_KEY])]);
+  let tech = { name: "", phone: "" };
+  if (saved.rows[0]) { try { tech = JSON.parse(saved.rows[0].template); } catch { /* keep the default */ } }
+  else {
+    let c = riderLib.DEFAULT_CONTACTS;
+    if (rider.rows[0]) { try { c = riderLib.sanitize(JSON.parse(rider.rows[0].data)).contacts || c; } catch { /* default */ } }
+    if (c[0]) tech = { name: "", phone: c[0].contact };
+  }
+  res.json({ travel: { tickets: t.tickets, booked: t.booked, all: t.all, stayBooked: t.stayBooked, stay: t.stay, line: travelLine(t),
+      legs: t.legs.map((l) => ({ mode: l.mode, from: l.from_city, to: l.to_city, date: String(l.departure_at || "").slice(0, 10), depart: l.departure_time, arrive: l.arrival_time, people: l.people, done: l.done, theirs: l.theirs, ticket: TICKET_MODES.has(l.mode) })) },
+    token: page.rows[0] ? page.rows[0].token : null, rider: rider.rows[0] ? rider.rows[0].token : null, tech });
+});
+app.post("/api/leads/:id/prep-sent", requireAuth, requireAdmin, async (req, res) => {
+  const id = await comboMainId(req.params.id), lead = (await pool.query("SELECT id, name, stage FROM leads WHERE id = $1", [id])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Event not found" });
+  const dates = (await pool.query("SELECT date FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled' ORDER BY date", [await comboLeadIds(id)])).rows.map((r) => r.date).join(",");
+  const prep = `${new Date().toISOString()}|${dates}`;
+  await pool.query("UPDATE leads SET prep_sent = $1 WHERE id = $2", [prep, id]);
+  logActivity(req, `Sent the pre-event confirmation to ${lead.name}`, id);
+  res.json({ prep_sent: prep });
+});
+app.put("/api/tech-manager", requireAuth, requireAdmin, async (req, res) => {
+  const name = String(req.body.name || "").trim().slice(0, 60), phone = String(req.body.phone || "").trim().slice(0, 30);
+  await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ($1,$2,$3) ON CONFLICT (key) DO UPDATE SET template = $2, updated_at = $3", [TECH_KEY, JSON.stringify({ name, phone }), new Date().toISOString()]);
+  res.json({ name, phone });
+});
 app.get("/api/leads/:id/travel-status", requireAuth, requireAdmin, async (req, res) => {
   const t = await travelStatusFor(req.params.id);
   res.json({ tickets: t.tickets, booked: t.booked, all: t.all, stayBooked: t.stayBooked, line: travelLine(t) });

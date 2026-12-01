@@ -6457,6 +6457,7 @@ function eventHubHtml(lead) {
     hasLeadsAccess() ? `<button class="btn-ghost" type="button" data-ev="documents">📄 Documents</button>` : "",
     hasAccountsAccess() && lead.stage !== "Cancelled" ? `<button class="btn-ghost" type="button" data-ev="bank">💳 Bank details &amp; UPI QR</button>` : "",
     booked && agreementOn() && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="needs">📋 Send requirements</button>` : "",
+    lead.stage === "Confirmed" && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="prep">${prepSent(lead) ? "🗓 Pre-event confirmation ✓ sent" : "🗓 Pre-event confirmation"}</button>` : "",
     booked && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client event page</button>` : "",
     `<button class="btn-ghost" type="button" data-ev="chat">💬 Event chat</button>`,
     lead.stage === "Completed" && hasLeadsAccess() && phone ? `<button class="btn-ghost" type="button" data-ev="thanks">${lead.thanked_at ? "🙏 Thanked ✓ — send again" : "🙏 Thank client"}</button>` : "",
@@ -6546,6 +6547,7 @@ function wireEventHub(root, lead) {
   on("payments", open(() => openLeadPaymentsModal(lead.id)));
   on("payments2", open(() => openLeadPaymentsModal(lead.id)));
   on("needs", open(() => openRequirementsModal(lead)));
+  on("prep", open(() => openPrepModal(lead)));
   on("remind", () => sendBalanceReminder(lead, eventMoney(lead).balance));
   on("confirmation", open(() => openConfirmationMessageModal(lead)));
   on("rider", open(() => openTechRiderModal(lead)));
@@ -9996,6 +9998,12 @@ function todaySections(teamPay, wrapups, claims, cancelWins) {
       .map((l) => ({ lead: l, detail: `${inr(l.food_estimate)} is still an estimate`, tone: "warn" }));
     if (rows.length) sections.push({ id: "food", icon: "🍽", title: "Enter food bills", clear: "", rows });
   }
+  if (CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess()) {
+    const seen = new Set();
+    const rows = upcomingWithin(5).filter((l) => { const m = comboMain(l) || l; if (seen.has(m.id) || prepSent(m)) return false; seen.add(m.id); return true; })
+      .map((l) => ({ lead: l, detail: l.date === todayStr ? "Today — not sent" : "Not sent yet", tone: l.date <= inDays(1) ? "danger" : "warn" }));
+    sections.push({ id: "prep", icon: "🗓", title: "Send pre-event confirmation", hint: "next 5 days", clear: "Every client has had theirs.", rows });
+  }
   if (teamPay) sections.push({ id: "artistpay", icon: "💸", title: "Artists to pay", clear: "Every artist is paid up.", rows: todayArtistsToPay(teamPay) });
   if (cancelWins) sections.push({ id: "cancelwin", icon: "🎫", title: "Ticket cancellation closing", hint: "next 3 days", clear: "No cancellation windows closing.", rows: todayCancelWindows(cancelWins) });
   if (claims) sections.push({ id: "claims", icon: "🧾", title: "Reimbursements to check", hint: "from artists", clear: "No claims waiting.", rows: claims.filter((c) => LEADS.some((l) => l.id === c.lead_id)).map((c) => ({ lead: LEADS.find((l) => l.id === c.lead_id), detail: `${inr(c.amount)} · ${String(c.head || "").replace(/^Reimbursement — /, "")}${(c.receipts || []).length ? " · 📎" : " · no slip"}`, tone: "warn" })) });
@@ -10048,6 +10056,7 @@ function openTodayRow(sectionId, leadId, artistId) {
   if (sectionId === "followups" || !canAssignTeam() && sectionId !== "payments") return jumpToLead(lead);
   refreshTodayAfterModal();
   if (sectionId === "payments") return openLeadPaymentsModal(lead.id);
+  if (sectionId === "prep") return openPrepModal(lead);
   if (sectionId === "cancelwin") return openTravelPlanModal(lead.id);
   teamWindowState = { leadId: lead.id, tab: sectionId === "details" ? "details" : sectionId === "claims" ? "money" : "team" };
   openAssignTeamModal(lead.id);
@@ -12041,6 +12050,102 @@ function requirementsText(lead, food, pageLink, travel) {
     pageLink ? `Please fill these in here (it takes 2 minutes):\n${pageLink}` : "",
     "Please reply *OK* if everything is clear, or tell us what you'd like to discuss. 🙏\n\nTogether, Out Loud",
   ].filter(Boolean).join("\n\n");
+}
+// ---------- Pre-event confirmation: one last message so nothing is missed ----------
+const prepSent = (lead) => {
+  const m = comboMain(lead) || lead, [at, dates] = String(m.prep_sent || "").split("|");
+  return at && dates === comboDates(m).map((d) => d.date).join(",") ? at : "";
+};
+function prepText(lead, p, tech) {
+  const main = comboMain(lead) || lead, dates = comboDates(main), m = eventMoney(main), t = p.travel, link = p.token ? `${window.location.origin}/event/${p.token}` : "";
+  const list = Agreement.gather(dates[0] && dates.some((d) => d.id === main.id) ? [main, ...dates.filter((d) => d.id !== main.id)] : dates);
+  const any = (f) => main[f] || (dates.find((d) => d[f]) || {})[f] || "";
+  const who = Agreement.logistics(list), has = Agreement.inc(main), n = Agreement.teamSize(main), team = n ? `all ${n} of us` : "the whole team";
+  const ok = "✅", ask = "⚠️", person = (c) => [c.name, c.phone].map((x) => String(x || "").trim()).filter(Boolean).join(", "), known = (c) => !!c && !!person(c);
+  const hasFee = Number(m.primary.final_amount || m.primary.quote_amount || 0) > 0;
+  const day = (d) => {
+    const venue = d.venue || main.venue, city = d.city || main.city;
+    return [`*${fmtDate(d.date)}* – ${packageName(d.event_type)}`, `${venue ? ok : ask} Venue: ${[venue, city && !String(venue || "").toLowerCase().includes(city.toLowerCase()) ? city : ""].filter(Boolean).join(", ")}${venue ? "" : ` (please share the name and full address)`}`,
+      d.soundcheck_time ? `${ok} Soundcheck: ${fmtTimeHM(d.soundcheck_time)}` : `${ask} Soundcheck: please share the time`, d.event_time ? `${ok} Event: ${fmtTimeHM(d.event_time)}` : `${ask} Event: please share the time`].join("\n");
+  };
+  const money = !hasFee ? "" : [`Total: ${inr(m.total)}`, `Received: ${inr(m.received)}`, m.balance > 0 ? `*Balance: ${inr(m.balance)}*\n${Agreement.PAY_BY}` : "✅ Fully paid, thank you!"].join("\n");
+  const legs = t.legs.map((l) => `${l.done ? ok : l.theirs && l.ticket && !has.includes("travel") ? ask : "⏳"} ${l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel"}: ${l.from || "?"} → ${l.to || "?"}${l.date ? `, ${fmtDate(l.date)}` : ", date to be confirmed"}${l.depart ? `, ${fmtTimeHM(l.depart)}` : ""}${l.arrive ? ` (arrives ${fmtTimeHM(l.arrive)})` : ""}${l.people ? `, ${l.people} ${l.people === 1 ? "person" : "people"}` : ""}${l.done ? "" : l.theirs && l.ticket && !has.includes("travel") ? " – please book" : " – we will confirm"}`);
+  const travel = main.no_travel ? "" : [...legs, t.tickets && !t.all && t.booked === t.tickets ? "Some of the team's travel is still to be added." : "", !legs.length ? (has.includes("travel") ? "Our travel is being arranged by us." : `${ask} Tickets for ${team}, both ways: please share them once booked.`) : ""].filter(Boolean).join("\n");
+  const host = (id, label, c, ours, detail, okText) => (has.includes(id) ? `✅ ${label}: ${ours}` : known(c) || okText ? `✅ ${label}: ${[okText, known(c) ? person(c) : "", c && c.address].filter(Boolean).join(", ")}` : `${ask} ${label}: ${detail}`);
+  const food = any("food_notes");
+  const stay = t.stayBooked ? `booked${t.stay ? ` (${t.stay})` : ""}` : "";
+  const care = [
+    main.no_travel ? "" : host("hotel", "Stay", who.hotel, stay || "arranged by us", `rooms on double sharing for ${team}, at or near the venue. Please share the hotel name and contact`, stay),
+    host("local_transfers", "Local cars", who.driver, "arranged by us", "airport/station, hotel and venue, both ways, with space for instruments. Please share the driver's number"),
+    has.includes("food") ? "✅ Food: arranged by us" : food ? `✅ Food: ${String(food).trim()}` : `${ask} Food: pure vegetarian meals for ${team}, with tea or coffee and snacks at soundcheck. Please confirm`,
+    !main.no_travel && !has.includes("food") ? "Food while travelling: you pay the actual bills" : "",
+  ].filter(Boolean).join("\n");
+  const drums = any("drums") === "venue_kit" ? "Acoustic drum kit arranged through your sound vendor" : any("drums") === "v_drums" ? "Our drummer brings electronic drums, so no drum kit is needed" : "";
+  const tech1 = ["Please check with your sound vendor and event manager:", "• Stage, sound, lights and LED as per our technical rider", drums ? `• ${drums}` : "", "• Everything set up and tested before we arrive", "• 60 minutes of uninterrupted soundcheck", "• Your host or emcee has our stage introduction, to be read just before we come on stage",
+    p.rider ? `Technical rider: ${window.location.origin}/rider/${p.rider}` : link ? "The technical rider and the introduction are in your event link." : ""].filter(Boolean).join("\n");
+  const role = (c) => (c.kind && Agreement.KINDS[c.kind] && !c.role ? Agreement.KINDS[c.kind] : c.role || "Contact");
+  const contacts = list.filter(known).map((c) => `• ${role(c)}: ${person(c)}`);
+  const lack = [["sound", "Sound vendor"], ["manager", "Event manager"]].filter(([k]) => !known(who[k])).map(([, l]) => `${ask} ${l}: please share the name and number`);
+  if (!known(Agreement.clientOf(list))) lack.unshift(`${ask} Person in charge on the day: please share the name and number`);
+  const techLine = tech && (tech.name || tech.phone) ? `• *Tech manager, Together, Out Loud:* ${[tech.name, tech.phone].filter(Boolean).join(", ")}` : "";
+  return [
+    `Hi ${leadFirstName(main) || "there"}, your event with Together, Out Loud is coming up. Please go through this once so that nothing is missed.\n\n✅ = done   ⚠️ = needs your attention   ⏳ = we will confirm`,
+    `*📅 EVENT DETAILS*\n${dates.map(day).join("\n\n")}`,
+    money ? `*💰 PAYMENT*\n${money}` : "",
+    `*🎛 TECHNICAL*\n${tech1}`,
+    travel ? `*🧳 TRAVEL*\n${travel}` : "",
+    `*🏨 HOSPITALITY*\n${care}`,
+    `*📞 CONTACTS*\n${[...contacts, ...lack, techLine].filter(Boolean).join("\n")}`,
+    `*📌 CANCELLATION*\n• If you cancel for any reason, including natural or unforeseen causes such as weather, illness, bereavement or government orders, the full performance fee remains payable.\n• If we cancel, we refund the full amount received from you.`,
+    link ? `*🔗 YOUR EVENT LINK*\nEverything in one place. Please add or correct any detail here:\n${link}` : "",
+    "Please reply *CONFIRMED* if everything is in place, or tell us what needs to change. 🙏\n\nTogether, Out Loud",
+  ].filter(Boolean).join("\n\n");
+}
+async function openPrepModal(lead) {
+  const root = document.getElementById("modalRoot"), main = comboMain(lead) || lead, sent = prepSent(main);
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:660px; max-width:96vw;"><div class="modal-head"><h3>Pre-event confirmation for ${escH(main.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body"><p class="muted small" style="margin-top:0;">${sent ? `Sent on ${fmtDate(sent.slice(0, 10))}. ` : ""}Filled from this event. ⚠️ marks what is still missing. Edit anything before sending.</p>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;"><div><label>Our tech manager's name</label><input id="ppName" maxlength="60"></div><div><label>Their number</label><input id="ppPhone" inputmode="tel" maxlength="30"></div></div>
+    <div class="muted small" id="ppNote" style="margin-bottom:6px;">Saved for next time.</div>
+    <textarea id="ppText" rows="18" style="width:100%; font-size:15px;">Preparing…</textarea></div>
+    <div class="modal-foot"><button class="btn-ghost" id="ppCopy" disabled>Copy</button><button class="btn-primary" id="ppSend" disabled>💬 WhatsApp</button></div></div></div>`;
+  const close = () => { root.innerHTML = ""; }, $ = (s) => root.querySelector(s);
+  $("#closeModal").addEventListener("click", close);
+  $("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const ta = $("#ppText");
+  let p;
+  try {
+    p = await api(`/api/leads/${main.id}/prep`);
+    if (!p.token) p.token = (await api(`/api/leads/${main.id}/client-page`, { method: "POST", body: "{}" }).catch(() => ({}))).token || "";
+  } catch (err) { if (ta.isConnected) ta.value = "Couldn't prepare this message. Please close it and try again."; return; }
+  if (!ta.isConnected) return;
+  const tech = { ...p.tech }, name = $("#ppName"), phone = $("#ppPhone");
+  name.value = tech.name || ""; phone.value = tech.phone || "";
+  let made = (ta.value = prepText(main, p, tech)), saving = null;
+  const saveTech = () => { clearTimeout(saving); saving = null; return api("/api/tech-manager", { method: "PUT", body: JSON.stringify(tech) }); };
+  [name, phone].forEach((i) => i.addEventListener("input", () => {
+    const before = prepText(main, p, tech).split("\n").find((l) => l.startsWith("• *Tech manager")) || "";
+    tech.name = name.value.trim(); tech.phone = phone.value.trim();
+    const next = prepText(main, p, tech), after = next.split("\n").find((l) => l.startsWith("• *Tech manager")) || "";
+    if (ta.value === made) ta.value = next; // untouched: redraw
+    else if (before && ta.value.includes(before)) ta.value = ta.value.replace(before, () => after); // edited: change only that line
+    made = next;
+    clearTimeout(saving);
+    $("#ppNote").textContent = "Saving…";
+    saving = setTimeout(() => saveTech().then(() => { if ($("#ppNote")) $("#ppNote").textContent = "Saved ✓"; }, () => { if ($("#ppNote")) $("#ppNote").textContent = "Couldn't save the tech manager. It is still in this message."; }), 700);
+  }));
+  const digits = (main.whatsapp_number || main.phone || "").replace(/\D/g, "");
+  $("#ppCopy").disabled = false;
+  $("#ppCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(ta.value); $("#ppCopy").textContent = "Copied ✓"; } catch { ta.select(); } });
+  const btn = $("#ppSend");
+  btn.disabled = !digits;
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    if (saving) await saveTech().catch(() => {});
+    try { const r = await api(`/api/leads/${main.id}/prep-sent`, { method: "POST", body: "{}" }); const l = LEADS.find((x) => x.id === main.id); if (l) l.prep_sent = r.prep_sent; } catch (err) { /* the message still goes */ }
+    btn.disabled = false;
+    goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(ta.value)}`);
+  });
 }
 async function openRequirementsModal(lead) {
   const root = document.getElementById("modalRoot");
