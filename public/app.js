@@ -12106,7 +12106,7 @@ async function openPrepModal(lead) {
   root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:660px; max-width:96vw;"><div class="modal-head"><h3>Pre-event confirmation for ${escH(main.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
     <div class="modal-body"><p class="muted small" style="margin-top:0;">${sent ? `Sent on ${fmtDate(sent.slice(0, 10))}. ` : ""}Filled from this event. ⚠️ marks what is still missing. Edit anything before sending.</p>
     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;"><div><label>Our tech manager's name</label><input id="ppName" maxlength="60"></div><div><label>Their number</label><input id="ppPhone" inputmode="tel" maxlength="30"></div></div>
-    <div class="muted small" id="ppNote" style="margin-bottom:6px;">Saved for next time.</div>
+    <div class="muted small" id="ppNote" style="margin-bottom:6px;">Change these here or in Settings. Changes apply to every event.</div>
     <textarea id="ppText" rows="18" style="width:100%; font-size:15px;">Preparing…</textarea></div>
     <div class="modal-foot"><button class="btn-ghost" id="ppCopy" disabled>Copy</button><button class="btn-primary" id="ppSend" disabled>💬 WhatsApp</button></div></div></div>`;
   const close = () => { root.innerHTML = ""; }, $ = (s) => root.querySelector(s);
@@ -14384,6 +14384,17 @@ async function renderSettings(main) {
 
     <div id="templateCards"></div>
 
+    <div class="card" style="margin-bottom:16px;" id="techManagerCard">
+      <div class="section-label">Our tech manager</div>
+      <p class="muted small" style="margin-top:-4px;">Shown to clients in the pre-event confirmation, and filled into new tech riders. Riders you've already made keep the contact they have.</p>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+        <div><label for="tmName">Name</label><input id="tmName" maxlength="60" placeholder="e.g. Ravi Das" disabled /></div>
+        <div><label for="tmPhone">Number</label><input id="tmPhone" inputmode="tel" maxlength="30" placeholder="e.g. +91 98765 43210" disabled /></div>
+      </div>
+      <button class="btn-ghost" id="tmSave" style="margin-top:8px;" disabled>Save</button>
+      <span class="muted small" id="tmStatus" role="status"></span>
+    </div>
+
     <div class="card" style="margin-bottom:16px;" id="penaltyCard">
       <div class="section-label">Check-in penalties</div>
       <label class="check-row" style="font-size:13.5px; margin-top:4px;"><input type="checkbox" id="penaltyToggle" disabled /><span>Late or missed station/airport check-ins can cost an artist their travel reimbursement</span></label>
@@ -14544,6 +14555,21 @@ async function renderSettings(main) {
   wireFeedbackSettings(main);
   main.querySelector("#openNotInterestedReportBtn").addEventListener("click", () => openNotInterestedReportModal());
   {
+    const tn = main.querySelector("#tmName"), tp = main.querySelector("#tmPhone"), ts = main.querySelector("#tmSave"), tst = main.querySelector("#tmStatus");
+    if (tn) {
+      api("/api/tech-manager").then((t) => { tn.value = t.name; tp.value = t.phone; [tn, tp, ts].forEach((x) => { x.disabled = false; }); }).catch(() => { tst.textContent = "Only an admin can change this."; });
+      [tn, tp].forEach((i) => i.addEventListener("input", () => { tst.textContent = "Not saved yet"; }));
+      ts.addEventListener("click", async () => {
+        const digits = tp.value.replace(/\D/g, "");
+        if (tp.value.trim() && (digits.length < 10 || digits.length > 13)) { tst.textContent = "Please check the number: it should have at least 10 digits."; tp.focus(); return; }
+        ts.disabled = true; tst.textContent = "Saving…";
+        try {
+          const t = await api("/api/tech-manager", { method: "PUT", body: JSON.stringify({ name: tn.value, phone: tp.value }) });
+          tst.textContent = t.name || t.phone ? "Saved ✓" : "Saved ✓ No tech manager will be shown to clients.";
+        } catch (err) { tst.textContent = "Couldn't save. Please try again."; }
+        ts.disabled = false;
+      });
+    }
     const box = main.querySelector("#penaltyToggle"), info = main.querySelector("#penaltyInfo");
     const show = (s) => {
       box.checked = s.on; box.disabled = CURRENT_USER?.accessLevel !== "admin";

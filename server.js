@@ -7186,10 +7186,9 @@ app.get("/api/leads/:id/prep", requireAuth, requireAdmin, async (req, res) => {
   const [t, page, rider, saved] = await Promise.all([travelStatusFor(id),
     pool.query("SELECT token FROM client_pages WHERE lead_id = $1 AND revoked = 0 ORDER BY created_at DESC LIMIT 1", [id]),
     pool.query("SELECT token, data FROM tech_riders WHERE lead_id = ANY($1) ORDER BY (lead_id = $2) DESC LIMIT 1", [combo, id]),
-    pool.query("SELECT template FROM message_templates WHERE key = $1", [TECH_KEY])]);
-  let tech = { name: "", phone: "" };
-  if (saved.rows[0]) { try { tech = JSON.parse(saved.rows[0].template); } catch { /* keep the default */ } }
-  else {
+    savedTechManager()]);
+  let tech = saved || { name: "", phone: "" };
+  if (!saved) {
     let c = riderLib.DEFAULT_CONTACTS;
     if (rider.rows[0]) { try { c = riderLib.sanitize(JSON.parse(rider.rows[0].data)).contacts || c; } catch { /* default */ } }
     if (c[0]) tech = { name: "", phone: c[0].contact };
@@ -7206,6 +7205,14 @@ app.post("/api/leads/:id/prep-sent", requireAuth, requireAdmin, async (req, res)
   await pool.query("UPDATE leads SET prep_sent = $1 WHERE id = $2", [prep, id]);
   logActivity(req, `Sent the pre-event confirmation to ${lead.name}`, id);
   res.json({ prep_sent: prep });
+});
+async function savedTechManager() {
+  const r = (await pool.query("SELECT template FROM message_templates WHERE key = $1", [TECH_KEY])).rows[0];
+  if (r) { try { const t = JSON.parse(r.template); return { name: t.name || "", phone: t.phone || "" }; } catch { /* the default below */ } }
+  return null;
+}
+app.get("/api/tech-manager", requireAuth, requireAdmin, async (req, res) => {
+  res.json(await savedTechManager() || { name: "", phone: riderLib.DEFAULT_CONTACTS[0].contact });
 });
 app.put("/api/tech-manager", requireAuth, requireAdmin, async (req, res) => {
   const name = String(req.body.name || "").trim().slice(0, 60), phone = String(req.body.phone || "").trim().slice(0, 30);
@@ -7622,9 +7629,10 @@ const riderLib = require("./rider");
 const canBuildRider = (user) => userHasSection(user, "leads") && !isScopedManager(user);
 app.get("/api/rider-catalog", requireAuth, async (req, res) => {
   if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
+  const tm = await savedTechManager(), line = tm ? [tm.name, tm.phone].filter(Boolean).join(", ") : "";
   res.json({
     catalog: riderLib.CATALOG.map((c) => ({ id: c.id, label: c.label, row: c.row, lines: c.lines })), presets: riderLib.PRESETS,
-    lighting: riderLib.DEFAULT_LIGHTING, stageNotes: riderLib.DEFAULT_STAGE_NOTES, contacts: riderLib.DEFAULT_CONTACTS,
+    lighting: riderLib.DEFAULT_LIGHTING, stageNotes: riderLib.DEFAULT_STAGE_NOTES, contacts: line ? [{ role: riderLib.DEFAULT_CONTACTS[0].role, contact: line }] : riderLib.DEFAULT_CONTACTS,
   });
 });
 // Live recompute for the builder: the auto-written requirements table, summary, and a full page preview.
