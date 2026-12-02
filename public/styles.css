@@ -714,3 +714,6 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tp-entry-btns .btn-ghost, .tp-entry-btns .btn-primary { font-size:12.5px; padding:5px 12px; }
 .tp-edit-form { margin-top:8px; padding:12px; background:var(--cream); border-radius:10px; }
 .tp-edit-form input, .tp-edit-form select { width:100%; padding:9px 10px; border:1px solid var(--hairline); border-radius:8px; font:inherit; font-size:16px; background:#fff; box-sizing:border-box; margin:0 0 8px; }
+.today-gap { cursor:default; flex-wrap:wrap; gap:6px; }
+.today-gap-main { display:flex; justify-content:space-between; align-items:center; gap:12px; flex:1 1 260px; min-width:0; padding:0; background:none; border:0; font:inherit; color:inherit; text-align:left; cursor:pointer; }
+.today-gap-ok { flex-shrink:0; font-size:12px; padding:5px 10px; }

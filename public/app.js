@@ -6612,6 +6612,17 @@ function tabTeamWindow(root, leadId, justAdded) {
   show(teamWindowState.tab);
 }
 
+// Someone just added to an out-of-town event with no journey there: offer to add their travel now.
+async function offerTravelFor(leadId, teamIds) {
+  const lead = LEADS.find((l) => l.id === leadId);
+  if (!teamIds.length || !lead || lead.stage !== "Confirmed" || lead.no_travel) return false;
+  const gaps = await api(`/api/travel-gaps?leadId=${encodeURIComponent(leadId)}`).catch(() => []);
+  const who = gaps.filter((g) => g.kind !== "ticket" && teamIds.includes(g.teamId)).map((g) => g.member);
+  if (!who.length || !confirm(`${who.join(", ")} ${who.length > 1 ? "aren't" : "isn't"} on any journey for this event yet.\n\nAdd travel now?`)) return false;
+  document.getElementById("modalRoot").innerHTML = "";
+  await openTravelPlanModal(leadId);
+  return true;
+}
 async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   // Re-opening after each save used to jump back to the top; remember where we were.
   const _prevCard = document.querySelector("#modalRoot .modal-card");
@@ -7366,7 +7377,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
         }
         teamListMemo = { ...teamListMemo, leadId, open: true };
         await refreshLeads();
-        openAssignTeamModal(leadId);
+        await openAssignTeamModal(leadId);
+        await offerTravelFor(leadId, [teamId]);
       } catch (err) {
         cb.checked = false; cb.disabled = false;
         alert(err.message);
@@ -7436,7 +7448,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             await api("/api/expenses", {
               method: "POST",
               body: JSON.stringify({ head: `Artist fee — ${member?.name || ""}`, amount: numValue, leadId, teamId, paid: false }),
-            });
+            }).catch((err) => { if (!/already has a fee/.test(err.message)) throw err; });
           }
         }
       }
@@ -7464,6 +7476,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       }
       await refreshLeads();
       renderMain();
+      if (await offerTravelFor(leadId, newlyChecked)) return;
       // Reopen (rather than close) so a newly-added artist's response
       // dropdown and WhatsApp link show up immediately — those only render
       // once the assignment actually exists server-side, so without this
@@ -8712,6 +8725,7 @@ async function openTravelPlanModal(leadId) {
             ${comboBannerHtml()}
             ${acks && acks.length ? `<div class="small" style="margin-bottom:10px; padding:8px 12px; background:#F4F0E8; border-radius:8px;"><b>Seen by artists:</b> ${acks.map((a) => a.state === "seen" ? `<span style="color:#1C7A80;">✓ ${escH(a.name.split(" ")[0])}</span>` : a.state === "changed" ? `<span style="color:#B6752C;">⟳ ${escH(a.name.split(" ")[0])} (plan changed)</span>` : `<span class="muted">○ ${escH(a.name.split(" ")[0])} (not yet)</span>`).join(" &nbsp; ")}</div>` : ""}
             ${checkinPanelHtml()}
+            ${(() => { const ok = [...new Map(assignments.filter((a) => a.travel_ok && a.status !== "declined").map((a) => [a.team_id, a])).values()]; return ok.length ? `<div class="small" style="margin-bottom:10px; padding:8px 12px; background:#F4F0E8; border-radius:8px;"><b>No travel needed:</b> ${ok.map((a) => `${escH(a.team_name)} <button class="link small" data-travel-needed="${escH(a.team_id)}">undo</button>`).join(" · ")}</div>` : ""; })()}
             ${legs.length === 0 && !addingNew && !linkingExisting ? `<p class="muted small">No travel added yet.</p>` : ""}
             ${(() => { const loose = sortLegsForDisplay(legs).filter((x) => !x.group_id && !x.linked_from_other); const nc = (c) => String(c || "").trim().toLowerCase(); const roundTrip = loose.length === 2 && nc(loose[0].from_city) === nc(loose[1].to_city) && nc(loose[0].to_city) === nc(loose[1].from_city); if (loose.length < 2 || roundTrip || addingNew || nextLegFrom) return ""; if (!combineOpen) return `<div style="margin-bottom:10px;"><button class="btn-ghost" id="combineOpenBtn" style="font-size:12px; padding:3px 10px;">🔀 Combine journeys into one trip</button></div>`; return `<div class="card" style="margin-bottom:12px; background:#F6F0FA; border-color:#8A5FA8;"><div style="font-weight:600; margin-bottom:6px;">Tick the journeys that form one trip</div>${loose.map((x) => `<label style="display:flex; gap:8px; align-items:center; padding:3px 0;"><input type="checkbox" data-combine-pick="${x.id}" style="width:auto;" /> <span class="small">${escH([x.from_city, x.to_city].filter(Boolean).join(" → ") || "Route not set")} · ${TRAVEL_MODE_LABELS[x.mode] || "Mode not set"}${x.departure_at ? " · " + fmtDate(x.departure_at) : ""}</span></label>`).join("")}<div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-primary" id="combineBtn">Combine</button><button class="btn-ghost" id="combineCancelBtn">Cancel</button></div></div>`; })()}
             ${renderLegsGrouped(sortLegsForDisplay(legs))}
@@ -9122,6 +9136,14 @@ async function openTravelPlanModal(leadId) {
         }
       });
     });
+    root.querySelectorAll("[data-travel-needed]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        await api("/api/travel-gaps/not-needed", { method: "POST", body: JSON.stringify({ leadId, teamId: b.dataset.travelNeeded, on: false }) });
+        assignments.filter((a) => a.team_id === b.dataset.travelNeeded).forEach((a) => { a.travel_ok = 0; });
+        renderModal();
+      } catch (err) { b.disabled = false; alert(err.message); }
+    }));
     root.querySelectorAll("[data-ticket-upload]").forEach((input) => {
       input.addEventListener("change", async () => {
         const file = input.files[0];
@@ -10035,6 +10057,10 @@ function todaySections(teamPay, wrapups, claims, cancelWins) {
 }
 
 function todayRowHtml(sectionId, row) {
+  if (row.gap) {
+    const g = row.gap;
+    return `<div class="today-row today-gap"><button class="today-gap-main" data-today-section="${sectionId}" data-lead-id="${escH(g.leadId)}"><span class="today-row-main"><b>${escH(row.title)}</b><span class="muted small">${escH(row.meta)} · ${escH(g.event)}</span></span><span class="today-row-tag today-tone-${row.tone}">${escH(row.detail)}</span></button>${g.kind === "ticket" ? "" : `<button class="btn-ghost today-gap-ok" data-gap-lead="${escH(g.leadId)}" data-gap-team="${escH(g.teamId)}" title="Lives nearby or makes their own way">No travel needed</button>`}</div>`;
+  }
   if (!row.lead) {
     return `<button class="today-row" data-today-section="${sectionId}" ${row.wrapup ? `data-lead-id="${escH(row.wrapup.leadId)}"` : `data-artist-id="${escH(row.artistId)}"`}>
       <span class="today-row-main"><b>${escH(row.title)}</b><span class="muted small">${escH(row.meta)}</span></span>
@@ -10078,22 +10104,27 @@ function openTodayRow(sectionId, leadId, artistId) {
   refreshTodayAfterModal();
   if (sectionId === "payments") return openLeadPaymentsModal(lead.id);
   if (sectionId === "prep") return openPrepModal(lead);
-  if (sectionId === "cancelwin") return openTravelPlanModal(lead.id);
+  if (sectionId === "cancelwin" || sectionId === "travelgap") return openTravelPlanModal(lead.id);
   teamWindowState = { leadId: lead.id, tab: sectionId === "details" ? "details" : sectionId === "claims" ? "money" : "team" };
   openAssignTeamModal(lead.id);
 }
 
 async function renderToday(main) {
   const canPayTeam = CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess();
-  const [, teamPay, wrapups, claims, cancelWins] = await Promise.all([
+  const [, teamPay, wrapups, claims, cancelWins, gaps] = await Promise.all([
     refreshLeads(),
     canPayTeam ? api("/api/team-pay").catch(() => null) : null,
     canPayTeam ? api("/api/wrapup").catch(() => null) : null,
     canPayTeam ? api("/api/reimbursements/pending").catch(() => null) : null,
     CURRENT_USER?.accessLevel === "admin" ? api("/api/travel-legs/cancel-windows").catch(() => null) : null,
+    canAssignTeam() ? api("/api/travel-gaps").catch(() => null) : null,
   ]);
   if (currentTab !== "today") return;
   const sections = todaySections(teamPay, wrapups, claims, cancelWins);
+  if (gaps) sections.unshift({ id: "travelgap", icon: "🧳", title: "Travel not sorted", hint: "next 3 weeks", clear: "Everyone travelling has their journeys, and tickets leaving in the next 10 days are booked.", rows: gaps.map((g) => {
+    const days = Math.round((new Date((g.departs || g.date) + "T00:00:00") - new Date(todayYmd() + "T00:00:00")) / 864e5);
+    return { gap: g, lead: LEADS.find((l) => l.id === g.leadId), title: g.member, meta: `${g.city ? g.city + " · " : ""}${fmtDate(g.date)}${g.kind === "ticket" ? ` · leaves ${days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` : ""}`, detail: g.kind === "ticket" ? `${g.route} not booked${g.byClient ? " (client books)" : ""}` : g.text, tone: days <= (g.kind === "ticket" ? 3 : 7) ? "danger" : "warn" };
+  }).filter((r) => r.lead) });
   const total = sections.reduce((s, x) => s + x.rows.length, 0);
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -10118,7 +10149,14 @@ async function renderToday(main) {
       todayExpanded[b.dataset.todayMore] = !todayExpanded[b.dataset.todayMore];
       paint();
     }));
-    main.querySelectorAll(".today-row").forEach((b) => b.addEventListener("click", () => openTodayRow(b.dataset.todaySection, b.dataset.leadId, b.dataset.artistId)));
+    main.querySelectorAll("button.today-row, .today-gap-main").forEach((b) => b.addEventListener("click", () => openTodayRow(b.dataset.todaySection, b.dataset.leadId, b.dataset.artistId)));
+    main.querySelectorAll(".today-gap-ok").forEach((b) => b.addEventListener("click", async () => {
+      const name = b.closest(".today-gap").querySelector("b").textContent;
+      if (!confirm(`${name} doesn't need travel for this event (lives nearby, or makes their own way)?\n\nYou can undo this in the event's travel plan.`)) return;
+      b.disabled = true;
+      try { await api("/api/travel-gaps/not-needed", { method: "POST", body: JSON.stringify({ leadId: b.dataset.gapLead, teamId: b.dataset.gapTeam }) }); renderMain(); }
+      catch (err) { b.disabled = false; alert(err.message); }
+    }));
   };
   paint();
 }

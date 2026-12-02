@@ -3172,7 +3172,7 @@ app.post("/api/public/assignment/:token/respond", async (req, res) => {
     const emoji = status === "accepted" ? "✅" : "❌";
     await sendPushToAll(
       `${emoji} ${member ? member.name : "An artist"} ${status}`,
-      `${lead.name} (${lead.date})${note ? " — left a note" : ""}`,
+      `${lead.name} (${lead.date})${note ? " — left a note" : ""}${status === "accepted" && (await travelGaps({ days: 3650, ticketDays: 0, leadIds: await comboLeadIds(a.lead_id) }).catch(() => [])).some((g) => g.teamId === a.team_id && g.kind !== "ticket") ? " · no travel planned yet" : ""}`,
       "/login",
       { adminOnly: true }
     );
@@ -6644,6 +6644,78 @@ app.post("/api/leads/:id/no-travel", requireAuth, requireCapability("assign_team
   logActivity(req, on ? "Marked: no travel needed for this event" : "Travel is needed again for this event", req.params.id);
   res.json({ ok: true, noTravel: on });
 });
+// ---------- Travel gaps: people on a line-up with no way there or back, and tickets still not booked ----------
+// One row per person (a combo is one trip). Out of town = their home city isn't the event's city; no home city
+// on file counts as out of town, so nobody slips through.
+async function travelGaps({ days = 21, ticketDays = 10, leadIds = null } = {}) {
+  const ist = new Date(Date.now() + 5.5 * 3600e3), today = ist.toISOString().slice(0, 10), until = new Date(ist.getTime() + days * 86400e3).toISOString().slice(0, 10);
+  const tUntil = new Date(ist.getTime() + ticketDays * 86400e3).toISOString().slice(0, 10);
+  let leads = (await pool.query("SELECT id, name, date, city, combo_group_id, is_combo_primary, no_travel FROM leads WHERE stage = 'Confirmed' AND date >= $1 AND date <= $2", [today, until])).rows;
+  if (leadIds) leads = leads.filter((l) => leadIds.includes(l.id));
+  const keys = [...new Set(leads.map((l) => l.combo_group_id).filter(Boolean))];
+  const sibs = keys.length ? (await pool.query("SELECT id, name, date, city, combo_group_id, is_combo_primary, no_travel FROM leads WHERE combo_group_id = ANY($1) AND stage IN ('Confirmed', 'Completed')", [keys])).rows : [];
+  const groups = new Map();
+  [...leads, ...sibs].forEach((l) => { const k = l.combo_group_id || l.id; if (!groups.has(k)) groups.set(k, new Map()); groups.get(k).set(l.id, l); });
+  const ids = [...new Set([...groups.values()].flatMap((g) => [...g.keys()]))];
+  if (!ids.length) return [];
+  const [crew, legs] = await Promise.all([
+    pool.query("SELECT ea.lead_id, ea.team_id, ea.travel_ok, t.name, t.base_city FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined'", [ids]).then((r) => r.rows),
+    pool.query("SELECT id, lead_id, to_lead_id, from_lead_id, leg_type, mode, status, booked_by, from_city, to_city, departure_at, arrival_at FROM travel_legs WHERE (lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)) AND COALESCE(mode, '') <> 'stay'", [ids]).then((r) => r.rows),
+  ]);
+  const mem = legs.length ? (await pool.query("SELECT leg_id, team_id, booked FROM travel_leg_members WHERE leg_id = ANY($1)", [legs.map((l) => l.id)])).rows : [];
+  const near = (a, b) => { const x = placeKey(a), y = placeKey(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+  const out = [];
+  for (const g of groups.values()) {
+    const all = [...g.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const live = all.filter((l) => l.date >= today), main = all.find((l) => l.is_combo_primary) || all[0];
+    if (!live.length || all.some((l) => l.no_travel)) continue;
+    const own = new Set(all.map((l) => l.id)), first = all[0].date, last = all[all.length - 1].date, city = main.city || all.find((l) => l.city)?.city || "";
+    const people = new Map();
+    crew.filter((c) => own.has(c.lead_id)).forEach((c) => { const p = people.get(c.team_id) || { ...c, ok: false }; p.ok = p.ok || !!c.travel_ok; people.set(c.team_id, p); });
+    for (const p of people.values()) {
+      if (p.ok || near(p.base_city, city)) continue;
+      const mine = legs.filter((l) => mem.some((m) => m.leg_id === l.id && m.team_id === p.team_id));
+      const kind = (l) => String(l.leg_type || "").replace(/_onward$/, "");
+      const there = mine.some((l) => (own.has(l.lead_id) && kind(l) !== "return") || (!own.has(l.lead_id) && own.has(l.to_lead_id)));
+      const back = mine.some((l) => (own.has(l.lead_id) && (kind(l) === "return" || (String(l.arrival_at || "").slice(0, 10) > String(l.departure_at || "").slice(0, 10) && kind(l) !== "onward") || (kind(l) === "onward" && String(l.departure_at || "").slice(0, 10) >= last)))
+        || (!own.has(l.lead_id) && own.has(l.from_lead_id)));
+      const base = { leadId: main.id, event: main.name, city, date: live[0].date, first, teamId: p.team_id, member: p.name, home: p.base_city || "" };
+      if (!there || !back) out.push({ ...base, kind: !there && !back ? "none" : !there ? "there" : "back" });
+      for (const l of mine) {
+        const m = mem.find((x) => x.leg_id === l.id && x.team_id === p.team_id), dep = String(l.departure_at || "").slice(0, 10);
+        if (!own.has(l.lead_id) || !TICKET_MODES.has(l.mode) || (l.status || "not_booked") !== "not_booked" || m.booked || l.booked_by === "other") continue;
+        if (dep && (dep < today || dep > tUntil)) continue;
+        out.push({ ...base, kind: "ticket", legId: l.id, route: `${l.from_city || "?"} → ${l.to_city || "?"}`, departs: dep || null, byClient: !l.booked_by });
+      }
+    }
+  }
+  // A ticket shared by several people is one line: "Abhishek, Bipan".
+  const merged = [];
+  for (const r of out) {
+    const same = r.kind === "ticket" && merged.find((x) => x.kind === "ticket" && x.legId === r.legId);
+    if (same) { same.teamIds.push(r.teamId); same.names.push(r.member); } else merged.push({ ...r, teamIds: [r.teamId], names: [r.member] });
+  }
+  merged.forEach((r) => { if (r.names.length > 1) r.member = r.names.map((n) => String(n).split(" ")[0]).join(", "); });
+  return merged.sort((a, b) => String(a.departs || a.date).localeCompare(String(b.departs || b.date)) || a.member.localeCompare(b.member));
+}
+const gapText = (g) => g.kind === "ticket" ? `ticket ${g.route}${g.departs ? ` (${fmtWall(g.departs)})` : ""} not booked${g.byClient ? ", the client books it" : ""}` : g.kind === "none" ? "no journey there or back" : g.kind === "there" ? "no journey there" : "no journey back";
+app.get("/api/travel-gaps", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  const scope = isScopedManager(req.user) ? await assignedLeadIdSet(req.user) : null;
+  const leadIds = req.query.leadId ? [await comboMainId(String(req.query.leadId)), ...(await comboLeadIds(String(req.query.leadId)))] : null;
+  let rows = await travelGaps(req.query.leadId ? { days: 3650, ticketDays: 3650, leadIds } : {});
+  if (scope) rows = rows.filter((r) => scope.has(r.leadId));
+  res.json(rows.map((r) => ({ ...r, text: gapText(r) })));
+});
+// "No travel needed" for one person at one event (lives nearby, or makes their own way), or undo it.
+app.post("/api/travel-gaps/not-needed", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  const leadId = String(req.body.leadId || ""), teamId = String(req.body.teamId || "");
+  if (!(await leadInManagerScope(req.user, leadId))) return scopeDeny(res);
+  const r = await pool.query("UPDATE event_assignments SET travel_ok = $1 WHERE lead_id = ANY($2) AND team_id = $3", [req.body.on === false ? 0 : 1, await comboLeadIds(leadId), teamId]);
+  if (!r.rowCount) return res.status(404).json({ error: "That person isn't on this event's line-up." });
+  const who = (await pool.query("SELECT t.name, l.name AS event FROM team t, leads l WHERE t.id = $1 AND l.id = $2", [teamId, leadId])).rows[0];
+  if (who) logActivity(req, `${who.name}: ${req.body.on === false ? "travel needed again" : "no travel needed"} for ${who.event}`, leadId);
+  res.json({ ok: true });
+});
 app.get("/api/travel-desk", requireAuth, requireCapability("assign_team"), async (req, res) => { res.json(await buildTravelDesk(req.user)); });
 
 // ---------- Travel-day reminders to artists, and one alert to the organiser when travel is still unbooked close to the date ----------
@@ -6878,6 +6950,26 @@ async function sendTravelReminders() {
     };
     if (hour >= fromEve) await dayOf("travelrem1", tomorrow, "Tomorrow")();
     if (hour >= 6 && hour < 13) await dayOf("travelrem0", today, "Today")();
+    // Every morning from 9: one alert listing everyone still without travel (event within 7 days) or without a ticket
+    // (leaving within 5 days). It comes back each day until it's sorted. Artists still without any journey a week
+    // before get a note of their own, once.
+    if (hour >= 9) {
+      const gaps = await travelGaps({ days: 7, ticketDays: 5 });
+      if (gaps.length && (await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`travelgaps:${today}`, new Date().toISOString()])).rows.length) {
+        const lines = gaps.slice(0, 8).map((g) => `${g.member}: ${gapText(g)} · ${g.event} (${g.date})`);
+        const msg = `⚠️ Travel to sort out — ${gaps.length} item${gaps.length > 1 ? "s" : ""}:<br>${lines.map(escHtml).join("<br>")}${gaps.length > 8 ? `<br>…and ${gaps.length - 8} more on the Today page` : ""}`;
+        await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'coordination',$3)", [uuid(), msg, new Date().toISOString()]);
+        sendPushToAll("Travel to sort out", lines.slice(0, 3).join(" · ") + (gaps.length > 3 ? ` +${gaps.length - 3} more` : ""), "/login", { adminOnly: true }).catch(() => {});
+      }
+      const founders = await founderTeamIds();
+      for (const g of gaps.filter((x) => x.kind === "none" && !founders.has(x.teamId))) {
+        if (!(await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`travelgapartist:${g.leadId}:${g.teamId}`, new Date().toISOString()])).rows.length) continue;
+        const place = placeOf((await pool.query("SELECT venue, city FROM leads WHERE id = $1", [g.leadId])).rows[0] || { city: g.city });
+        await addTeamNotification(g.teamId, `🧳 Your travel for ${place} on ${fmtWall(g.first)} isn't planned yet. Team TOL has been reminded. If you're making your own way or your plans have changed, please tell us.`).catch(() => {});
+        await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'coordination',$3)",
+          [uuid(), escHtml(`🧳 ${g.member} has been told their travel for ${g.event} (${g.date}) isn't planned yet.`), new Date().toISOString()]);
+      }
+    }
     // Organiser alert: travel still unbooked 7 days or less before the event (once per event).
     const soon = new Date(ist.getTime() + 7 * 86400e3).toISOString().slice(0, 10);
     const { rows: open } = await pool.query(`

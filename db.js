@@ -1114,6 +1114,8 @@ async function setup() {
   await pool.query(`CREATE TABLE IF NOT EXISTS ticket_people (doc_id TEXT REFERENCES documents(id) ON DELETE CASCADE, team_id TEXT REFERENCES team(id) ON DELETE CASCADE, PRIMARY KEY (doc_id, team_id))`);
   await pool.query("ALTER TABLE travel_leg_members ADD COLUMN IF NOT EXISTS booked INTEGER NOT NULL DEFAULT 0");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS booked_auto INTEGER NOT NULL DEFAULT 0");
+  // Someone on the line-up who needs no travel to this event (lives nearby, or makes their own way): set by hand.
+  await pool.query("ALTER TABLE event_assignments ADD COLUMN IF NOT EXISTS travel_ok INTEGER NOT NULL DEFAULT 0");
   // Once: tickets already here are for everyone on the journey, unless the file is named after only some of them ("Ashwin.pdf").
   if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'ticket_people_v1'")).rows.length) {
     const { peopleInName } = require("./tickets");
