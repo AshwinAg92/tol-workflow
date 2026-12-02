@@ -1116,6 +1116,10 @@ async function setup() {
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS booked_auto INTEGER NOT NULL DEFAULT 0");
   // Someone on the line-up who needs no travel to this event (lives nearby, or makes their own way): set by hand.
   await pool.query("ALTER TABLE event_assignments ADD COLUMN IF NOT EXISTS travel_ok INTEGER NOT NULL DEFAULT 0");
+  // Self-arranged journeys are the artist's own, not the client's to book (once; later ones are set as they're saved).
+  if ((await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('booked_by_artist_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [new Date().toISOString()])).rows.length) {
+    await pool.query("UPDATE travel_legs SET booked_by = 'artist' WHERE booked_by IS NULL AND (mode = 'self' OR status = 'self_arranged')");
+  }
   // Once: tickets already here are for everyone on the journey, unless the file is named after only some of them ("Ashwin.pdf").
   if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'ticket_people_v1'")).rows.length) {
     const { peopleInName } = require("./tickets");

@@ -253,7 +253,7 @@ const artistEventPhrase = async (leadId) => {
   const r = (await pool.query("SELECT venue, city FROM leads WHERE id = $1", [leadId])).rows[0];
   return `the event in ${placeOf(r)}`;
 };
-const cleanBookedBy = (x) => (x === "client" || x === "tol" || x === "other" ? x : null);
+const cleanBookedBy = (x) => (x === "client" || x === "tol" || x === "other" || x === "artist" ? x : null);
 const cleanCancelPolicy = (x) => (x === "free" || x === "charge" || x === "none" ? x : null);
 const cleanCancelUntil = (x) => (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(x || "")) ? String(x) : null);
 const cleanDrums = (x) => (x === "venue_kit" || x === "v_drums" || x === "none" ? x : null);
@@ -5856,7 +5856,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
       })),
     ],
     tempArtists: temps.rows.filter((t) => !t.musician_id).map((t) => t.name),
-    legs: orderLegs(legs.rows.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, bookedElsewhere: !combo.includes(l.lead_id) || l.booked_by === "other" || l.booked_by === "tol", bookedByTol: l.booked_by === "tol" && combo.includes(l.lead_id), memberIds: members.rows.filter((m) => m.leg_id === l.id).map((m) => m.team_id), tickets: ticketRows.filter((t) => t.travel_leg_id === l.id).map((t) => ({ id: t.id, name: t.original_name })) })),
+    legs: orderLegs(legs.rows.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, bookedElsewhere: !combo.includes(l.lead_id) || ["other", "tol", "artist"].includes(l.booked_by), bookedByTol: l.booked_by === "tol" && combo.includes(l.lead_id), memberIds: members.rows.filter((m) => m.leg_id === l.id).map((m) => m.team_id), tickets: ticketRows.filter((t) => t.travel_leg_id === l.id).map((t) => ({ id: t.id, name: t.original_name })) })),
     shares: shares.rows.map((s) => ({ token: s.token, teamIds: JSON.parse(s.team_ids || "[]"), createdAt: s.created_at, expiresAt: s.expires_at, revoked: !!s.revoked })),
     clientUnread: Number((await pool.query("SELECT (SELECT COUNT(*) FROM travel_share_messages WHERE lead_id = ANY($1) AND sender = 'client' AND read_by_team = 0) + (SELECT COUNT(*) FROM travel_share_files WHERE lead_id = ANY($1) AND read_by_team = 0) AS n", [combo])).rows[0].n),
   });
@@ -6683,7 +6683,7 @@ async function travelGaps({ days = 21, ticketDays = 10, leadIds = null } = {}) {
       if (!there || !back) out.push({ ...base, kind: !there && !back ? "none" : !there ? "there" : "back" });
       for (const l of mine) {
         const m = mem.find((x) => x.leg_id === l.id && x.team_id === p.team_id), dep = String(l.departure_at || "").slice(0, 10);
-        if (!own.has(l.lead_id) || !TICKET_MODES.has(l.mode) || (l.status || "not_booked") !== "not_booked" || m.booked || l.booked_by === "other") continue;
+        if (!own.has(l.lead_id) || !TICKET_MODES.has(l.mode) || (l.status || "not_booked") !== "not_booked" || m.booked || ["other", "artist"].includes(l.booked_by)) continue;
         if (dep && (dep < today || dep > tUntil)) continue;
         out.push({ ...base, kind: "ticket", legId: l.id, route: `${l.from_city || "?"} → ${l.to_city || "?"}`, departs: dep || null, byClient: !l.booked_by });
       }
@@ -7364,7 +7364,7 @@ async function travelStatusFor(leadId) {
   const crew = (await pool.query("SELECT DISTINCT t.id, t.base_city FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined'", [leads.map((l) => l.id)])).rows;
   const norm = (c) => String(c || "").trim().toLowerCase(), done = (l) => ["booked", "self_arranged"].includes(l.status);
   const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, departure_time: l.departure_time || String(l.departure_at || "").slice(11, 16) || null, arrival_time: l.arrival_time || String(l.arrival_at || "").slice(11, 16) || null, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length, got: mem.filter((m) => m.leg_id === l.id && m.booked).length }));
-  const own = legs.filter((l) => TICKET_MODES.has(l.mode) && combo.includes(l.lead_id) && l.booked_by !== "other");
+  const own = legs.filter((l) => TICKET_MODES.has(l.mode) && combo.includes(l.lead_id) && !["other", "artist"].includes(l.booked_by));
   const trips = {};
   legs.forEach((l) => mem.filter((m) => m.leg_id === l.id).forEach((m) => (trips[m.team_id] = (trips[m.team_id] || 0) + (l.arrival_at && String(l.arrival_at).slice(0, 10) > String(l.departure_at || "").slice(0, 10) && !l.group_id ? 2 : 1))));
   const local = (c) => norm(c.base_city) && leads.some((l) => norm(l.city) && (norm(l.city).includes(norm(c.base_city)) || norm(c.base_city).includes(norm(l.city))));
@@ -7442,7 +7442,7 @@ async function tripPartsHtml(s) {
     pool.query("SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
   ]);
   legs.rows = orderLegs(legs.rows.filter((l) => l.mode !== "stay"));
-  const notYours = (l) => !combo.includes(l.lead_id) || l.booked_by === "other" || l.booked_by === "tol";
+  const notYours = (l) => !combo.includes(l.lead_id) || ["other", "tol", "artist"].includes(l.booked_by);
   const legCards = legs.rows.map((l) => {
     const who = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name);
     if (who.length === 0) return "";

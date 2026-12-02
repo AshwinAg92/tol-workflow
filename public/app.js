@@ -279,6 +279,7 @@ function travelBookingFieldsHtml(p, leg) {
     <select id="${p}BookedBy">
       <option value="" ${!leg?.booked_by ? "selected" : ""}>The client of the event it's entered on (default)</option>
       <option value="tol" ${leg?.booked_by === "tol" ? "selected" : ""}>Team TOL books it</option>
+      <option value="artist" ${leg?.booked_by === "artist" ? "selected" : ""}>The artist arranges it themselves</option>
       <option value="other" ${leg?.booked_by === "other" ? "selected" : ""}>Someone else books it (clients are told not to)</option>
     </select>
     <div id="${p}CancelBox" style="display:${leg?.booked_by === "tol" ? "block" : "none"}; margin-top:8px; padding:8px 10px; background:#F7F2E8; border-radius:8px;">
@@ -304,6 +305,13 @@ function wireTravelClassSuggestions(root, p) {
   // Cancellation terms only matter for tickets we book; the "until" box only when it can be cancelled.
   const bb = root.querySelector(`#${p}BookedBy`), cbox = root.querySelector(`#${p}CancelBox`);
   if (bb && cbox) bb.addEventListener("change", () => { cbox.style.display = bb.value === "tol" ? "block" : "none"; });
+  // Self-arranged (as the mode or the status) means the artist books it, and the other way round.
+  const md = root.querySelector(`#${p}Mode`), st = root.querySelector(`#${p}Status`);
+  const selfOn = () => (md && md.value === "self") || (st && st.value === "self_arranged");
+  const toArtist = () => { if (bb && selfOn() && bb.value !== "artist") { bb.value = "artist"; bb.dispatchEvent(new Event("change")); } };
+  md?.addEventListener("change", toArtist); st?.addEventListener("change", toArtist);
+  bb?.addEventListener("change", () => { if (bb.value === "artist" && st && st.value === "not_booked") st.value = "self_arranged"; });
+  toArtist();
   const pol = root.querySelector(`#${p}CancelPolicy`), uw = root.querySelector(`#${p}CancelUntilWrap`);
   if (pol && uw) { const f = () => { uw.style.visibility = pol.value === "free" || pol.value === "charge" ? "visible" : "hidden"; }; pol.addEventListener("change", f); f(); }
   const modeSel = root.querySelector(`#${p}Mode`), list = root.querySelector(`#${p}ClassList`);
@@ -8556,7 +8564,7 @@ async function openTravelPlanModal(leadId) {
         ${(() => { const pr = legProblems(leg, tcAssign, tcAllLegs); return pr.length ? `<div class="small" style="margin-top:6px; padding:6px 10px; background:#FDECE6; border-radius:8px; color:#A6432B;">${pr.map((x) => `⚠ ${escH(x)}`).join("<br>")}</div>` : ""; })()}
         ${legWhenText(leg) ? `<div class="muted small" style="margin-top:6px;">${legWhenText(leg)}</div>` : ""}
         ${leg.booking_ref ? `<div class="muted small" style="margin-top:2px;">Ref: ${leg.booking_ref}</div>` : ""}
-        ${leg.booked_by === "tol" ? `<div class="small" style="margin-top:4px;">🧾 Booked by Team TOL</div>` : leg.booked_by === "other" ? `<div class="small" style="margin-top:4px;">🧾 Booked by someone else</div>` : ""}
+        ${leg.booked_by === "tol" ? `<div class="small" style="margin-top:4px;">🧾 Booked by Team TOL</div>` : leg.booked_by === "other" ? `<div class="small" style="margin-top:4px;">🧾 Booked by someone else</div>` : leg.booked_by === "artist" ? `<div class="small" style="margin-top:4px;">🧾 The artist arranges it</div>` : ""}
         ${leg.booked_by === "tol" && cancelText(leg) ? `<div class="small" style="margin-top:2px; color:${leg.cancel_policy === "none" ? "#A6432B" : "#1C7A80"};">🎫 ${escH(cancelText(leg))}</div>` : ""}
         ${leg.mode !== "stay" && lead.drums === "v_drums" && (leg.members || []).some((m) => isDrummer(TEAM.find((t) => t.id === m.teamId))) ? `<div class="small" style="margin-top:2px;">🥁 Drummer carries V-drums — allow for extra baggage</div>` : ""}
         ${leg.mode !== "stay" && (leg.preferred_service || leg.travel_class || leg.food_included) ? `<div class="small" style="margin-top:4px;">🎟 ${[leg.preferred_service ? escH(leg.preferred_service) : "", leg.travel_class ? "Class " + escH(leg.travel_class) : "", leg.food_included ? "Food " + FOOD_LABELS[leg.food_included].toLowerCase() : ""].filter(Boolean).join(" · ")}</div>` : ""}
