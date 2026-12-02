@@ -4042,7 +4042,8 @@ const LEG_TYPES = {
   going_onward: { label: "🔗 Going & Onward", color: "#C1602B" },
   return_onward: { label: "🔗 Return & Onward", color: "#C1602B" },
 };
-const legTypeBadge = (type) => LEG_TYPES[type] ? `<span style="display:inline-block; font-size:11px; font-weight:600; color:#fff; background:${LEG_TYPES[type].color}; border-radius:999px; padding:1px 8px; margin-right:4px;">${LEG_TYPES[type].label}</span>` : "";
+// Any journey between two events reads "Onward journey" on the card; the form keeps the finer choices.
+const legTypeBadge = (type) => LEG_TYPES[type] ? `<span style="display:inline-block; font-size:11px; font-weight:600; color:#fff; background:${LEG_TYPES[type].color}; border-radius:999px; padding:1px 8px; margin-right:4px;">${/onward/.test(type) ? "🔗 Onward journey" : LEG_TYPES[type].label}</span>` : "";
 const legTypeOptionsHtml = (selected) => Object.entries(LEG_TYPES).filter(([id]) => id !== "onward" || selected === "onward").map(([id, t]) => `<option value="${id}" ${(selected || "going") === id ? "selected" : ""}>${t.label}${id === "going_onward" ? " (from the previous event)" : id === "return_onward" ? " (to the next event)" : ""}</option>`).join("");
 // A journey's plain direction: "going & onward" arrives at an event, "return & onward" leaves one.
 const baseLegType = (t) => (t === "going_onward" ? "going" : t === "return_onward" ? "return" : t || "going");
@@ -8276,7 +8277,7 @@ function legProblems(leg, assignmentsAll, allLegs) {
   return out;
 }
 // Going first, then onward, then return — and by date within each.
-const legOrderRank = (l) => { const t = l.display_type || l.leg_type || "going"; return t === "going" ? 0 : t === "going_onward" || t === "onward" ? 1 : t === "return" ? 2 : 3; };
+const legOrderRank = (l) => { const t = l.display_dir || l.display_type || l.leg_type || "going"; return t === "going" ? 0 : t === "going_onward" || t === "onward" ? 1 : t === "return" ? 2 : 3; };
 const sortLegsForDisplay = (legs) => [...legs].sort((x, y) => legOrderRank(x) - legOrderRank(y) || String(x.departure_at || "9999").localeCompare(String(y.departure_at || "9999")));
 
 // ---------- Travel plan (per-artist, per-event) ----------

@@ -3452,7 +3452,7 @@ app.get("/api/leads/:id/travel-legs", requireAuth, async (req, res) => {
     const other = !comboSet.has(l.lead_id);
     const hideClient = req.user.access_level !== "admin" && (req.user.access_level !== "staff" || !!req.user.is_performer); // artists see the place, never the client
     const { home_event_venue, home_event_city, ...rest } = l;
-    return { ...rest, home_event_name: hideClient ? placeOf({ venue: home_event_venue, city: home_event_city }) : l.home_event_name, linked_from_other: other, display_type: other ? (comboSet.has(l.to_lead_id) ? "going" : "return") : l.leg_type };
+    return { ...rest, home_event_name: hideClient ? placeOf({ venue: home_event_venue, city: home_event_city }) : l.home_event_name, linked_from_other: other, display_type: other ? "onward" : l.leg_type, display_dir: other ? (comboSet.has(l.to_lead_id) ? "going" : "return") : null }; // a journey between two events is an onward journey on both
   });
   const legIds = legs.map((l) => l.id);
   const [members, tickets] = legIds.length > 0 ? await Promise.all([
