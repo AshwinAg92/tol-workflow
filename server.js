@@ -6681,7 +6681,7 @@ async function travelGaps({ days = 21, ticketDays = 10, leadIds = null } = {}) {
       const mine = legs.filter((l) => mem.some((m) => m.leg_id === l.id && m.team_id === p.team_id));
       const kind = (l) => String(l.leg_type || "").replace(/_onward$/, "");
       const there = mine.some((l) => (own.has(l.lead_id) && kind(l) !== "return") || (!own.has(l.lead_id) && own.has(l.to_lead_id)));
-      const back = mine.some((l) => (own.has(l.lead_id) && (kind(l) === "return" || (String(l.arrival_at || "").slice(0, 10) > String(l.departure_at || "").slice(0, 10) && kind(l) !== "onward") || (kind(l) === "onward" && String(l.departure_at || "").slice(0, 10) >= last)))
+      const back = mine.some((l) => (own.has(l.lead_id) && (kind(l) === "return" || (String(l.arrival_at || "").length >= 10 && String(l.arrival_at).slice(0, 10) >= String(l.departure_at || "").slice(0, 10) && kind(l) !== "onward") || (kind(l) === "onward" && String(l.departure_at || "").slice(0, 10) >= last)))
         || (!own.has(l.lead_id) && own.has(l.from_lead_id)));
       const base = { leadId: main.id, event: main.name, city, date: live[0].date, first, teamId: p.team_id, member: p.name, home: p.base_city || "" };
       if (!there || !back) out.push({ ...base, kind: !there && !back ? "none" : !there ? "there" : "back" });
