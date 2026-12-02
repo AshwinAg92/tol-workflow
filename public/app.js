@@ -8175,6 +8175,15 @@ async function openTravelShareModal(leadId) {
 // travellers missing from the connected event's crew, a traveller already somewhere else that day).
 const tripSeq = (x) => (x.trip_order != null ? x.trip_order : 1e6) ;
 const tripCmp = (a, b) => tripSeq(a) - tripSeq(b) || String(a.departure_at || "9999").localeCompare(String(b.departure_at || "9999"));
+// On a journey that carries on to the next event: people not at that event whose home is where it ends. One entry then
+// covers both: the band going on, and someone dropping off at home on the way.
+function legHomeBound(leg, assignmentsAll) {
+  if (leg.leg_type !== "return_onward" || !leg.to_lead_id || !assignmentsAll) return [];
+  const next = LEADS.find((l) => l.id === leg.to_lead_id);
+  const crew = new Set(assignmentsAll.filter((x) => x.lead_id === leg.to_lead_id && x.status !== "declined").map((x) => x.team_id));
+  return (leg.members || []).filter((m) => !crew.has(m.teamId)).map((m) => ({ ...m, home: (TEAM.find((x) => x.id === m.teamId) || {}).base_city || "", next }))
+    .filter((m) => m.home && placeKey(m.home) && placeKey(m.home) === placeKey(leg.to_city));
+}
 function legProblems(leg, assignmentsAll, allLegs) {
   const out = [];
   const t = leg.leg_type || "going";
@@ -8261,11 +8270,12 @@ function legProblems(leg, assignmentsAll, allLegs) {
       } else out.push("Pick the next event this journey continues to.");
     }
   }
-  // Travellers who aren't on the crew of the event this journey connects to.
+  // Travellers who aren't on the crew of the event this journey connects to (someone just going home on it is fine).
   const other = t === "going_onward" ? prev : t === "return_onward" ? next : null;
   if (other && assignmentsAll) {
     const crew = new Set(assignmentsAll.filter((x) => x.lead_id === other.id && x.status !== "declined").map((x) => x.team_id));
-    const missing = (leg.members || []).filter((m) => !crew.has(m.teamId)).map(nameOf).filter(Boolean);
+    const home = new Set(legHomeBound(leg, assignmentsAll).map((m) => m.teamId));
+    const missing = (leg.members || []).filter((m) => !crew.has(m.teamId) && !home.has(m.teamId)).map(nameOf).filter(Boolean);
     if (missing.length) out.push(`${missing.join(", ")} ${missing.length > 1 ? "aren't" : "isn't"} on the team for ${other.name}.`);
   }
   // A traveller who is on a different journey the same day that doesn't connect.
@@ -8561,6 +8571,7 @@ async function openTravelPlanModal(leadId) {
           </div>
           <span class="tag" style="color:${statusColor}; flex-shrink:0;">${legStatusText(leg)}</span>
         </div>
+        ${(() => { const h = legHomeBound(leg, tcAssign); return h.length ? `<div class="small" style="margin-top:6px;">🏠 ${h.map((m) => escH(String(m.name).split(" ")[0])).join(", ")} ${h.length > 1 ? "go" : "goes"} home to ${escH(h[0].home)} on this journey${h[0].next ? ` (not at ${escH(h[0].next.name)})` : ""}.</div>` : ""; })()}
         ${(() => { const pr = legProblems(leg, tcAssign, tcAllLegs); return pr.length ? `<div class="small" style="margin-top:6px; padding:6px 10px; background:#FDECE6; border-radius:8px; color:#A6432B;">${pr.map((x) => `⚠ ${escH(x)}`).join("<br>")}</div>` : ""; })()}
         ${legWhenText(leg) ? `<div class="muted small" style="margin-top:6px;">${legWhenText(leg)}</div>` : ""}
         ${leg.booking_ref ? `<div class="muted small" style="margin-top:2px;">Ref: ${leg.booking_ref}</div>` : ""}
