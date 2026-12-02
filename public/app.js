@@ -10447,7 +10447,9 @@ async function renderTeamPay(main) {
   if (teamPayView.artist && !data.artists.some((a) => a.id === teamPayView.artist)) teamPayView.artist = "";
   const mine = (a) => !teamPayView.artist || a.id === teamPayView.artist;
   const owing = data.artists.filter((a) => a.owedNow > 0);
-  const rest = data.artists.filter((a) => a.owedNow <= 0 && (a.upcoming > 0 || a.items.length || a.advance > 0));
+  const ahead = data.artists.filter((a) => a.owedNow < 0).sort((x, y) => x.owedNow - y.owedNow); // holding an advance
+  const balances = [...owing.sort((x, y) => y.owedNow - x.owedNow), ...ahead];
+  const rest = data.artists.filter((a) => a.owedNow === 0 && (a.upcoming > 0 || a.items.length));
   const advanceTotal = data.artists.reduce((s, a) => s + a.advance, 0);
   const doubles = [];
   data.artists.forEach((a) => {
@@ -10466,7 +10468,7 @@ async function renderTeamPay(main) {
     const meta = a.owedNow > 0
       ? `${due.length} item${due.length > 1 ? "s" : ""} to pay${oldest ? ` · since ${fmtDate(oldest)}` : ""}${a.upcoming ? ` · ${inr(a.upcoming)} coming up` : ""}${a.paidTotal ? ` · ${inr(a.paidTotal)} paid so far` : ""}`
       : a.upcoming ? `${a.items.filter((i) => !i.paid && !i.due).length} upcoming event${a.items.filter((i) => !i.paid && !i.due).length > 1 ? "s" : ""}${a.paidTotal ? ` · ${inr(a.paidTotal)} paid so far` : ""}` : `${inr(a.paidTotal)} paid so far`;
-    const tag = a.owedNow < 0 ? `<span class="today-row-tag today-tone-warn">${inr(a.owedNow)} balance</span>` : a.owedNow ? `<span class="today-row-tag today-tone-danger">${inr(a.owedNow)} due</span>`
+    const tag = a.owedNow < 0 ? `<span class="today-row-tag today-tone-warn">${inr(a.owedNow)} advance</span>` : a.owedNow ? `<span class="today-row-tag today-tone-danger">${inr(a.owedNow)} due</span>`
       : a.upcoming ? `<span class="today-row-tag today-tone-warn">${inr(a.upcoming)} later</span>`
       : `<span class="today-row-tag today-tone-ok">Paid up</span>`;
     return `<button class="today-row" data-artist-id="${escH(a.id)}"><span class="today-row-main"><b>${escH(a.name)}</b><span class="muted small">${escH(meta)}</span></span>${tag}</button>`;
@@ -10500,8 +10502,8 @@ async function renderTeamPay(main) {
       </div>` : ""}
     <div class="today-grid">
       <div class="card today-section">
-        <div class="today-section-head"><b>💸 Owed now</b><span class="muted small">events already played</span><span class="today-count${owing.length ? "" : " today-count-clear"}">${owing.length || "✓"}</span></div>
-        ${owing.length ? owing.map(artistRow).join("") : `<p class="muted small" style="margin:8px 0 0;">Every artist is paid up for events already played.</p>`}
+        <div class="today-section-head"><b>💸 Balances</b><span class="muted small">owed for events played, or advance held (−)</span><span class="today-count${balances.length ? "" : " today-count-clear"}">${balances.length || "✓"}</span></div>
+        ${balances.length ? `${owing.map(artistRow).join("")}${ahead.length ? `<div class="ev-exp-group"><span>Advance held</span><span class="mono">${inr(ahead.reduce((s, a) => s + a.owedNow, 0))}</span></div>${ahead.map(artistRow).join("")}` : ""}` : `<p class="muted small" style="margin:8px 0 0;">Every artist is paid up for events already played.</p>`}
       </div>
       <div class="card today-section">
         <div class="today-section-head"><b>🎵 Everyone else</b><span class="muted small">upcoming or paid up</span></div>
