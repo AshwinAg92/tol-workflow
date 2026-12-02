@@ -6704,14 +6704,44 @@ async function travelGaps({ days = 21, ticketDays = 10, leadIds = null } = {}) {
 }
 // Who and where: the same person at the same event, or the same ticket. What's missing can change (there and back → back).
 const gapKey = (g) => (g.kind === "ticket" ? `ticket|${g.legId}` : `person|${g.leadId}|${g.teamId}`);
+// Travel alerts sent before they kept their items: read their lines back ("Name: what · Event (2026-12-03)") so they
+// update like the new ones. A line that can't be matched to anything any more counts as sorted.
+async function upgradeOldTravelAlerts() {
+  const old = (await pool.query("SELECT id, message FROM admin_notifications WHERE items IS NULL AND message LIKE '%Travel to sort out%'")).rows;
+  for (const n of old) {
+    const unesc = (x) => String(x).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const items = [];
+    for (const raw of String(n.message).split("<br>").slice(1)) {
+      const m = /^(.+?): (.+) · (.+) \((\d{4}-\d{2}-\d{2})\)$/.exec(unesc(raw).trim());
+      if (!m) continue;
+      const [, who, what, event, date] = m;
+      const lead = (await pool.query("SELECT id FROM leads WHERE name = $1 AND date = $2 LIMIT 1", [event, date])).rows[0];
+      const leadId = lead ? await comboMainId(lead.id) : "gone";
+      const kind = /^ticket /.test(what) ? "ticket" : what === "no journey there or back" ? "none" : what === "no journey there" ? "there" : "back";
+      let key = `gone|${items.length}`;
+      if (kind === "ticket") {
+        const route = /^ticket (.+?) → (.+?)(?: \(|\s+not booked)/.exec(what);
+        const leg = route && lead ? (await pool.query("SELECT id FROM travel_legs WHERE lead_id = ANY($1) AND from_city = $2 AND to_city = $3 LIMIT 1", [await comboLeadIds(lead.id), route[1], route[2]])).rows[0] : null;
+        if (leg) key = `ticket|${leg.id}`;
+      } else {
+        const t = (await pool.query("SELECT id FROM team WHERE name = $1 LIMIT 1", [who])).rows[0];
+        if (t && lead) key = `person|${leadId}|${t.id}`;
+      }
+      items.push({ key, who, what, kind, event, date });
+    }
+    if (items.length) await pool.query("UPDATE admin_notifications SET items = $1 WHERE id = $2", [JSON.stringify(items), n.id]);
+  }
+}
 // The alert as it stands now: each item sorted, partly sorted (what's left), or still open.
 async function liveTravelAlert(n) {
   let items; try { items = JSON.parse(n.items); } catch { return n.message; }
   if (!Array.isArray(items) || !items.length) return n.message;
   const now = new Map((await travelGaps({ days: 3650, ticketDays: 3650 })).map((g) => [gapKey(g), g]));
-  const open = items.filter((i) => now.has(i.key)).length, done = items.length - open;
+  const unknown = (i) => /^gone|/.test(i.key); // an older line that could not be matched: never called sorted on a guess
+  const open = items.filter((i) => now.has(i.key) || unknown(i)).length, done = items.length - open;
   const line = (i) => {
     const g = now.get(i.key), where = `${i.event} (${fmtWall(i.date)})`;
+    if (unknown(i)) return `⚪ ${escHtml(i.who)}: ${escHtml(i.what)} · ${escHtml(where)} · couldn&#39;t check, see the Today page`;
     if (!g) return `<span style="color:#1C7A80;">✅ <s>${escHtml(i.who)}: ${escHtml(i.what)}</s> · sorted</span> · ${escHtml(where)}`;
     const left = gapText(g);
     return left === i.what ? `⚠️ ${escHtml(i.who)}: ${escHtml(i.what)} · ${escHtml(where)}` : `🟡 ${escHtml(i.who)}: partly sorted, still ${escHtml(left)} · ${escHtml(where)}`;
@@ -8343,6 +8373,7 @@ ready.then(() => {
   setInterval(autoCloseNearDateLeads, 60 * 60 * 1000);
   sendDayBeforeReminders();
   setInterval(sendDayBeforeReminders, 30 * 60 * 1000);
+  upgradeOldTravelAlerts().catch((e) => console.error("Upgrading old travel alerts failed (not fatal):", e.message));
   sendTravelReminders();
   setInterval(sendTravelReminders, 30 * 60 * 1000);
   setInterval(() => runCheckinWatch().catch((err) => console.error("Check-in watch failed (not fatal):", err.message)), 10 * 60 * 1000);
