@@ -4152,6 +4152,10 @@ app.get("/api/admin/notifications", requireAuth, requireCapability("assign_team"
     ${isAdmin ? "" : "WHERE admin_notifications.audience = 'coordination'"}
     ORDER BY admin_notifications.created_at DESC LIMIT 15
   `);
+  for (const n of rows) {
+    if (n.items) { try { n.message = await liveTravelAlert(n); n.sorted = /^✅ Travel sorted/.test(n.message); } catch (e) { console.error("travel alert status:", e.message); } }
+    delete n.items;
+  }
   res.json(rows);
 });
 
@@ -6698,6 +6702,23 @@ async function travelGaps({ days = 21, ticketDays = 10, leadIds = null } = {}) {
   merged.forEach((r) => { if (r.names.length > 1) r.member = r.names.map((n) => String(n).split(" ")[0]).join(", "); });
   return merged.sort((a, b) => String(a.departs || a.date).localeCompare(String(b.departs || b.date)) || a.member.localeCompare(b.member));
 }
+// Who and where: the same person at the same event, or the same ticket. What's missing can change (there and back → back).
+const gapKey = (g) => (g.kind === "ticket" ? `ticket|${g.legId}` : `person|${g.leadId}|${g.teamId}`);
+// The alert as it stands now: each item sorted, partly sorted (what's left), or still open.
+async function liveTravelAlert(n) {
+  let items; try { items = JSON.parse(n.items); } catch { return n.message; }
+  if (!Array.isArray(items) || !items.length) return n.message;
+  const now = new Map((await travelGaps({ days: 3650, ticketDays: 3650 })).map((g) => [gapKey(g), g]));
+  const open = items.filter((i) => now.has(i.key)).length, done = items.length - open;
+  const line = (i) => {
+    const g = now.get(i.key), where = `${i.event} (${fmtWall(i.date)})`;
+    if (!g) return `<span style="color:#1C7A80;">✅ <s>${escHtml(i.who)}: ${escHtml(i.what)}</s> · sorted</span> · ${escHtml(where)}`;
+    const left = gapText(g);
+    return left === i.what ? `⚠️ ${escHtml(i.who)}: ${escHtml(i.what)} · ${escHtml(where)}` : `🟡 ${escHtml(i.who)}: partly sorted, still ${escHtml(left)} · ${escHtml(where)}`;
+  };
+  const head = !open ? `✅ Travel sorted — all ${items.length} item${items.length > 1 ? "s" : ""} from this alert are done.` : `⚠️ Travel to sort out — ${open} of ${items.length} still open${done ? `, ${done} sorted` : ""}:`;
+  return `${head}<br>${items.slice(0, 12).map(line).join("<br>")}${items.length > 12 ? `<br>…and ${items.length - 12} more on the Today page` : ""}`;
+}
 const gapText = (g) => g.kind === "ticket" ? `ticket ${g.route}${g.departs ? ` (${fmtWall(g.departs)})` : ""} not booked${g.byClient ? ", the client books it" : ""}` : g.kind === "none" ? "no journey there or back" : g.kind === "there" ? "no journey there" : "no journey back";
 app.get("/api/travel-gaps", requireAuth, requireCapability("assign_team"), async (req, res) => {
   const scope = isScopedManager(req.user) ? await assignedLeadIdSet(req.user) : null;
@@ -6956,9 +6977,10 @@ async function sendTravelReminders() {
     if (hour >= 9) {
       const gaps = await travelGaps({ days: 7, ticketDays: 5 });
       if (gaps.length && (await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`travelgaps:${today}`, new Date().toISOString()])).rows.length) {
-        const lines = gaps.slice(0, 8).map((g) => `${g.member}: ${gapText(g)} · ${g.event} (${g.date})`);
+        const lines = gaps.slice(0, 8).map((g) => `${g.member}: ${gapText(g)} · ${g.event} (${fmtWall(g.date)})`);
         const msg = `⚠️ Travel to sort out — ${gaps.length} item${gaps.length > 1 ? "s" : ""}:<br>${lines.map(escHtml).join("<br>")}${gaps.length > 8 ? `<br>…and ${gaps.length - 8} more on the Today page` : ""}`;
-        await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'coordination',$3)", [uuid(), msg, new Date().toISOString()]);
+        const items = gaps.map((g) => ({ key: gapKey(g), who: g.member, what: gapText(g), kind: g.kind, event: g.event, date: g.date }));
+        await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at, items) VALUES ($1,$2,NULL,'coordination',$3,$4)", [uuid(), msg, new Date().toISOString(), JSON.stringify(items)]);
         sendPushToAll("Travel to sort out", lines.slice(0, 3).join(" · ") + (gaps.length > 3 ? ` +${gaps.length - 3} more` : ""), "/login", { adminOnly: true }).catch(() => {});
       }
       const founders = await founderTeamIds();
@@ -6975,7 +6997,8 @@ async function sendTravelReminders() {
     const { rows: open } = await pool.query(`
       SELECT l.id, l.name, l.date, COUNT(*) AS n FROM travel_legs tl JOIN leads l ON l.id = tl.lead_id
       WHERE l.stage = 'Confirmed' AND l.date >= $1 AND l.date <= $2 AND tl.status = 'not_booked' GROUP BY l.id, l.name, l.date`, [today, soon]);
-    for (const o of open) {
+    // Replaced by the daily "Travel to sort out" alert above, which shows each item as sorted once it is.
+    if (open.length && false) for (const o of open) {
       const won = await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`unbooked7:${o.id}`, new Date().toISOString()]);
       if (!won.rows.length) continue;
       const msg = `⚠️ Travel still not booked — ${escHtml(o.name)} (${escHtml(o.date)}): ${o.n} item${Number(o.n) > 1 ? "s" : ""} to book.`;

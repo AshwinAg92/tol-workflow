@@ -10909,7 +10909,7 @@ async function renderDashboard(main) {
       </div>
       <div class="card reminder-flash" id="teamNotifCard" style="margin-bottom:16px;">
         ${teamNotifs.map((n, ni) => `
-          <div class="dash-list-item" style="${ni >= 4 && !window.__allAlerts ? "display:none;" : "display:flex;"} justify-content:space-between; align-items:flex-start;${n.message.startsWith("\ud83c\udf89 TEAM COMPLETE") ? " background:#E3F4E5; border:2px solid #2E8B3D; border-radius:10px; padding:12px 14px; margin-bottom:8px;" : ""}">
+          <div class="dash-list-item" style="${ni >= 4 && !window.__allAlerts ? "display:none;" : "display:flex;"} justify-content:space-between; align-items:flex-start;${n.sorted ? " background:#E3F4E5; border-radius:10px; padding:10px;" : ""}${n.message.startsWith("\ud83c\udf89 TEAM COMPLETE") ? " background:#E3F4E5; border:2px solid #2E8B3D; border-radius:10px; padding:12px 14px; margin-bottom:8px;" : ""}">
             <div>
               <div${n.message.startsWith("\ud83c\udf89 TEAM COMPLETE") ? ' style="font-size:16px; font-weight:700; color:#1E6B2B;"' : ""}>${n.message}</div>
               <div class="muted small">${fmtDateTime(n.created_at)}</div>

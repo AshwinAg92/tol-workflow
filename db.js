@@ -1116,6 +1116,8 @@ async function setup() {
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS booked_auto INTEGER NOT NULL DEFAULT 0");
   // Someone on the line-up who needs no travel to this event (lives nearby, or makes their own way): set by hand.
   await pool.query("ALTER TABLE event_assignments ADD COLUMN IF NOT EXISTS travel_ok INTEGER NOT NULL DEFAULT 0");
+  // The daily travel alert keeps what it listed, so the dashboard can show each one as sorted or still open.
+  await pool.query("ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS items TEXT");
   // Self-arranged journeys are the artist's own, not the client's to book (once; later ones are set as they're saved).
   if ((await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('booked_by_artist_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [new Date().toISOString()])).rows.length) {
     await pool.query("UPDATE travel_legs SET booked_by = 'artist' WHERE booked_by IS NULL AND (mode = 'self' OR status = 'self_arranged')");
