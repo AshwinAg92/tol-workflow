@@ -6737,7 +6737,7 @@ async function liveTravelAlert(n) {
   let items; try { items = JSON.parse(n.items); } catch { return n.message; }
   if (!Array.isArray(items) || !items.length) return n.message;
   const now = new Map((await travelGaps({ days: 3650, ticketDays: 3650 })).map((g) => [gapKey(g), g]));
-  const unknown = (i) => /^gone|/.test(i.key); // an older line that could not be matched: never called sorted on a guess
+  const unknown = (i) => String(i.key).startsWith("gone|"); // an older line that could not be matched: never called sorted on a guess
   const open = items.filter((i) => now.has(i.key) || unknown(i)).length, done = items.length - open;
   const line = (i) => {
     const g = now.get(i.key), where = `${i.event} (${fmtWall(i.date)})`;
