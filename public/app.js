@@ -10365,7 +10365,7 @@ function drawTeamPayments(box, data, reload) {
     </div>
     <div class="card" style="margin-bottom:14px;">
       <div class="tp-total" style="margin:0;"><span>${shown.length} payment${shown.length === 1 ? "" : "s"}${one ? ` to ${escH(one.name)}` : ""}</span><b class="mono" style="color:var(--success);">${inr(sum(shown))}</b></div>
-      ${one ? `<div class="ev-money" style="margin-top:10px;"><div><span class="muted small">Paid in all</span><b class="mono" style="color:var(--success);">${inr(one.paidTotal)}</b></div><div><span class="muted small">${one.owedNow < 0 ? "Balance" : "Owed now"}</span><b class="mono" style="color:${one.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(one.owedNow)}</b></div><div><span class="muted small">Coming up</span><b class="mono">${inr(one.upcoming)}</b></div></div><button class="btn-primary" id="tpfPay">💸 Pay ${escH(one.name.split(" ")[0])}</button>`
+      ${one ? `<div class="ev-money" style="margin-top:10px;"><div><span class="muted small">Paid in all</span><b class="mono" style="color:var(--success);">${inr(one.paidTotal)}</b></div><div><span class="muted small">${one.owedNow < 0 ? "Balance" : "Owed now"}</span><b class="mono" style="color:${one.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(one.owedNow)}</b></div><div><span class="muted small">Coming up</span><b class="mono">${inr(one.upcoming)}</b></div></div><div class="tp-entry-btns"><button class="btn-primary" id="tpfPay">💸 Pay ${escH(one.name.split(" ")[0])}</button><button class="btn-ghost" id="tpfAdv">Pay advance</button></div>`
         : Object.keys(by).length > 1 ? `<div style="margin-top:8px;">${Object.values(by).sort((x, y) => y.t - x.t).map((x) => `<button class="tp-by" data-by="${escH(x.a.id)}"><span>${escH(x.a.name)} <span class="muted small">${x.n} payment${x.n === 1 ? "" : "s"}</span></span><span class="mono">${inr(x.t)} ›</span></button>`).join("")}</div>` : ""}
     </div>
     ${shown.length ? Object.keys(months).sort((a, b) => b.localeCompare(a)).map((k) => `<div class="card" style="margin-bottom:14px;"><div class="ev-exp-group" style="margin-top:0;"><span>${monthName(k)}</span><span class="mono">${inr(sum(months[k]))}</span></div>${months[k].map((e) => teamPayEntryHtml(e, { name: !one })).join("")}</div>`).join("")
@@ -10377,8 +10377,66 @@ function drawTeamPayments(box, data, reload) {
   $("#tpfTo")?.addEventListener("change", (e) => { v.to = e.target.value; redraw(); });
   $("#tpfAll")?.addEventListener("click", () => { v.period = "all"; v.mode = ""; redraw(); });
   $("#tpfPay")?.addEventListener("click", () => openArtistPayModal(one, data));
+  $("#tpfAdv")?.addEventListener("click", () => openAdvanceModal(data, one.id));
   box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtist"); if (s) s.value = v.artist; redraw(); }));
   wireTeamPayEntries(box, shown, data, reload);
+}
+
+// An advance: money paid before it is owed. It is kept against the artist and comes off their dues by itself, first
+// anything already due, then each fee as its event is played.
+function openAdvanceModal(data, artistId) {
+  const root = document.getElementById("modalRoot"), founders = new Set(data.founders || []);
+  const people = TEAM.filter((m) => !founders.has(m.id) && m.status !== "inactive").sort((x, y) => x.name.localeCompare(y.name));
+  const of = (id) => data.artists.find((a) => a.id === id);
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:480px; max-width:96vw;">
+    <div class="modal-head"><h3>💸 Pay an advance</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body">
+      <p class="muted small" style="margin-top:0;">Paid now, before it's owed. It comes off the artist's dues by itself: first anything already due, then each fee as its event is played.</p>
+      <label for="avWho">Artist</label><select id="avWho"><option value="">Choose…</option>${people.map((m) => `<option value="${escH(m.id)}" ${m.id === artistId ? "selected" : ""}>${escH(m.name)}</option>`).join("")}</select>
+      <div class="small" id="avNow" style="margin:6px 0 10px;"></div>
+      <div class="tp-pay-card" style="margin-top:0;">
+        <label class="muted small" for="avAmt">Amount ₹</label><input type="number" id="avAmt" min="1" inputmode="numeric" style="font-size:18px; font-weight:700;" />
+        <div class="small" id="avNote" style="margin:4px 0 8px; color:#9A5E12;"></div>
+        <div class="row-2">
+          <div><label class="muted small" for="avDate">Paid on</label><input type="date" id="avDate" value="${data.today}" max="${data.today}" data-no-clear /></div>
+          <div><label class="muted small" for="avMode">Paid by</label><select id="avMode">${data.modes.map((m) => `<option value="${m}">${m}</option>`).join("")}</select></div>
+        </div>
+        <label class="muted small" for="avRef" style="display:block; margin-top:8px;">Reference (optional)</label><input id="avRef" maxlength="80" placeholder="e.g. UPI ref 4123 5678 9012" />
+        <label class="muted small" for="avNoteIn" style="display:block; margin-top:8px;">Note (optional)</label><input id="avNoteIn" maxlength="300" placeholder="e.g. advance for the Goa trip" />
+        <button class="btn-primary full" id="avPay" disabled>Pay advance</button>
+      </div>
+    </div></div></div>`;
+  const $ = (s) => root.querySelector(s), close = () => { root.innerHTML = ""; renderMain(); };
+  $("#closeModal").addEventListener("click", close);
+  $("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const draw = () => {
+    const a = of($("#avWho").value), n = Math.round(Number($("#avAmt").value)) || 0, due = a ? Math.max(0, a.owedNow) : 0;
+    $("#avNow").innerHTML = !$("#avWho").value ? "" : !a ? `<span class="muted">Nothing owed or coming up yet. The advance waits for their first fee.</span>`
+      : `<span class="muted">${a.owedNow > 0 ? `<b style="color:var(--danger);">${inr(a.owedNow)} due now</b>` : a.owedNow < 0 ? `Already holds ${inr(-a.owedNow)} in advance` : "Nothing due now"} · ${inr(a.upcoming)} coming up${a.paidTotal ? ` · ${inr(a.paidTotal)} paid so far` : ""}</span>`;
+    $("#avNote").textContent = !n ? "" : due > 0 ? (n <= due ? `They're owed ${inr(due)} now, so all of this goes against that. Use Pay instead if that's what you mean.` : `${inr(due)} clears what's due now; ${inr(n - due)} is kept as an advance.`) : `All ${inr(n)} is kept as an advance.${a && a.upcoming ? ` Their next fees (${inr(a.upcoming)} coming up) are paid from it.` : ""}`;
+    $("#avPay").textContent = n > 0 ? `Pay ${inr(n)} advance` : "Pay advance";
+    $("#avPay").disabled = !(n > 0 && $("#avWho").value);
+  };
+  $("#avWho").addEventListener("change", draw);
+  $("#avAmt").addEventListener("input", draw);
+  draw();
+  $("#avPay").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, teamId = $("#avWho").value, amount = Math.round(Number($("#avAmt").value)), name = (TEAM.find((m) => m.id === teamId) || {}).name || "";
+    if (!$("#avDate").value) return alert("Pick the date it was paid.");
+    if (!confirm(`Record an advance of ${inr(amount)} to ${name}?`)) return;
+    const mode = $("#avMode").value, day = $("#avDate").value;
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const r = await api("/api/team-pay/payouts", { method: "POST", body: JSON.stringify({ teamId, expenseIds: [], amount, allowExtra: true, paidOn: day, mode, reference: $("#avRef").value, note: $("#avNoteIn").value }) });
+      const digits = ((TEAM.find((m) => m.id === teamId) || {}).phone || "").replace(/\D/g, ""), first = name.split(" ")[0];
+      root.querySelector(".modal-body").innerHTML = `<div class="tp-done"><div class="today-clear-icon" aria-hidden="true">✅</div><b>Paid ${inr(amount)} to ${escH(name)}</b>
+        <p class="small" style="margin:4px 0;">${r.advance > 0 ? `<b>${inr(r.advance)}</b> is held as an advance and comes off their next dues.` : "It all went against what was already due."}${amount - r.advance > 0 && r.advance > 0 ? ` ${inr(amount - r.advance)} cleared what was due.` : ""}</p>
+        <p class="muted small">${escH(mode)} · ${fmtDate(day)}. ${escH(first)} can see it in their app.</p>
+        ${digits ? `<button class="btn-primary" id="avWa">💬 Send ${escH(first)} a message</button>` : ""}<button class="btn-ghost" id="avDone" style="margin-top:8px;">Done</button></div>`;
+      root.querySelector("#avWa")?.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(`Hi ${first}, we have sent you ${inr(amount)} as an advance by ${mode} on ${fmtDate(day)}. It will be adjusted against your upcoming dues.\n\nThank you, Together, Out Loud 🎶`)}`));
+      root.querySelector("#avDone").addEventListener("click", close);
+    } catch (err) { btn.disabled = false; draw(); alert(err.message); }
+  });
 }
 
 async function renderTeamPay(main) {
@@ -10416,7 +10474,7 @@ async function renderTeamPay(main) {
   main.innerHTML = `
     <div class="view-head">
       <div><h2>Team Pay</h2><p class="muted">What each artist is owed, and paying them in one go.</p></div>
-      <div class="dash-head-actions"><button class="btn-ghost dash-head-btn" id="tpRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div>
+      <div class="dash-head-actions"><button class="btn-primary dash-head-btn" id="tpAdvance" title="Pay an artist before their dues">💸 <span class="btn-label">Pay advance</span></button><button class="btn-ghost dash-head-btn" id="tpRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div>
     </div>
     <div class="today-stats">
       <div class="card dash-stat"><div class="muted">Owed now</div><div class="mono big" style="color:${owedTotal ? "var(--danger)" : "var(--success)"};">${inr(owedTotal)}</div><div class="muted small">${owing.length} artist${owing.length === 1 ? "" : "s"}${advanceTotal ? ` · ${inr(advanceTotal)} paid extra to others` : ""}</div></div>
@@ -10466,6 +10524,7 @@ async function renderTeamPay(main) {
   main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtist").value = ""; show(); });
   show();
   main.querySelector("#tpRefresh").addEventListener("click", () => renderMain());
+  main.querySelector("#tpAdvance").addEventListener("click", () => openAdvanceModal(data, teamPayView.artist));
   main.querySelectorAll(".tp-dup").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm("Remove this extra fee? The other one stays.")) return;
     b.disabled = true;

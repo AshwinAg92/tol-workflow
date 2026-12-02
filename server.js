@@ -5423,7 +5423,7 @@ app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, 
     leadId: r.lead_id, teamId: r.team_id, artist: byId[r.team_id]?.name || "Unknown", leadName: r.lead_name, place: placeOf(r),
     date: r.date, eventType: r.event_type, suggested: suggestedFee(r.team_id, r.date, r.city),
   }));
-  res.json({ today, modes: TEAM_PAY_MODES, artists: Object.values(artists).sort((x, y) => y.owedNow - x.owedNow || y.upcoming - x.upcoming || x.name.localeCompare(y.name)), needsFee, pendingApprovals });
+  res.json({ today, modes: TEAM_PAY_MODES, founders: [...founders], artists: Object.values(artists).sort((x, y) => y.owedNow - x.owedNow || y.upcoming - x.upcoming || x.name.localeCompare(y.name)), needsFee, pendingApprovals });
 });
 
 // Money owed to an artist that isn't a fee on a current line-up or a claim — e.g. old dues from before the CRM, or an
