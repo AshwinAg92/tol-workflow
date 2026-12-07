@@ -717,3 +717,11 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .today-gap { cursor:default; flex-wrap:wrap; gap:6px; }
 .today-gap-main { display:flex; justify-content:space-between; align-items:center; gap:12px; flex:1 1 260px; min-width:0; padding:0; background:none; border:0; font:inherit; color:inherit; text-align:left; cursor:pointer; }
 .today-gap-ok { flex-shrink:0; font-size:12px; padding:5px 10px; }
+.lg-table { font-size:13px; }
+.lg-row { display:grid; grid-template-columns:84px 1fr 86px 86px 108px; gap:8px; padding:7px 4px; border-bottom:1px solid var(--hairline); align-items:start; }
+.lg-row > span:nth-child(n+3) { text-align:right; }
+.lg-head { font-weight:700; color:var(--muted, #8A6A54); font-size:12px; }
+.lg-open { background:var(--cream); }
+@media (max-width:600px) { .lg-row { grid-template-columns:66px 1fr 78px; } .lg-row > span:nth-child(3), .lg-row > span:nth-child(4) { display:none; } }
+.st-meals { display:flex; gap:10px; flex-wrap:wrap; padding-top:6px; }
+.st-meals .check-row { margin:0; font-size:13.5px; }

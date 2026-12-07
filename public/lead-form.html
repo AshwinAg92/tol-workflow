@@ -195,6 +195,12 @@
           </div>
         </div>
 
+        <div class="q" id="pherasDateRow" style="display:none;">
+          <label class="qlabel">Musical Pheras date <span class="opt">(if it's on a different day from the Bhajan Jamming)</span></label>
+          <input id="pherasDate" type="date" />
+          <div class="opt" style="margin-top:6px;">Leave it empty if both are on the same day.</div>
+        </div>
+
         <div class="q" id="altDateRow" style="display:none;">
           <label class="qlabel">Alternative date <span class="opt">(if flexible)</span></label>
           <input id="altDate" type="date" />
@@ -254,6 +260,16 @@
     const altDateInput = document.getElementById("altDate");
     const todayStr = new Date().toISOString().slice(0, 10);
     dateInput.min = todayStr;
+    document.getElementById("pherasDate").min = todayStr;
+    // The combo has two parts that can be on different days: ask for the Pheras date too.
+    const comboDates = () => {
+      const on = document.getElementById("experience").value === "jam_pheras_both";
+      document.getElementById("pherasDateRow").style.display = on ? "block" : "none";
+      const lbl = dateInput.closest(".q").querySelector(".qlabel");
+      if (lbl) lbl.textContent = on ? "Bhajan Jamming date" : "Event Date";
+    };
+    document.getElementById("experience").addEventListener("change", comboDates);
+    setTimeout(comboDates, 800);
     altDateInput.min = todayStr;
 
     const experienceSelect = document.getElementById("experience");
@@ -446,6 +462,7 @@
         whatsappOptin: true,
         whatsappNumber: whatsappSame ? fullPhone : waFullPhone,
         altDate: document.getElementById("altDate").value || null,
+        pherasDate: experienceSelect.value === "jam_pheras_both" ? (document.getElementById("pherasDate").value || null) : null,
         isEventManager,
         managerCompany: isEventManager ? document.getElementById("managerCompany").value : null,
         managerCity: isEventManager ? document.getElementById("managerCity").value : null,

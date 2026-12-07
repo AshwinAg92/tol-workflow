@@ -7863,6 +7863,21 @@ async function openTravelShareModal(leadId) {
   const LINK = "{link}";
 
   const legsFor = () => data.legs.map((l) => ({ ...l, who: data.team.filter((t) => selected.has(t.teamId) && l.memberIds.includes(t.teamId)).map((t) => t.name) }));
+  // The stay plan, for the people being sent: where, when, rooms, meals at the hotel.
+  const stayLines = (people) => {
+    const ids = new Set(people.map((t) => t.teamId)), stays = (data.stays || []).filter((st) => st.memberIds.some((x) => ids.has(x)));
+    if (!stays.length) return [];
+    return ["🏨 *Stay plan:*", ...stays.flatMap((st) => {
+      const who = data.team.filter((t) => ids.has(t.teamId) && st.memberIds.includes(t.teamId)).map((t) => t.name), rooms = st.rooms || Math.ceil(who.length / 2);
+      const meals = String(st.meals || "").split(",").filter(Boolean).map((m) => m[0].toUpperCase() + m.slice(1));
+      return [`• ${st.city || "Stay"}${st.hotel ? ` — ${st.hotel}` : ""}${["booked", "self_arranged"].includes(st.status) ? " ✅ booked" : ""}`,
+        ...(st.checkIn ? [`   Check-in: ${wall(st.checkIn)}${st.checkOut ? ` · Check-out: ${wall(st.checkOut)}` : ""}`] : []),
+        ...(rooms ? [`   Rooms: ${rooms}${st.rooms ? "" : " (double sharing)"} for ${who.length} ${who.length === 1 ? "person" : "people"}`] : []),
+        ...(meals.length ? [`   Meals at the hotel: ${meals.join(", ")}`] : []),
+        ...(st.note ? [`   Note: ${st.note}`] : []),
+        `   Staying: ${who.join(", ")}`];
+    }), ""];
+  };
   const buildMessage = () => {
     const first = leadFirstName(lead);
     const people = data.team.filter((t) => selected.has(t.teamId));
@@ -7882,12 +7897,14 @@ async function openTravelShareModal(leadId) {
         ...(!l.bookedElsewhere && l.preferred_service ? [`   Please book: ${l.preferred_service}`] : []),
         ...(!l.bookedElsewhere && l.travel_class ? [`   Class: ${l.travel_class}`] : []),
         ...(!l.bookedElsewhere && l.food_included ? [`   Food: ${l.food_included === "included" ? "included" : "not included"}`] : []),
-        ...(l.departure_at || l.departure_time ? [`   Depart: ${[l.departure_at ? wall(l.departure_at) : "", l.departure_time ? fmtTimeHM(l.departure_time) : ""].filter(Boolean).join(", ")}`] : []),
-        ...(l.arrival_at || l.arrival_time ? [`   Arrive: ${[l.arrival_at ? wall(l.arrival_at) : "", l.arrival_time ? fmtTimeHM(l.arrival_time) : ""].filter(Boolean).join(", ")}`] : []),
+        ...(l.departure_at || l.departure_time ? [`   Departure: ${[l.departure_at ? wall(l.departure_at) : "", l.departure_time ? fmtTimeHM(l.departure_time) : ""].filter(Boolean).join(", ")}`] : []),
+        ...(l.arrival_time ? [`   Arrival: ${fmtTimeHM(l.arrival_time)}`] : []),
+        ...(l.arrival_at ? [`   Return: ${wall(l.arrival_at)}`] : []),
         `   Travelling: ${l.who.join(", ")}`,
       ]),
       "",
       ...(clientNote.trim() ? ["\ud83d\udcdd *Note:* " + clientNote.trim(), ""] : []),
+      ...stayLines(people),
       ...(includeTickets && legs.some((l) => (l.tickets || []).length) ? ["\ud83c\udfab Tickets already booked are attached in the link below.", ""] : []),
       `🪪 *ID cards + full details (secure link — stays open till the event, so you can also upload tickets / itineraries or message us there):*`,
       LINK,
@@ -7953,7 +7970,7 @@ async function openTravelShareModal(leadId) {
             ${included.length === 0 ? `<p class="small" style="color:#A6432B;">⚠ No travel entry in the Travel Calendar is linked to this event for the selected people. The message will say the plan will follow. Add it via 🧳 Travel plan first if it should go now.</p>` : included.map((l) => `
               <div class="card" style="padding:8px 12px; margin-bottom:6px; font-size:13px;">
                 <b>${esc(cap(l.mode))}</b> — ${esc(l.from_city || "?")} → ${esc(l.to_city || "?")}
-                <div class="muted small">${l.departure_at ? `Depart ${esc(wall(l.departure_at))}` : "Departure not set"}${l.arrival_at ? ` · Arrive ${esc(wall(l.arrival_at))}` : ""}</div>
+                <div class="muted small">${l.departure_at ? `Departure ${esc(wall(l.departure_at))}` : "Departure not set"}${l.arrival_at ? ` · Return ${esc(wall(l.arrival_at))}` : ""}</div>
                 <div class="small">Travelling: ${l.who.map(esc).join(", ")}</div>
                 ${(l.tickets || []).length ? `<div class="small" style="color:#2F6B3A;">\ud83c\udfab ${l.tickets.map((t) => esc(t.name)).join(", ")}</div>` : ""}
               </div>`).join("")}
@@ -8529,6 +8546,9 @@ async function openTravelPlanModal(leadId) {
         <div><label>Check-out</label><input type="date" id="stOut" value="${e(edit ? ymd(edit.arrival_at) : "")}" /></div>
       </div>
       <div class="row-2"><div><label>Status</label><select id="stStatus">${Object.entries(TRAVEL_STATUS_LABELS).map(([id, label]) => `<option value="${id}" ${(edit ? edit.status : "not_booked") === id ? "selected" : ""}>${label}</option>`).join("")}</select></div><div><label>Booking ref (optional)</label><input id="stRef" value="${e(edit ? edit.booking_ref : "")}" /></div></div>
+      <div class="row-2"><div><label>Rooms</label><input id="stRooms" type="number" min="1" inputmode="numeric" placeholder="${Math.ceil(((edit || last).members || []).length / 2) || ""} (double sharing)" value="${e(edit ? edit.rooms : "")}" /></div>
+        <div><label>Meals at the hotel</label><div class="st-meals">${["breakfast", "lunch", "dinner"].map((m) => `<label class="check-row"><input type="checkbox" class="st-meal" value="${m}" ${edit && String(edit.meals || "").split(",").includes(m) ? "checked" : ""} /> ${m[0].toUpperCase() + m.slice(1)}</label>`).join("")}</div></div></div>
+      <label>Note for the client (optional)</label><input id="stNote" maxlength="300" placeholder="e.g. Early check-in needed, rooms near each other" value="${e(edit ? edit.stay_note : "")}" />
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn-primary" id="stSave">${edit ? "Update stay" : "Save stay"}</button><button class="btn-ghost" id="nlCancel">Cancel</button></div>
     </div>`;
   }
@@ -8567,7 +8587,7 @@ async function openTravelPlanModal(leadId) {
           ${pos ? `<div style="display:flex; flex-direction:column; gap:2px; flex-shrink:0;"><div style="text-align:center; font-weight:700; color:#6B4488;">${pos.i + 1}</div><button class="btn-ghost" data-move-leg="${leg.id}" data-dir="-1" ${pos.i === 0 ? "disabled" : ""} style="padding:0 7px; font-size:13px;" title="Move earlier">▲</button><button class="btn-ghost" data-move-leg="${leg.id}" data-dir="1" ${pos.i === pos.n - 1 ? "disabled" : ""} style="padding:0 7px; font-size:13px;" title="Move later">▼</button></div>` : ""}
           <div style="flex:1;">
             <div style="font-weight:600;">${leg.mode === "stay" ? `<span class="tag" style="background:#EEE6F5; color:#6B4A8A; margin-right:6px;">🌙 Night stay</span>` : legTypeBadge(leg.display_type || leg.leg_type)}${names}</div>
-            <div class="muted small">${leg.mode === "stay" ? `${escH(leg.to_city || "City not set")}${leg.preferred_service ? " · " + escH(leg.preferred_service) : " · hotel not set"}` : `${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${route ? ` · ${route}` : ""}`}</div>
+            <div class="muted small">${leg.mode === "stay" ? `${escH(leg.to_city || "City not set")}${leg.preferred_service ? " · " + escH(leg.preferred_service) : " · hotel not set"}${leg.rooms ? ` · ${leg.rooms} room${leg.rooms > 1 ? "s" : ""}` : ""}${leg.meals ? ` · ${escH(String(leg.meals).split(",").map((m) => m[0].toUpperCase() + m.slice(1)).join(", "))} at the hotel` : ""}` : `${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${route ? ` · ${route}` : ""}`}</div>
           </div>
           <span class="tag" style="color:${statusColor}; flex-shrink:0;">${legStatusText(leg)}</span>
         </div>
@@ -8860,6 +8880,7 @@ async function openTravelPlanModal(leadId) {
         } catch (err) { alert(err.message); b.disabled = false; }
       }));
       const stSave = root.querySelector("#stSave");
+      const stayExtras = () => ({ rooms: root.querySelector("#stRooms")?.value || null, meals: [...root.querySelectorAll(".st-meal:checked")].map((c) => c.value), stayNote: root.querySelector("#stNote")?.value.trim() || null });
       if (stSave && (nextLegFrom || editingStayId)) stSave.addEventListener("click", async () => {
         if (editingStayId) {
           const v2 = (id) => root.querySelector(id).value.trim(), inD2 = root.querySelector("#stIn").value, outD2 = root.querySelector("#stOut").value;
@@ -8867,7 +8888,7 @@ async function openTravelPlanModal(leadId) {
           if (inD2 && outD2 && outD2 < inD2) return alert("Check-out is before check-in.");
           stSave.disabled = true;
           try {
-            await api(`/api/travel-legs/${editingStayId}`, { method: "PATCH", body: JSON.stringify({ fromCity: v2("#stCity"), toCity: v2("#stCity"), departureAt: inD2 || null, arrivalAt: outD2 || null, preferredService: v2("#stHotel") || null, bookingRef: v2("#stRef") || null, status: root.querySelector("#stStatus").value }) });
+            await api(`/api/travel-legs/${editingStayId}`, { method: "PATCH", body: JSON.stringify({ fromCity: v2("#stCity"), toCity: v2("#stCity"), departureAt: inD2 || null, arrivalAt: outD2 || null, preferredService: v2("#stHotel") || null, bookingRef: v2("#stRef") || null, ...stayExtras(), status: root.querySelector("#stStatus").value }) });
             editingStayId = null;
             const updated = await api(`/api/leads/${leadId}/travel-legs`); tcAllLegs = await api("/api/travel-legs").catch(() => tcAllLegs);
             legs.length = 0; legs.push(...updated); renderModal();
@@ -8881,7 +8902,7 @@ async function openTravelPlanModal(leadId) {
         if (!city) return alert("Enter the city for the stay.");
         if (inD && outD && outD < inD) return alert("Check-out is before check-in.");
         const payload = { teamIds: (last.members || []).map((m) => m.teamId), legType: ["return", "return_onward"].includes(last.leg_type) ? "return" : "going", mode: "stay", status: root.querySelector("#stStatus").value,
-          fromCity: city, toCity: city, departureAt: inD || null, arrivalAt: outD || null, preferredService: v("#stHotel") || null, bookingRef: v("#stRef") || null, groupWith: base.id, insertAfter: base.id };
+          fromCity: city, toCity: city, departureAt: inD || null, arrivalAt: outD || null, preferredService: v("#stHotel") || null, bookingRef: v("#stRef") || null, ...stayExtras(), groupWith: base.id, insertAfter: base.id };
         const draft = { id: "draft-stay", trip_order: base.trip_order != null ? Number(base.trip_order) + 0.5 : undefined, group_id: base.group_id || base.id, lead_id: leadId, mode: "stay", leg_type: payload.legType, from_city: city, to_city: city, departure_at: inD || null, arrival_at: outD || null, status: payload.status, members: last.members || [] };
         const issues = legProblems(draft, tcAssign, [...(tcAllLegs || []), { ...base, group_id: base.group_id || base.id }, draft]);
         if (issues.length && !confirm(`Please check this stay:\n\n${issues.map((x) => "• " + x).join("\n")}\n\nSave anyway?`)) return;
@@ -10287,6 +10308,46 @@ async function openWrapUpModal(leadId) {
   });
 }
 
+// ---------- Ledger: opening balance, every entry with a running balance, closing balance ----------
+function openLedgerModal(data, opts = {}) {
+  const root = document.getElementById("modalRoot"), t = data.today, y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)), fy = m >= 4 ? y : y - 1;
+  const periods = { fy: ["This financial year", `${fy}-04-01`, `${fy + 1}-03-31`], lastfy: ["Last financial year", `${fy - 1}-04-01`, `${fy}-03-31`], month: ["This month", t.slice(0, 7) + "-01", t.slice(0, 7) + "-31"], all: ["All time", "", "9999"], custom: ["Pick dates", "", ""] };
+  let pick = "fy", from = "", to = "";
+  const bal = (n) => (n > 0 ? `${inr(n)} due` : n < 0 ? `${inr(-n)} advance` : inr(0));
+  const draw = () => {
+    const [, f0, t0] = periods[pick], f = pick === "custom" ? from : f0, tt = pick === "custom" ? to || "9999" : t0;
+    const before = data.entries.filter((e) => String(e.date || "") < f), within = data.entries.filter((e) => String(e.date || "") >= f && String(e.date || "") <= tt);
+    const opening = before.length ? before[before.length - 1].balance : 0, closing = within.length ? within[within.length - 1].balance : opening;
+    const earned = within.reduce((s, e) => s + e.credit, 0), paid = within.reduce((s, e) => s + e.debit, 0);
+    root.querySelector("#lgBody").innerHTML = `
+      <div class="ev-money" style="margin-bottom:10px;"><div><span class="muted small">Opening</span><b class="mono">${bal(opening)}</b></div><div><span class="muted small">Earned − paid</span><b class="mono">${inr(earned)} − ${inr(paid)}</b></div><div><span class="muted small">Closing</span><b class="mono" style="color:${closing > 0 ? "var(--danger)" : "var(--success)"};">${bal(closing)}</b></div></div>
+      <div class="lg-table"><div class="lg-row lg-head"><span>Date</span><span>Particulars</span><span>Earned</span><span>Paid</span><span>Balance</span></div>
+        <div class="lg-row lg-open"><span>${f ? fmtDate(f) : ""}</span><span><b>Opening balance</b></span><span></span><span></span><span class="mono">${bal(opening)}</span></div>
+        ${within.map((e) => `<div class="lg-row"><span>${e.date ? fmtDate(e.date) : "—"}</span><span>${escH(e.what)}</span><span class="mono">${e.credit ? inr(e.credit) : ""}</span><span class="mono">${e.debit ? inr(e.debit) : ""}</span><span class="mono">${bal(e.balance)}</span></div>`).join("") || `<div class="lg-row"><span></span><span class="muted">Nothing in this period.</span><span></span><span></span><span></span></div>`}
+        <div class="lg-row lg-open"><span>${tt !== "9999" ? fmtDate(tt > t ? t : tt) : fmtDate(t)}</span><span><b>Closing balance</b></span><span class="mono">${inr(earned)}</span><span class="mono">${inr(paid)}</span><span class="mono"><b>${bal(closing)}</b></span></div>
+      </div>
+      <p class="muted small" style="margin:8px 0 0;">Earned = fees for events already played, approved claims and amounts owed. "Due" means ${opts.mine ? "Team TOL owes you" : "we owe the artist"}; "advance" means paid ahead.</p>`;
+  };
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:720px; max-width:96vw;">
+    <div class="modal-head"><h3>📒 Ledger — ${escH(data.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body">
+      <div class="tp-filter" style="margin-bottom:10px;"><div><label for="lgPeriod">Period</label><select id="lgPeriod">${Object.entries(periods).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+        <div id="lgDates" hidden><label>From – to</label><div class="row-2"><input type="date" id="lgFrom" max="${t}" /><input type="date" id="lgTo" max="${t}" /></div></div></div>
+      <div id="lgBody"></div>
+    </div>
+    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
+  const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); };
+  root.querySelector("#closeModal").addEventListener("click", close); root.querySelector("#lgDone").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  root.querySelector("#lgPeriod").addEventListener("change", (e) => { pick = e.target.value; root.querySelector("#lgDates").hidden = pick !== "custom"; draw(); });
+  root.querySelector("#lgFrom").addEventListener("change", (e) => { from = e.target.value; draw(); });
+  root.querySelector("#lgTo").addEventListener("change", (e) => { to = e.target.value; draw(); });
+  root.querySelector("#lgPrint").addEventListener("click", () => { const w = window.open("", "_blank"); if (!w) return; w.document.write(`<html><head><title>Ledger — ${escH(data.name)}</title><style>body{font-family:sans-serif;padding:20px}.lg-row{display:grid;grid-template-columns:90px 1fr 90px 90px 110px;gap:8px;padding:5px 0;border-bottom:1px solid #ddd;font-size:13px}.lg-head{font-weight:700}.ev-money{display:flex;gap:30px;margin-bottom:12px}.ev-money div{display:flex;flex-direction:column}.muted{color:#777}</style></head><body><h2>Ledger — ${escH(data.name)}</h2><p>Together, Out Loud · ${escH(periods[pick][0])}</p>${root.querySelector("#lgBody").innerHTML}</body></html>`); w.document.close(); w.print(); });
+  draw();
+}
+async function openArtistLedger(teamId, opts = {}) {
+  try { openLedgerModal(await api(`/api/team-pay/ledger/${encodeURIComponent(teamId)}`), opts); } catch (err) { alert(err.message); }
+}
 // ---------- Team Pay ----------
 // What each artist is owed (events already done), what's coming up, and paying any mix of it in
 // one go. Fees on events still to come can be ticked too, to pay an advance.
@@ -10423,7 +10484,7 @@ function drawTeamPayments(box, data, reload) {
     </div>
     <div class="card" style="margin-bottom:14px;">
       <div class="tp-total" style="margin:0;"><span>${shown.length} payment${shown.length === 1 ? "" : "s"}${one ? ` to ${escH(one.name)}` : ""}</span><b class="mono" style="color:var(--success);">${inr(sum(shown))}</b></div>
-      ${one ? `<div class="ev-money" style="margin-top:10px;"><div><span class="muted small">Paid in all</span><b class="mono" style="color:var(--success);">${inr(one.paidTotal)}</b></div><div><span class="muted small">${one.owedNow < 0 ? "Balance" : "Owed now"}</span><b class="mono" style="color:${one.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(one.owedNow)}</b></div><div><span class="muted small">Coming up</span><b class="mono">${inr(one.upcoming)}</b></div></div><div class="tp-entry-btns"><button class="btn-primary" id="tpfPay">💸 Pay ${escH(one.name.split(" ")[0])}</button><button class="btn-ghost" id="tpfAdv">Pay advance</button></div>`
+      ${one ? `<div class="ev-money" style="margin-top:10px;"><div><span class="muted small">Paid in all</span><b class="mono" style="color:var(--success);">${inr(one.paidTotal)}</b></div><div><span class="muted small">${one.owedNow < 0 ? "Balance" : "Owed now"}</span><b class="mono" style="color:${one.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(one.owedNow)}</b></div><div><span class="muted small">Coming up</span><b class="mono">${inr(one.upcoming)}</b></div></div><div class="tp-entry-btns"><button class="btn-primary" id="tpfPay">💸 Pay ${escH(one.name.split(" ")[0])}</button><button class="btn-ghost" id="tpfAdv">Pay advance</button><button class="btn-ghost" id="tpfLedger">📒 Ledger</button></div>`
         : Object.keys(by).length > 1 ? `<div style="margin-top:8px;">${Object.values(by).sort((x, y) => y.t - x.t).map((x) => `<button class="tp-by" data-by="${escH(x.a.id)}"><span>${escH(x.a.name)} <span class="muted small">${x.n} payment${x.n === 1 ? "" : "s"}</span></span><span class="mono">${inr(x.t)} ›</span></button>`).join("")}</div>` : ""}
     </div>
     ${shown.length ? Object.keys(months).sort((a, b) => b.localeCompare(a)).map((k) => `<div class="card" style="margin-bottom:14px;"><div class="ev-exp-group" style="margin-top:0;"><span>${monthName(k)}</span><span class="mono">${inr(sum(months[k]))}</span></div>${months[k].map((e) => teamPayEntryHtml(e, { name: !one })).join("")}</div>`).join("")
@@ -10436,6 +10497,7 @@ function drawTeamPayments(box, data, reload) {
   $("#tpfAll")?.addEventListener("click", () => { v.period = "all"; v.mode = ""; redraw(); });
   $("#tpfPay")?.addEventListener("click", () => openArtistPayModal(one, data));
   $("#tpfAdv")?.addEventListener("click", () => openAdvanceModal(data, one.id));
+  $("#tpfLedger")?.addEventListener("click", () => openArtistLedger(one.id));
   box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtist"); if (s) s.value = v.artist; redraw(); }));
   wireTeamPayEntries(box, shown, data, reload);
 }
@@ -10692,7 +10754,7 @@ function openArtistPayModal(artist, data, opts = {}) {
       <div class="modal-card" style="width:560px; max-width:96vw;">
         <div class="modal-head"><h3>Pay ${escH(artist.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body" id="tpBody">
-          <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:4px; flex-wrap:wrap;"><button class="btn-ghost" id="tpHistoryBtn" style="font-size:12.5px; padding:4px 10px;">🧾 Payment history</button><button class="btn-ghost" id="tpAddDueBtn" style="font-size:12.5px; padding:4px 10px;">+ Add amount owed</button></div>
+          <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:4px; flex-wrap:wrap;"><button class="btn-ghost" id="tpHistoryBtn" style="font-size:12.5px; padding:4px 10px;">🧾 Payment history</button><button class="btn-ghost" id="tpLedgerBtn" style="font-size:12.5px; padding:4px 10px;">📒 Ledger</button><button class="btn-ghost" id="tpAddDueBtn" style="font-size:12.5px; padding:4px 10px;">+ Add amount owed</button></div>
           <div class="card" id="tpAddDue" hidden style="padding:10px 12px; margin-bottom:10px;">
             <div class="muted small" style="margin-bottom:6px;">Anything we owe ${escH(artist.name.split(" ")[0])} that isn't a fee on a line-up — e.g. old dues from before the CRM. It's added to what's due now.</div>
             <div class="row-2">
@@ -10810,6 +10872,7 @@ function openArtistPayModal(artist, data, opts = {}) {
   // Correcting a paid amount reloads Team Pay with this artist open, so every total is redrawn.
   const reopen = () => { if (opts.onClose) return close(); teamPayOpenArtist = artist.id; root.innerHTML = ""; renderMain(); };
   q("#tpHistoryBtn").addEventListener("click", () => openArtistPaymentHistory(artist.id, (() => { let changed = false; return { onChange: () => { changed = true; }, onClose: () => (changed ? reopen() : openArtistPayModal(artist, data, opts)) }; })()));
+  q("#tpLedgerBtn").addEventListener("click", () => openArtistLedger(artist.id, { onClose: () => openArtistPayModal(artist, data, opts) }));
   q("#tpAddDueBtn").addEventListener("click", () => { q("#tpAddDue").hidden = false; q("#tpAddDueBtn").hidden = true; q("#tpDueAmt").focus(); });
   q("#tpDueCancel").addEventListener("click", () => { q("#tpAddDue").hidden = true; q("#tpAddDueBtn").hidden = false; });
   q("#tpDueSave").addEventListener("click", async (e) => {
@@ -12072,10 +12135,10 @@ function openConfirmEventModal(lead, rateHint) {
           ` : ""}
           ${isComboSecondary(lead) ? `<div class="muted small" style="background:#F3ECF8; color:#6B4488; padding:8px 10px; border-radius:6px; margin-bottom:10px;">🔗 This is one date of a combo. Its price and payments are on the main date (${fmtDate(comboMain(lead).date)}), so there's nothing to enter here.</div>` : ""}
           <div class="ce-money" style="${isComboSecondary(lead) ? "display:none;" : ""}">
-          <div class="muted small mono" style="margin-bottom:8px;">Quoted: ${lead.quote_amount ? inr(lead.quote_amount) : "—"}</div>
+          <div class="muted small mono" style="margin-bottom:8px;">Quoted: ${lead.quote_amount ? inr(lead.quote_amount) : "—"}${lead.final_amount && Number(lead.final_amount) !== Number(lead.quote_amount) ? ` · Tentative rate held: ${inr(lead.final_amount)}` : ""}</div>
           <label>Final closed rate (₹)</label>
-          <input id="ceAmount" type="number" value="${lead.quote_amount || rateHint || ""}" placeholder="e.g. 145000" />
-          ${!lead.quote_amount && rateHint ? `<div class="muted small" style="margin-top:2px;">Pre-filled from this client's last booking — change it if the rate is different this time.</div>` : ""}
+          <input id="ceAmount" type="number" value="${lead.final_amount || lead.quote_amount || rateHint || ""}" placeholder="e.g. 145000" />
+          ${!lead.final_amount && !lead.quote_amount && rateHint ? `<div class="muted small" style="margin-top:2px;">Pre-filled from this client's last booking — change it if the rate is different this time.</div>` : ""}
           <label style="margin-top:10px;">This rate is —</label>
           ${rateInclusionsCheckboxesHtml("ce", parseRateInclusions(lead.rate_inclusions))}
           <label style="margin-top:10px;">Anything else to note? (optional)</label>
@@ -15809,12 +15872,14 @@ function renderPerformerTabContent() {
       <div class="section-label">Owed to you now</div>
       <div class="card" style="margin-bottom:14px;">${owed.length ? owed.map(line).join("") : `<p class="muted small" style="margin:0;">Nothing owed right now. 🎉</p>`}</div>
       ${later.length ? `<div class="section-label">Coming up — after the events</div><div class="card" style="margin-bottom:14px;">${later.map(line).join("")}</div>` : ""}
+      ${money.ledger ? `<button class="btn-ghost" id="perfLedger" style="margin:0 0 14px;">📒 Ledger — opening and closing balance</button>` : ""}
       <div class="section-label">Payments you've received</div>
       <div class="card">${money.history.length ? money.history.map((h) => `
         <div class="perf-money-row" style="display:block;">
           <div style="display:flex; justify-content:space-between; gap:8px;"><b class="mono">${inr(h.amount)}</b><span class="muted small">${h.paidOn ? fmtDate(h.paidOn) : ""}${h.mode ? ` · ${perfEsc(h.mode)}` : ""}${h.reference ? ` · ref ${perfEsc(h.reference)}` : ""}</span></div>
           <div class="muted small">${h.covers.map((c) => { const i = itemById[c.expenseId]; return i ? perfEsc(perfMoneyLabel(i)) + (c.amount < i.amount ? ` (${inr(c.amount)} of ${inr(i.amount)})` : "") : ""; }).filter(Boolean).join("; ")}</div>
         </div>`).join("") : `<p class="muted small" style="margin:0;">No payments yet.</p>`}</div>`;
+    body.querySelector("#perfLedger")?.addEventListener("click", () => openLedgerModal({ name: "Your ledger", today: money.today || todayYmd(), entries: money.ledger }, { mine: true }));
     body.querySelectorAll(".perf-mark-rcvd").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       try { await api(`/api/my/revenue/${b.dataset.id}/received`, { method: "POST", body: JSON.stringify({ received: b.dataset.on === "1" }) }); reloadPerformer(); }

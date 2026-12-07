@@ -168,8 +168,9 @@ function autoGeneral(data) {
   const hw = [];
   if (vocals.length) hw.push("tall boom stands for vocals");
   if ((have.has("tabla") || have.has("dholak") || have.has("percussion") || have.has("cajon") || have.has("harmonium") || have.has("flute"))) hw.push("short boom/clip stands for " + join(["tabla", "dholak", "percussion", "cajon", "harmonium", "flute"].filter((x) => have.has(x)).map((x) => ({ tabla: "Tabla", dholak: "Dholak", percussion: "Percussion", cajon: "Cajon", harmonium: "Harmonium", flute: "Flute" }[x]))));
-  const gtr = data.instruments.filter((e) => e.id === "guitar_ac" || e.id === "guitar_el").length;
-  if (gtr) hw.push(`${gtr}x guitar stand${gtr > 1 ? "s" : ""}`);
+  // Always on stage, whatever the line-up: 1 keyboard stand and at least 2 guitar stands.
+  const gtr = Math.max(2, data.instruments.filter((e) => e.id === "guitar_ac" || e.id === "guitar_el").length);
+  hw.push("1x keyboard stand", `${gtr}x guitar stands`);
   if (have.has("keys")) hw.push("1x laptop stand (for keyboard/tracks operator)");
   if (hw.length) R.push({ cat: "Stage Hardware", req: hw.map((x, i) => (i === 0 ? x[0].toUpperCase() + x.slice(1) : x)).join("; ") + "." });
   const bl = [];
@@ -191,7 +192,7 @@ function autoGeneral(data) {
 function backlineByOrganizer(data) {
   const have = ids(data), L = [];
   if (have.has("drums")) L.push("Acoustic drum kit with cymbals", "Drum throne", "Drum shield (acrylic/transparent)");
-  if (have.has("keys")) L.push("Keyboard stand (if used)");
+  L.push("1x Keyboard stand", "2x Guitar stands");
   L.push("All microphones, DI boxes, stands, cables", data.monitoring === "wedge" ? "Monitors, power connections" : "Monitors, IEM system, power connections");
   return L;
 }

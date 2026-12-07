@@ -1118,6 +1118,17 @@ async function setup() {
   await pool.query("ALTER TABLE event_assignments ADD COLUMN IF NOT EXISTS travel_ok INTEGER NOT NULL DEFAULT 0");
   // The daily travel alert keeps what it listed, so the dashboard can show each one as sorted or still open.
   await pool.query("ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS items TEXT");
+  // Stay plan for the client: rooms, meals at the hotel, a note.
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS rooms INTEGER");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS meals TEXT");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS stay_note TEXT");
+  // An artist who declined isn't owed their fee: unpaid fees of declined artists are removed (once here; later ones as they decline).
+  if ((await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('declined_fees_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [new Date().toISOString()])).rows.length) {
+    const r = await pool.query(`DELETE FROM expenses e WHERE e.category = 'artist_fee' AND e.paid = 0 AND COALESCE(e.paid_amount, 0) = 0 AND e.payout_id IS NULL
+      AND EXISTS (SELECT 1 FROM event_assignments a WHERE a.lead_id = e.lead_id AND a.team_id = e.team_id AND a.status = 'declined')
+      AND NOT EXISTS (SELECT 1 FROM team_payout_items i WHERE i.expense_id = e.id)`);
+    console.log("Unpaid fees of declined artists removed: " + r.rowCount);
+  }
   // Self-arranged journeys are the artist's own, not the client's to book (once; later ones are set as they're saved).
   if ((await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('booked_by_artist_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [new Date().toISOString()])).rows.length) {
     await pool.query("UPDATE travel_legs SET booked_by = 'artist' WHERE booked_by IS NULL AND (mode = 'self' OR status = 'self_arranged')");

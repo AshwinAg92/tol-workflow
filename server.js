@@ -258,6 +258,19 @@ const cleanCancelPolicy = (x) => (x === "free" || x === "charge" || x === "none"
 const cleanCancelUntil = (x) => (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(x || "")) ? String(x) : null);
 const cleanDrums = (x) => (x === "venue_kit" || x === "v_drums" || x === "none" ? x : null);
 // Cancellation terms of a ticket we booked (saved with a new journey; edits go through PATCH).
+// An artist who declines isn't owed a fee. An unpaid one is removed (anything already paid stays, as a record).
+async function dropDeclinedFee(leadId, teamId) {
+  const r = await pool.query(`DELETE FROM expenses e WHERE e.lead_id = $1 AND e.team_id = $2 AND e.category = 'artist_fee' AND e.paid = 0 AND COALESCE(e.paid_amount, 0) = 0
+    AND e.payout_id IS NULL AND NOT EXISTS (SELECT 1 FROM team_payout_items i WHERE i.expense_id = e.id) RETURNING e.amount`, [leadId, teamId]).catch(() => ({ rows: [] }));
+  if (r.rows.length) logActivity({ user: null }, `Unpaid fee of ₹${Number(r.rows[0].amount).toLocaleString("en-IN")} removed: the artist declined`, leadId);
+}
+// Stay plan details on a night stay.
+async function saveStay(id, body) {
+  if (body.rooms === undefined && body.meals === undefined && body.stayNote === undefined) return;
+  const rooms = body.rooms === "" || body.rooms == null ? null : Math.max(1, Math.min(50, Math.round(Number(body.rooms)) || 1));
+  const meals = Array.isArray(body.meals) ? body.meals.filter((m) => ["breakfast", "lunch", "dinner"].includes(m)).join(",") || null : null;
+  await pool.query("UPDATE travel_legs SET rooms = $1, meals = $2, stay_note = $3 WHERE id = $4", [rooms, meals, cleanText(body.stayNote, 300), id]);
+}
 async function saveLegCancel(id, body) {
   if (body.cancelPolicy === undefined && body.cancelUntil === undefined && body.cancelNote === undefined) return;
   const pol = cleanCancelPolicy(body.cancelPolicy);
@@ -1577,6 +1590,8 @@ app.post("/api/leads", async (req, res) => {
   if (altDate && altDate < today) {
     return res.status(400).json({ error: "The alternative date has already passed. Please choose today's date or a future date." });
   }
+  const pherasDate = eventType === "jam_pheras_both" && req.body.pherasDate && req.body.pherasDate !== date ? String(req.body.pherasDate) : null;
+  if (pherasDate && (!isDayString(pherasDate) || pherasDate < today)) return res.status(400).json({ error: "Please pick a valid date for the Musical Pheras (today or later)." });
   // Don't accept a new enquiry for a date we're already Confirmed for, or a
   // date deliberately blocked off (e.g. a personal trip) — unless they've
   // also given a valid alternative date, matching the flexibility the form
@@ -1589,6 +1604,7 @@ app.post("/api/leads", async (req, res) => {
     const blocked = (await pool.query("SELECT 1 FROM blocked_dates WHERE $1 BETWEEN start_date AND end_date LIMIT 1", [d])).rows[0];
     return !!blocked;
   };
+  if (pherasDate && await isDateUnavailable(pherasDate)) return res.status(409).json({ error: "We're already booked on the date you chose for the Musical Pheras. Please choose a different date." });
   if (await isDateUnavailable(date)) {
     const altTaken = altDate ? await isDateUnavailable(altDate) : true;
     if (!altDate || altTaken) {
@@ -1615,6 +1631,16 @@ app.post("/api/leads", async (req, res) => {
     details || null, howHeardClean, whatsappOptin ? 1 : 0, altDate || null, whatsappNumber || null, pcs || null, isEventManager ? 1 : 0, occasionOtherClean,
   ]);
   if (nameParts) await pool.query("UPDATE leads SET first_name = $2, last_name = $3 WHERE id = $1", [id, nameParts.first || null, nameParts.last || null]);
+  if (pherasDate) {
+    // Two dates of one booking: this one is the Bhajan Jamming, a copy holds the Musical Pheras. The earlier date is the main one.
+    const pid = uuid(), group = uuid();
+    await pool.query("UPDATE leads SET event_type = 'jam', combo_group_id = $2, is_combo_primary = $3 WHERE id = $1", [id, group, date <= pherasDate ? 1 : 0]);
+    await pool.query(`INSERT INTO leads (id, name, first_name, last_name, phone, email, event_type, city, state, date, budget, stage, advance, notes, created_at, venue, occasion, guest_range, details,
+        how_heard, whatsapp_optin, whatsapp_number, pcs, is_b2b, occasion_other, combo_group_id, is_combo_primary)
+      SELECT $2, name, first_name, last_name, phone, email, 'pheras', city, state, $3, NULL, 'New', 0, notes, created_at, venue, occasion, guest_range, details,
+        how_heard, whatsapp_optin, whatsapp_number, pcs, is_b2b, occasion_other, combo_group_id, $4 FROM leads WHERE id = $1`, [id, pid, pherasDate, date <= pherasDate ? 0 : 1]);
+    if (date > pherasDate) await pool.query("UPDATE leads SET budget = NULL WHERE id = $1", [id]);
+  }
   const created = (await pool.query("SELECT * FROM leads WHERE id = $1", [id])).rows[0];
   res.status(201).json(created);
   // Date already held by another open lead? Say so in the alert + log (the lead card also shows it live).
@@ -1641,7 +1667,7 @@ app.post("/api/leads", async (req, res) => {
   pool.query(`
     INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at)
     VALUES ($1, $2, NULL, 'admin', $3)
-  `, [uuid(), `New query: ${escHtml(name)} — ${packageName(eventType)}${city ? ` in ${city}` : ""}, wants ${date}${clashNote}`, new Date().toISOString()]
+  `, [uuid(), `New query: ${escHtml(name)} — ${packageName(eventType)}${city ? ` in ${city}` : ""}, wants ${pherasDate ? `Bhajan Jamming on ${date} and Musical Pheras on ${pherasDate}` : date}${clashNote}`, new Date().toISOString()]
   ).catch((err) => console.error("Failed to create new-lead notification:", err.message));
 
   sendNewLeadEmail(created).catch((err) => console.error("New-lead email failed (not fatal):", err.message));
@@ -3087,6 +3113,7 @@ app.patch("/api/assignments/:id/mark-response", requireAuth, requireCapability("
   await pool.query("UPDATE event_assignments SET status = $1, responded_at = $2 WHERE id = $3", [
     status, status === "pending" ? null : new Date().toISOString(), a.id,
   ]);
+  if (status === "declined") await dropDeclinedFee(a.lead_id, a.team_id);
   const lead = (await pool.query("SELECT name, date FROM leads WHERE id = $1", [a.lead_id])).rows[0];
   const member = (await pool.query("SELECT name FROM team WHERE id = $1", [a.team_id])).rows[0];
   if (lead) {
@@ -3162,6 +3189,7 @@ app.post("/api/public/assignment/:token/respond", async (req, res) => {
   await pool.query("UPDATE event_assignments SET status = $1, responded_at = $2, note = $3 WHERE id = $4", [
     status, new Date().toISOString(), note !== undefined ? (note || null) : a.note, a.id,
   ]);
+  if (status === "declined") await dropDeclinedFee(a.lead_id, a.team_id);
   const lead = (await pool.query("SELECT name, date FROM leads WHERE id = $1", [a.lead_id])).rows[0];
   const member = (await pool.query("SELECT name FROM team WHERE id = $1", [a.team_id])).rows[0];
   if (lead) {
@@ -3647,6 +3675,7 @@ app.post("/api/travel-legs", requireAuth, requireCapability("assign_team"), asyn
     await pool.query(`INSERT INTO travel_leg_members (id, leg_id, team_id) VALUES ($1, $2, $3)`, [uuid(), id, teamId]);
   }
   await saveLegCancel(id, req.body);
+  await saveStay(id, req.body);
   logActivity(req, `Travel logged manually: ${label.trim()}`, linkLeadId);
   res.status(201).json({ id });
 });
@@ -3753,6 +3782,7 @@ app.post("/api/leads/:id/travel-legs", requireAuth, requireCapability("assign_te
     await pool.query(`INSERT INTO travel_leg_members (id, leg_id, team_id) VALUES ($1, $2, $3)`, [uuid(), id, teamId]);
   }
   await saveLegCancel(id, req.body);
+  await saveStay(id, req.body);
   if (req.body.groupWith) await joinLegGroup(id, req.body.groupWith);
   if (req.body.groupWith && req.body.insertAfter) { // a stay (or leg) placed right after a chosen leg instead of at the end
     const g = (await pool.query("SELECT group_id FROM travel_legs WHERE id = $1", [id])).rows[0];
@@ -3820,6 +3850,7 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
     await pool.query(`UPDATE travel_legs SET ${updates.join(", ")} WHERE id = $${values.length}`, values);
     if (req.body.status !== undefined && req.body.status !== leg.status) await pool.query("UPDATE travel_legs SET booked_auto = 0 WHERE id = $1", [req.params.id]);
   }
+  await saveStay(req.params.id, req.body);
 
   // Membership is replaced wholesale when teamIds is given, rather than
   // diffed field-by-field — simpler, and the modal always sends the full
@@ -4084,6 +4115,7 @@ app.post("/api/my/assignments/:id/respond", requireAuth, async (req, res) => {
   if (!["accepted", "declined"].includes(status)) return res.status(400).json({ error: "status must be 'accepted' or 'declined'" });
   if (a.status === "accepted" && status === "declined") return res.status(409).json({ error: ALREADY_ACCEPTED_MSG + " You can use “Request to cancel”." });
   await pool.query("UPDATE event_assignments SET status = $1, responded_at = $2 WHERE id = $3", [status, new Date().toISOString(), a.id]);
+  if (status === "declined") await dropDeclinedFee(a.lead_id, a.team_id);
 
   const lead = (await pool.query("SELECT name, date FROM leads WHERE id = $1", [a.lead_id])).rows[0];
   const member = (await pool.query("SELECT name FROM team WHERE id = $1", [a.team_id])).rows[0];
@@ -4130,6 +4162,7 @@ app.post("/api/assignments/:id/resolve-cancel", requireAuth, requireCapability("
   const { approve } = req.body;
   const newStatus = approve ? "declined" : "accepted";
   await pool.query("UPDATE event_assignments SET status = $1, cancel_reason = NULL WHERE id = $2", [newStatus, a.id]);
+  if (newStatus === "declined") await dropDeclinedFee(a.lead_id, a.team_id);
 
   const lead = (await pool.query("SELECT name, date FROM leads WHERE id = $1", [a.lead_id])).rows[0];
   if (lead) {
@@ -5833,7 +5866,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
                 FROM event_assignments JOIN team ON team.id = event_assignments.team_id
                 WHERE event_assignments.lead_id = ANY($1) ORDER BY team.name ASC, (event_assignments.status = 'declined') ASC`, [combo]),
     pool.query("SELECT id, name, description, phone, musician_id FROM temp_artists WHERE lead_id = ANY($1) AND migrated_assignment_id IS NULL", [combo]),
-    pool.query("SELECT id, lead_id, booked_by, mode, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
+    pool.query("SELECT id, lead_id, booked_by, mode, status, rooms, meals, stay_note, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
     pool.query("SELECT token, team_ids, created_at, expires_at, revoked FROM travel_shares WHERE lead_id = ANY($1) ORDER BY created_at DESC", [combo]),
   ]);
   const assigned = { rows: [...new Map(assignedAll.rows.map((r) => [r.team_id, r])).values()] }; // one row a person (accepted wins over declined)
@@ -5860,6 +5893,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
       })),
     ],
     tempArtists: temps.rows.filter((t) => !t.musician_id).map((t) => t.name),
+    stays: legs.rows.filter((l) => l.mode === "stay" && combo.includes(l.lead_id)).map((l) => ({ id: l.id, city: l.to_city || l.from_city, hotel: l.preferred_service, checkIn: l.departure_at, checkOut: l.arrival_at, status: l.status, rooms: l.rooms, meals: l.meals, note: l.stay_note, memberIds: members.rows.filter((m) => m.leg_id === l.id).map((m) => m.team_id) })),
     legs: orderLegs(legs.rows.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, bookedElsewhere: !combo.includes(l.lead_id) || ["other", "tol", "artist"].includes(l.booked_by), bookedByTol: l.booked_by === "tol" && combo.includes(l.lead_id), memberIds: members.rows.filter((m) => m.leg_id === l.id).map((m) => m.team_id), tickets: ticketRows.filter((t) => t.travel_leg_id === l.id).map((t) => ({ id: t.id, name: t.original_name })) })),
     shares: shares.rows.map((s) => ({ token: s.token, teamIds: JSON.parse(s.team_ids || "[]"), createdAt: s.created_at, expiresAt: s.expires_at, revoked: !!s.revoked })),
     clientUnread: Number((await pool.query("SELECT (SELECT COUNT(*) FROM travel_share_messages WHERE lead_id = ANY($1) AND sender = 'client' AND read_by_team = 0) + (SELECT COUNT(*) FROM travel_share_files WHERE lead_id = ANY($1) AND read_by_team = 0) AS n", [combo])).rows[0].n),
@@ -6348,7 +6382,7 @@ app.get("/event/:token", async (req, res) => {
       <div style="margin-top:10px;white-space:pre-wrap">${escHtml(stageIntro)}</div>
       <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>` : ""}
     ${parts ? `<h2>Team travelling (${parts.people})</h2>${parts.idCards}` : ""}
-    ${parts || tStat.legs.length ? `<h2 id="travelplan">Travel plan</h2>${(parts && parts.legCards) || planHtml(tStat) || `<div class="c m">Travel plan will be shared shortly.</div>`}<div style="margin:4px 0 0"><a href="#whoarranges">↑ Back to who arranges what</a></div>` : ""}
+    ${parts || tStat.legs.length ? `<h2 id="travelplan">Travel plan</h2>${(parts && parts.legCards) || planHtml(tStat) || `<div class="c m">Travel plan will be shared shortly.</div>`}${(parts && parts.stayCards) || (tStat.stays.length ? stayPlanHtml(tStat.stays) : "") ? `<h2>Stay plan</h2>${(parts && parts.stayCards) || stayPlanHtml(tStat.stays)}` : ""}<div style="margin:4px 0 0"><a href="#whoarranges">↑ Back to who arranges what</a></div>` : ""}
     ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Messages &amp; files", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
 <script>
 (function(){
@@ -7165,6 +7199,42 @@ async function buildArtistPortal(p) {
     ratingsDue: await ratingsDueFor(p.member.id), myRatings: await myRatingSummary(p.member.id) };
 }
 
+// An artist's ledger: what they earned (a fee once its event is played, a claim or amount owed when it's approved) and
+// what we paid (each payment, advances included, and anything marked paid by hand), oldest first. Balance = earned − paid:
+// above zero we owe them, below zero they hold an advance.
+async function artistLedger(teamId) {
+  const today = todayIST();
+  const items = (await pool.query(`SELECT e.id, e.category, e.head, e.notes, e.amount, e.paid, e.paid_amount, e.payment_date, e.payment_mode, e.created_at,
+      l.id AS lead_id, l.date, l.venue, l.city, l.stage
+    FROM expenses e LEFT JOIN leads l ON l.id = e.lead_id
+    WHERE e.team_id = $1 AND e.approved = 1 AND e.category IN ('artist_fee', 'reimbursement') AND e.withheld_by IS NULL
+      AND (l.id IS NULL OR l.stage <> 'Cancelled' OR e.paid = 1 OR COALESCE(e.paid_amount, 0) > 0)`, [teamId])).rows;
+  const payouts = (await pool.query(`SELECT p.id, p.amount, p.paid_on, p.mode, p.reference, p.extra_total, p.created_at,
+      COALESCE((SELECT json_agg(json_build_object('e', i.expense_id, 'a', i.amount)) FROM team_payout_items i WHERE i.payout_id = p.id), '[]') AS covers
+    FROM team_payouts p WHERE p.team_id = $1`, [teamId])).rows;
+  const label = (r) => r.category === "artist_fee" ? `Fee · ${r.lead_id ? placeOf(r) : "event"}` : /^Amount owed/.test(r.head || "") ? `Amount owed${r.notes ? ` · ${r.notes}` : ""}` : `Reimbursement${r.notes ? ` · ${r.notes}` : ""}${r.lead_id ? ` (${placeOf(r)})` : ""}`;
+  const out = [], through = {};
+  for (const p of payouts) {
+    const covers = (p.covers || []).map((c) => ({ id: c.e, amount: Number(c.a) }));
+    covers.forEach((c) => { through[c.id] = (through[c.id] || 0) + c.amount; });
+    const what = covers.map((c) => items.find((r) => r.id === c.id)).filter(Boolean).map((r) => (r.lead_id ? placeOf(r) : r.category === "artist_fee" ? "fee" : "claim"));
+    out.push({ date: p.paid_on, what: `Payment${p.mode ? ` · ${p.mode}` : ""}${p.reference ? ` · ref ${p.reference}` : ""}${what.length ? ` — for ${[...new Set(what)].slice(0, 3).join("; ")}` : Number(p.extra_total) > 0 ? " — advance" : ""}`, credit: 0, debit: Number(p.amount), order: 1, at: p.created_at });
+  }
+  for (const r of items) {
+    const amount = Number(r.amount), due = r.category !== "artist_fee" || !r.date || r.date < today || r.stage === "Completed";
+    if (due) out.push({ date: (r.category === "artist_fee" && r.date) || String(r.created_at || "").slice(0, 10) || r.date, what: label(r), credit: amount, debit: 0, order: 0, at: r.created_at });
+    const paid = r.paid ? amount : Math.min(amount, Number(r.paid_amount || 0)), hand = paid - (through[r.id] || 0);
+    if (hand > 0) out.push({ date: r.payment_date || r.date || String(r.created_at || "").slice(0, 10), what: `Paid${r.payment_mode ? ` · ${r.payment_mode}` : ""} — ${label(r)}`, credit: 0, debit: hand, order: 1, at: r.created_at });
+  }
+  out.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || a.order - b.order || String(a.at || "").localeCompare(String(b.at || "")));
+  let bal = 0;
+  return out.map(({ order, at, ...e }) => ({ ...e, balance: (bal += e.credit - e.debit) }));
+}
+app.get("/api/team-pay/ledger/:teamId", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const m = (await pool.query("SELECT name FROM team WHERE id = $1", [req.params.teamId])).rows[0];
+  if (!m) return res.status(404).json({ error: "Artist not found" });
+  res.json({ name: m.name, today: todayIST(), entries: await artistLedger(req.params.teamId) });
+});
 // An artist's money with us: what's owed now, coming up and received (part payments counted), each item,
 // and every payment we've made with what it covered. Places only — never a client's name.
 async function artistMoney(teamId) {
@@ -7191,7 +7261,7 @@ async function artistMoney(teamId) {
   const byHand = items.filter((i) => i.paid && !covered.has(i.id)).map((i) => ({ id: "hand-" + i.id, amount: i.amount, paidOn: i.paymentDate, mode: i.mode, reference: null, covers: [{ expenseId: i.id, amount: i.amount }], byHand: true }));
   const history = [...payouts, ...byHand].sort((a, b) => String(b.paidOn || "").localeCompare(String(a.paidOn || "")));
   return {
-    items, history, advance,
+    items, history, advance, ledger: await artistLedger(teamId), today,
     owedNow: items.filter((i) => i.due).reduce((s, i) => s + i.left, 0) - advance,
     upcoming: items.filter((i) => !i.due).reduce((s, i) => s + i.left, 0),
     received: items.reduce((s, i) => s + i.paidAmount, 0) + advance,
@@ -7411,12 +7481,12 @@ app.get("/me/:token", (req, res) => {
 const TICKET_MODES = new Set(["flight", "train", "bus"]);
 async function travelStatusFor(leadId) {
   const combo = await comboLeadIds(leadId);
-  const all = (await pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, departure_time, arrival_time, preferred_service, travel_class, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [combo])).rows;
+  const all = (await pool.query("SELECT id, lead_id, leg_type, rooms, meals, stay_note, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, departure_time, arrival_time, preferred_service, travel_class, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)", [combo])).rows;
   const mem = all.length ? (await pool.query("SELECT leg_id, team_id, booked FROM travel_leg_members WHERE leg_id = ANY($1)", [all.map((l) => l.id)])).rows : [];
   const leads = (await pool.query("SELECT id, city, stage FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled'", [combo])).rows;
   const crew = (await pool.query("SELECT DISTINCT t.id, t.base_city FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined'", [leads.map((l) => l.id)])).rows;
   const norm = (c) => String(c || "").trim().toLowerCase(), done = (l) => ["booked", "self_arranged"].includes(l.status);
-  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, departure_time: l.departure_time || String(l.departure_at || "").slice(11, 16) || null, arrival_time: l.arrival_time || String(l.arrival_at || "").slice(11, 16) || null, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length, got: mem.filter((m) => m.leg_id === l.id && m.booked).length }));
+  const legs = orderLegs(all.filter((l) => l.mode !== "stay")).map((l) => ({ ...l, return_at: l.mode !== "stay" && String(l.arrival_at || "").length >= 10 && !String(l.leg_type || "").startsWith("return") ? String(l.arrival_at).slice(0, 10) : null, departure_time: l.departure_time || String(l.departure_at || "").slice(11, 16) || null, arrival_time: l.arrival_time || String(l.arrival_at || "").slice(11, 16) || null, theirs: combo.includes(l.lead_id) && l.booked_by !== "other" && l.booked_by !== "tol", byTol: combo.includes(l.lead_id) && l.booked_by === "tol", done: done(l), people: mem.filter((m) => m.leg_id === l.id).length, got: mem.filter((m) => m.leg_id === l.id && m.booked).length }));
   const own = legs.filter((l) => TICKET_MODES.has(l.mode) && combo.includes(l.lead_id) && !["other", "artist"].includes(l.booked_by));
   const trips = {};
   legs.forEach((l) => mem.filter((m) => m.leg_id === l.id).forEach((m) => (trips[m.team_id] = (trips[m.team_id] || 0) + (l.arrival_at && String(l.arrival_at).slice(0, 10) > String(l.departure_at || "").slice(0, 10) && !l.group_id ? 2 : 1))));
@@ -7424,7 +7494,8 @@ async function travelStatusFor(leadId) {
   const waiting = crew.filter((c) => !local(c) && (trips[c.id] || 0) < 2).length;
   const stays = all.filter((l) => l.mode === "stay" && combo.includes(l.lead_id) && leads.some((x) => norm(x.city) && (norm(l.to_city || l.from_city).includes(norm(x.city)) || norm(x.city).includes(norm(l.to_city || l.from_city) || "\u0000"))));
   const b = own.filter((l) => l.done).length;
-  return { legs, tickets: own.length, booked: b, all: own.length > 0 && b === own.length && waiting === 0, waiting, stayBooked: stays.length > 0 && stays.every(done), stay: stays[0] ? stays[0].preferred_service || "" : "" };
+  const stayList = all.filter((l) => l.mode === "stay" && combo.includes(l.lead_id)).sort((x, y) => String(x.departure_at || "").localeCompare(String(y.departure_at || ""))).map((l) => ({ ...l, people: mem.filter((m) => m.leg_id === l.id).length, done: done(l) }));
+  return { stays: stayList, legs, tickets: own.length, booked: b, all: own.length > 0 && b === own.length && waiting === 0, waiting, stayBooked: stays.length > 0 && stays.every(done), stay: stays[0] ? stays[0].preferred_service || "" : "" };
 }
 const journeys = (n) => `${n} journey${n === 1 ? "" : "s"}`;
 // One line for the client, or "" when there's nothing in the schedule yet.
@@ -7480,9 +7551,26 @@ app.get("/api/leads/:id/travel-status", requireAuth, requireAdmin, async (req, r
 // The schedule as the client sees it: routes, dates, times and whether each is booked. No names, IDs, PNRs or tickets —
 // those go only through the travel details we choose to send.
 const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")} — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</b><span style="white-space:nowrap;color:${l.done ? "#1C7A80" : "#A6432B"}"><b>${l.done ? "✓ Booked" : l.got ? `${l.got} of ${l.people} booked` : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b></span></div>
-  ${l.departure_at || l.departure_time ? `<div class="m">Depart: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : `<div class="m">Date to be confirmed</div>`}${l.arrival_time ? `<div class="m">Arrive: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}
+  ${l.departure_at || l.departure_time ? `<div class="m">Departure: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : `<div class="m">Date to be confirmed</div>`}${l.arrival_time ? `<div class="m">Arrival: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}
+  ${l.return_at ? `<div class="m">Return: ${escHtml(fmtWall(l.return_at))}</div>` : ""}
   ${l.preferred_service && l.theirs && !l.done ? `<div class="m">Please book: <b>${escHtml(l.preferred_service)}</b>${l.travel_class ? " · " + escHtml(l.travel_class) : ""}</div>` : ""}
   <div class="m">${l.people ? `${l.people} ${l.people === 1 ? "person" : "people"}` : "Travellers to be confirmed"}${!l.theirs ? ` · ${l.byTol ? "booked by Team Together, Out Loud" : "arranged separately, no need to book"}` : ""}</div></div>`).join("");
+// The stay plan as the client sees it: where, when, rooms, meals at the hotel. Names only on the travel-details link.
+const MEAL_NAMES = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner" };
+const mealsText = (m) => { const l = String(m || "").split(",").filter((x) => MEAL_NAMES[x]).map((x) => MEAL_NAMES[x]); return l.length ? l.join(", ") : ""; };
+const nightsOf = (a, b) => { const x = Date.parse(String(a || "").slice(0, 10)), y = Date.parse(String(b || "").slice(0, 10)); return x && y && y > x ? Math.round((y - x) / 864e5) : 0; };
+function stayPlanHtml(stays, namesOf) {
+  return stays.map((l) => {
+    const n = nightsOf(l.departure_at, l.arrival_at), names = namesOf ? namesOf(l) : null, people = names ? names.length : l.people;
+    const rooms = l.rooms || (people ? Math.ceil(people / 2) : 0), done = ["booked", "self_arranged"].includes(l.status);
+    return `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>🏨 ${escHtml(l.to_city || l.from_city || "Stay")}${l.preferred_service ? ` — ${escHtml(l.preferred_service)}` : ""}</b><span style="white-space:nowrap;color:${done ? "#1C7A80" : "#A6432B"}"><b>${done ? "✓ Booked" : "To be booked"}</b></span></div>
+      ${l.departure_at ? `<div class="m">Check-in: ${escHtml(fmtWall(String(l.departure_at).slice(0, 10)))}${l.arrival_at ? ` · Check-out: ${escHtml(fmtWall(String(l.arrival_at).slice(0, 10)))}` : ""}${n ? ` (${n} night${n > 1 ? "s" : ""})` : ""}</div>` : `<div class="m">Dates to be confirmed</div>`}
+      ${rooms ? `<div class="m">Rooms: <b>${rooms}</b>${l.rooms ? "" : " (double sharing)"}${people ? ` for ${people} ${people === 1 ? "person" : "people"}` : ""}</div>` : ""}
+      ${mealsText(l.meals) ? `<div class="m">Meals at the hotel: <b>${escHtml(mealsText(l.meals))}</b></div>` : ""}
+      ${l.stay_note ? `<div class="m">Note: ${escHtml(l.stay_note)}</div>` : ""}
+      ${names && names.length ? `<div style="margin-top:6px">Staying: ${names.map(escHtml).join(", ")}</div>` : ""}</div>`;
+  }).join("");
+}
 async function tripPartsHtml(s) {
   const tok = encodeURIComponent(s.token);
   const allIds = JSON.parse(s.team_ids || "[]");
@@ -7502,7 +7590,7 @@ async function tripPartsHtml(s) {
     return `<div class="c"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")}</b> — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}${["booked", "self_arranged"].includes(l.status) ? ` <b style="color:#1C7A80">✓ Booked</b>` : ""}
       ${notYours(l) && !["booked", "self_arranged"].includes(l.status) ? `<div class="m" style="color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : ""}
       ${!notYours(l) && l.preferred_service ? `<div class="m">${["booked", "self_arranged"].includes(l.status) ? "Booked" : "Please book"}: <b>${escHtml(l.preferred_service)}</b></div>` : ""}${!notYours(l) && l.travel_class ? `<div class="m">Class: ${escHtml(l.travel_class)}</div>` : ""}${notYours(l) ? "" : l.food_included === "included" ? `<div class="m">Food: included</div>` : l.food_included === "not_included" ? `<div class="m">Food: not included</div>` : ""}
-      ${l.departure_at || l.departure_time ? `<div class="m">Depart: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : ""}${l.arrival_time ? `<div class="m">Arrive: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}${l.arrival_at ? `<div class="m">Return: ${escHtml(fmtWall(String(l.arrival_at).slice(0, 10)))}</div>` : ""}
+      ${l.departure_at || l.departure_time ? `<div class="m">Departure: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : ""}${l.arrival_time ? `<div class="m">Arrival: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}${l.arrival_at ? `<div class="m">Return: ${escHtml(fmtWall(String(l.arrival_at).slice(0, 10)))}</div>` : ""}
       <div style="margin-top:6px">Travelling: ${who.map(escHtml).join(", ")}</div>${!["booked", "self_arranged"].includes(l.status) && members.rows.some((m) => m.leg_id === l.id && m.booked) ? `<div class="m">${(() => { const on = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)), list = (b) => on.filter((m) => !!m.booked === b).map((m) => escHtml(m.name)).join(", "); return [list(true) ? `✓ Booked: ${list(true)}` : "", list(false) ? `Still to be booked: <b>${list(false)}</b>` : ""].filter(Boolean).join("<br>"); })()}</div>` : ""}
       ${ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("")}</div>`;
   }).join("");
@@ -7511,7 +7599,9 @@ async function tripPartsHtml(s) {
         const url = `/trip/${tok}/id/${d.id}`;
         return `<div style="margin-top:8px"><span class="m">${escHtml(d.label || d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="ID">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open / download</a></div>`;
       }).join("")}</div>`).join("");
-  return { idCards, legCards, people: trav.team.length + trav.guests.length, hubLegs: legs.rows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))) };
+  const stayRows = (await pool.query("SELECT * FROM travel_legs WHERE lead_id = ANY($1) AND mode = 'stay' ORDER BY departure_at ASC NULLS LAST", [combo])).rows;
+  const stayCards = stayPlanHtml(stayRows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))), (l) => members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name));
+  return { stayCards, idCards, legCards, people: trav.team.length + trav.guests.length, hubLegs: legs.rows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))) };
 }
 
 app.get("/trip/:token", async (req, res) => {
@@ -7532,7 +7622,7 @@ app.get("/trip/:token", async (req, res) => {
     <div class="m" style="margin-top:6px">Shared by Together, Out Loud for booking tickets. This link stays open until the event date (${escHtml(new Date(s.expires_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }))}) — use it any time to send us your itinerary, tickets or questions.</div>
     ${s.note ? `<div class="c" style="margin-top:12px;border-left:4px solid #C1602B"><b>Note from Together, Out Loud</b><div style="margin-top:4px;white-space:pre-wrap">${escHtml(s.note)}</div></div>` : ""}
     <h2>Team travelling (${parts.people})</h2>${parts.idCards}
-    <h2>Travel plan</h2>${parts.legCards || `<div class="c m">Travel plan will be shared shortly.</div>`}
+    <h2>Travel plan</h2>${parts.legCards || `<div class="c m">Travel plan will be shared shortly.</div>`}${parts.stayCards ? `<h2>Stay plan</h2>${parts.stayCards}` : ""}
     ${clientHubHtml(req.params.token, parts.hubLegs)}`, ogHead));
 });
 app.get("/trip/:token/ticket/:docId", async (req, res) => {
