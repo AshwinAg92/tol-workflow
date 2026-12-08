@@ -6909,45 +6909,42 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 const isLocalEvent = m.base_city && lead.city && m.base_city.trim().toLowerCase() === lead.city.trim().toLowerCase();
                 const rateOnDate = feeRateOn(m, lead.date); // the rate that applies on the event's date (revisions respected)
                 const suggestedFee = isLocalEvent ? rateOnDate.local : rateOnDate.out;
+                // The fee stays out of sight: it opens with ✏️ Fee, or by itself for someone just ticked.
+                const isFounder = ((teamPayData && teamPayData.founders) || []).includes(m.id);
+                const feeOpen = teamListMemo.leadId === leadId && teamListMemo.feeOpen === m.id;
+                const feeLocked = !!(existingFee && (existingFee.paid || Number(existingFee.paid_amount) > 0));
                 return `
-                  <div class="card team-pick-row" data-search="${String([m.name, m.role, m.instruments, m.base_city, m.phone].filter(Boolean).join(" ")).toLowerCase().replace(/"/g, "")}" style="margin-bottom:6px; padding:8px 12px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                      <label style="display:flex; align-items:center; gap:8px; flex:1; min-width:0; cursor:pointer;">
-                        <input type="checkbox" class="assign-team-checkbox" data-team-id="${m.id}" ${(a || m.id === autoCheckTeamId) ? "checked" : ""} style="flex-shrink:0;" />
-                        <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13.5px;">
-                          <span style="font-weight:600;">${m.name}</span>${m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : ""}
+                  <div class="team-pick-row tp-row${a ? " on" : ""}" data-search="${String([m.name, m.role, m.instruments, m.base_city, m.phone].filter(Boolean).join(" ")).toLowerCase().replace(/"/g, "")}">
+                    <div class="tp-row-main">
+                      <label class="tp-row-who">
+                        <input type="checkbox" class="assign-team-checkbox" data-team-id="${m.id}" ${(a || m.id === autoCheckTeamId) ? "checked" : ""} />
+                        <span class="tp-row-name">
+                          <b>${m.name}</b>${m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : ""}
                           <span class="muted">${m.instruments || m.role ? ` · ${m.instruments || m.role}` : ""}${m.base_city ? ` · 📍 ${m.base_city}` : ""}</span>
                           ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : ""}
                         </span>
                       </label>
-                      ${isAdmin
-                        ? `<div style="flex-shrink:0; text-align:right;">
-                            <input type="number" class="member-fee-input" data-team-id="${m.id}" placeholder="Fee ₹" value="${existingFee ? existingFee.amount : (suggestedFee || "")}" style="width:88px; font-size:12.5px; padding:4px 6px;" ${existingFee && (existingFee.paid || Number(existingFee.paid_amount) > 0) ? `disabled title="Already paid (in part or full) — correct it in Team Pay"` : ""} />
-                            ${existingFee ? `
-                              <div class="muted small" style="margin-top:3px;">${existingFee.paid ? `Paid${existingFee.payment_mode ? ` · ${existingFee.payment_mode}` : ""}` : Number(existingFee.paid_amount) > 0 ? `${inr(existingFee.paid_amount)} paid so far` : "Not paid yet"}</div>
-                              ${existingFee.paid ? "" : `<button class="btn-ghost open-team-pay-btn" data-team-id="${m.id}" style="margin-top:2px; font-size:11px; padding:2px 7px;">Pay in Team Pay</button>`}
-                            ` : ""}
-                          </div>`
-                        : (CURRENT_USER?.teamId === m.id && existingFee ? `<span class="muted small" style="flex-shrink:0; white-space:nowrap;">Your fee: ${inr(existingFee.amount)}${existingFee.paid ? " · Paid" : " · Pending"}</span>` : "")}
-                    </div>
-                    ${a ? `
-                      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px; padding-top:6px; border-top:1px solid #EFE9DC;">
-                        <select class="mark-response-select" data-assignment-id="${a.id}" style="font-size:12px; padding:3px 6px; color:${statusColor[a.status]};">
-                          <option value="pending" ${a.status === "pending" ? "selected" : ""}>Pending response</option>
+                      ${a ? `<span class="tp-row-acts">
+                        <select class="mark-response-select tp-status" data-assignment-id="${a.id}" style="color:${statusColor[a.status]};" aria-label="Response from ${m.name}">
+                          <option value="pending" ${a.status === "pending" ? "selected" : ""}>Pending</option>
                           <option value="accepted" ${a.status === "accepted" ? "selected" : ""}>Accepted</option>
                           <option value="declined" ${a.status === "declined" ? "selected" : ""}>Declined</option>
                         </select>
-                        ${waDigits ? (isManager ? `
-                          <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; cursor:pointer;">
-                            <input type="checkbox" class="include-client-contact-checkbox" data-team-id="${m.id}" />
-                            Include client contact
-                          </label>
-                          <button class="btn-ghost manager-wa-btn" data-team-id="${m.id}" style="font-size:11.5px; padding:3px 8px;">💬 WhatsApp</button>
-                        ` : `<a class="btn-ghost" href="https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}" style="font-size:11.5px; padding:3px 8px;">💬 WhatsApp</a>`) : ""}
-                        <button class="btn-ghost copy-confirm-link-btn" data-confirm-link="${confirmLink}" style="font-size:11.5px; padding:3px 8px;">🔗 Copy link</button>
-                      </div>
-                      ${a.note ? `<div class="muted small" style="margin-top:6px;">📝 ${a.note}</div>` : ""}
-                    ` : ""}
+                        ${waDigits ? (isManager
+                          ? `<button class="btn-ghost tp-ic manager-wa-btn" data-team-id="${m.id}" title="WhatsApp ${m.name}">💬</button>`
+                          : `<a class="btn-ghost tp-ic" href="https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}" title="WhatsApp ${m.name}">💬</a>`) : ""}
+                        <button class="btn-ghost tp-ic copy-confirm-link-btn" data-confirm-link="${confirmLink}" title="Copy ${m.name.split(" ")[0]}'s link">🔗</button>
+                        ${isAdmin && !isFounder ? `<button class="btn-ghost tp-ic tp-fee-toggle" data-team-id="${m.id}" title="Fee for this event">✏️ Fee</button>` : ""}
+                      </span>` : ""}
+                    </div>
+                    ${a && waDigits && isManager ? `<label class="tp-row-extra small"><input type="checkbox" class="include-client-contact-checkbox" data-team-id="${m.id}" /> Include client contact in the WhatsApp</label>` : ""}
+                    ${isAdmin && !isFounder ? `<div class="tp-fee-edit" data-team-id="${m.id}" ${a && feeOpen ? "" : "hidden"}>
+                      <span class="small">Fee for this event ₹</span>
+                      <input type="number" min="0" inputmode="numeric" class="member-fee-input" data-team-id="${m.id}" placeholder="Fee" value="${existingFee ? existingFee.amount : (suggestedFee || "")}" ${feeLocked ? "disabled" : ""} />
+                      ${feeLocked ? `<span class="muted small">Already paid — change it in Team Pay.</span>` : a ? `<button class="btn-primary tp-fee-save" data-team-id="${m.id}">Save</button>${!existingFee ? `<span class="muted small">Not set yet${suggestedFee ? ` · usual rate ${inr(suggestedFee)}` : ""}</span>` : ""}` : ""}
+                    </div>` : ""}
+                    ${!isAdmin && CURRENT_USER?.teamId === m.id && existingFee ? `<div class="muted small tp-row-extra">Your fee: ${inr(existingFee.amount)}${existingFee.paid ? " · Paid" : " · Pending"}</div>` : ""}
+                    ${a && a.note ? `<div class="muted small tp-row-extra">📝 ${a.note}</div>` : ""}
                   </div>
                 `;
               }).join("")}
@@ -6955,7 +6952,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           `;
           })()}
           <p class="muted small" style="margin-top:4px;">Not every artist uses their own login — use the status dropdown to record their response yourself.</p>
-          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Enter a fee next to any artist above. It then shows in Money, under Team payments.</p>` : ""}
+          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Tap ✏️ Fee next to an artist to set or change their fee for this event. Payments are in Team Pay.</p>` : ""}
           <button class="btn-ghost full" id="addMemberInlineBtn" style="margin-top:10px;">+ Add a new person to the team list</button>
 
           ${isAdmin ? `
@@ -7373,6 +7370,29 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   root.querySelector("#assignOpenTravelBtn")?.addEventListener("click", () => openTravelPlanModal(leadId));
   // Team tab's "Pay" next to a fee, and the Money tab's Team payments: pay without leaving the event.
   root.querySelectorAll(".open-team-pay-btn").forEach((b) => b.addEventListener("click", () => payArtistForEvent(b.dataset.teamId, leadId, "team")));
+  if (teamListMemo.feeOpen) teamListMemo = { ...teamListMemo, feeOpen: null }; // opened once, for the person just ticked
+  // ✏️ Fee: show or hide one artist's fee for this event; Save stores it straight away.
+  root.querySelectorAll(".tp-fee-toggle").forEach((b) => b.addEventListener("click", (e) => {
+    e.preventDefault();
+    const box = root.querySelector(`.tp-fee-edit[data-team-id="${b.dataset.teamId}"]`);
+    box.hidden = !box.hidden;
+    if (!box.hidden) box.querySelector(".member-fee-input")?.focus();
+  }));
+  root.querySelectorAll(".tp-fee-save").forEach((b) => b.addEventListener("click", async (e) => {
+    e.preventDefault();
+    const teamId = b.dataset.teamId, existing = feeExpenseByTeamId[teamId];
+    const v = Math.round(Number(root.querySelector(`.member-fee-input[data-team-id="${teamId}"]`).value || 0));
+    if (v < 0) return alert("Enter the fee in rupees.");
+    if (existing && !v && !confirm("Remove this artist's fee for this event?")) return;
+    b.disabled = true;
+    try {
+      if (existing && !v) await api(`/api/expenses/${existing.id}`, { method: "DELETE" });
+      else if (existing && v !== Number(existing.amount)) await api(`/api/expenses/${existing.id}`, { method: "PATCH", body: JSON.stringify({ amount: v }) });
+      else if (!existing && v) await api("/api/expenses", { method: "POST", body: JSON.stringify({ head: `Artist fee — ${TEAM.find((m) => m.id === teamId)?.name || ""}`, amount: v, leadId, teamId, paid: false }) });
+      teamListMemo = { ...teamListMemo, leadId, open: true, feeOpen: null };
+      await openAssignTeamModal(leadId);
+    } catch (err) { b.disabled = false; alert(err.message); }
+  }));
   root.querySelectorAll(".ev-pay-artist").forEach((b) => b.addEventListener("click", () => payArtistForEvent(b.dataset.teamId, leadId, "money")));
   root.querySelector("#evOpenTeamPay")?.addEventListener("click", () => { root.innerHTML = ""; openTeamPayFor(null); });
   root.querySelector("#evBonus")?.addEventListener("click", () => openBonusModal(teamPayData, { leadId, lineup: assignments.filter((x) => x.status !== "declined").map((x) => x.team_id), onDone: () => { teamWindowState = { leadId, tab: "money" }; openAssignTeamModal(leadId); } }));
@@ -7396,7 +7416,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             await api("/api/expenses", { method: "POST", body: JSON.stringify({ head: `Artist fee \u2014 ${member?.name || ""}`, amount: v, leadId, teamId, paid: false }) });
           }
         }
-        teamListMemo = { ...teamListMemo, leadId, open: true };
+        teamListMemo = { ...teamListMemo, leadId, open: true, feeOpen: isAdmin ? teamId : null }; // their fee opens, to check or change
         await refreshLeads();
         await openAssignTeamModal(leadId);
         await offerTravelFor(leadId, [teamId]);
