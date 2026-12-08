@@ -10373,13 +10373,13 @@ function openLedgerModal(data, opts = {}) {
   const amt = (n) => (n ? Number(n).toLocaleString("en-IN") : "");
   const bal = (n) => (n ? `${Math.abs(n).toLocaleString("en-IN")} ${n > 0 ? "Cr" : "Dr"}` : "0");
   const balWords = (n) => (n > 0 ? `${inr(n)} payable to ${opts.mine ? "you" : "the artist"}` : n < 0 ? `${inr(-n)} paid in advance` : "Nothing due either way");
-  let printable = "";
+  let printable = "", pdfData = null;
   const draw = () => {
     const [label, f0, t0] = periods[pick], f = pick === "custom" ? from : f0, tt = pick === "custom" ? to || t : t0 === "9999" ? t : t0 > t ? t : t0;
     const before = data.entries.filter((e) => String(e.date || "") < f), within = data.entries.filter((e) => String(e.date || "") >= f && String(e.date || "") <= tt);
     const opening = before.length ? before[before.length - 1].balance : 0, closing = within.length ? within[within.length - 1].balance : opening;
     const dr = within.reduce((s2, e) => s2 + e.debit, 0) + (opening < 0 ? -opening : 0), cr = within.reduce((s2, e) => s2 + e.credit, 0) + (opening > 0 ? opening : 0);
-    const range = `${f ? fmtDate(f) : "the start"} to ${fmtDate(tt)}`;
+    const range = f ? `${fmtDate(f)} to ${fmtDate(tt)}` : `All entries up to ${fmtDate(tt)}`;
     const row = (d, p, de, c, b, cls = "") => `<tr class="${cls}"><td class="lg-d">${d}</td><td class="lg-p">${p}</td><td class="lg-n" data-l="Debit">${de}</td><td class="lg-n" data-l="Credit">${c}</td><td class="lg-n lg-b" data-l="Balance">${b}</td></tr>`;
     const table = `<table class="lg"><thead><tr><th>Date</th><th>Particulars</th><th class="lg-n">Debit ₹</th><th class="lg-n">Credit ₹</th><th class="lg-n">Balance ₹</th></tr></thead><tbody>
       ${row(f ? fmtDate(f) : "—", "<b>Opening balance b/f</b>", opening < 0 ? amt(-opening) : "", opening > 0 ? amt(opening) : "", bal(opening), "lg-o")}
@@ -10392,6 +10392,7 @@ function openLedgerModal(data, opts = {}) {
       <div class="lg-sum"><div><span>Opening</span><b>${bal(opening)}</b></div><div><span>Debit (paid)</span><b>${amt(dr - (opening < 0 ? -opening : 0)) || "0"}</b></div><div><span>Credit (earned)</span><b>${amt(cr - (opening > 0 ? opening : 0)) || "0"}</b></div><div class="lg-close"><span>Closing</span><b>${bal(closing)}</b><em>${escH(balWords(closing))}</em></div></div>
       ${table}
       <p class="muted small" style="margin:8px 0 0;"><b>Credit</b> = amount earned by ${opts.mine ? "you" : "the artist"} (fee once the event is played, approved claims). <b>Debit</b> = payment made. Balance <b>Cr</b> = payable to ${opts.mine ? "you" : "the artist"}; <b>Dr</b> = paid in advance.</p>`;
+    pdfData = { range, label, from: f, to: tt, opening, within, dr, cr, closing };
     printable = `<h2>Ledger account — ${escH(data.name)}</h2><p>In the books of Together, Out Loud · ${escH(range)} (${escH(label)})</p>${table}<p>Credit = amount earned (fee once the event is played, approved claims). Debit = payment made. Balance Cr = payable to the artist; Dr = paid in advance.</p><p><b>Closing balance: ${escH(bal(closing))}</b> — ${escH(balWords(closing))}</p>`;
   };
   root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:760px; max-width:96vw;">
@@ -10401,7 +10402,7 @@ function openLedgerModal(data, opts = {}) {
         <div><label for="lgFrom">From</label><input type="date" id="lgFrom" max="${t}" data-no-clear /></div><div><label for="lgTo">To</label><input type="date" id="lgTo" max="${t}" data-no-clear /></div></div>
       <div id="lgBody"></div>
     </div>
-    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print / PDF</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
+    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print</button><button class="btn-ghost" id="lgPdf">📤 Share PDF</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
   const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); };
   root.querySelector("#closeModal").addEventListener("click", close); root.querySelector("#lgDone").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
@@ -10409,6 +10410,17 @@ function openLedgerModal(data, opts = {}) {
   root.querySelector("#lgPeriod").addEventListener("change", (e) => { pick = e.target.value; showDates(); draw(); });
   root.querySelector("#lgFrom").addEventListener("change", (e) => { from = e.target.value; custom(); if (to && from > to) { to = from; root.querySelector("#lgTo").value = to; } draw(); });
   root.querySelector("#lgTo").addEventListener("change", (e) => { to = e.target.value; custom(); if (from && to && to < from) { from = to; root.querySelector("#lgFrom").value = from; } draw(); });
+  // A real PDF file: shared straight to WhatsApp etc. on a phone, downloaded on a computer.
+  root.querySelector("#lgPdf").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, keep = btn.textContent;
+    btn.disabled = true; btn.textContent = "Making PDF…";
+    try {
+      const doc = await ledgerPdf(data.name, pdfData, opts);
+      const file = `Ledger - ${data.name} - ${pdfData.range}.pdf`.replace(/[\/:*?"<>|]/g, "");
+      await sharePdfOrDownload(doc, file, { text: `Ledger — ${data.name} (${pdfData.range})` });
+    } catch (err) { alert("Couldn't make the PDF: " + err.message); }
+    btn.disabled = false; btn.textContent = keep;
+  });
   root.querySelector("#lgPrint").addEventListener("click", () => {
     // Printed from a hidden frame on this page: no extra tab is left open afterwards.
     document.getElementById("lgPrintFrame")?.remove();
@@ -10423,6 +10435,52 @@ function openLedgerModal(data, opts = {}) {
   });
   showDates();
   draw();
+}
+// The ledger as an A4 PDF: letterhead, period, the account table (repeating its header on each page), totals and closing.
+async function ledgerPdf(name, d, opts = {}) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ compress: true });
+  const { pageWidth, marginX } = await pdfLetterhead(doc, "LEDGER ACCOUNT", name);
+  const C = PDF_COLORS, W = pageWidth - marginX * 2;
+  const n = (v) => (v ? Number(v).toLocaleString("en-IN") : "");
+  const bal = (v) => (v ? Math.abs(v).toLocaleString("en-IN") + (v > 0 ? " Cr" : " Dr") : "0");
+  const clean = (t) => String(t || "").replace(/\u20B9/g, "Rs. ").replace(/[\u2012-\u2015]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, "\"").replace(/\u2026/g, "...").replace(/\u2192/g, "->").replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
+  const cols = [{ w: 24, a: "left" }, { w: W - 24 - 25 - 25 - 30, a: "left" }, { w: 25, a: "right" }, { w: 25, a: "right" }, { w: 30, a: "right" }];
+  let y = 40;
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(...C.muted);
+  doc.text(clean(`In the books of Together, Out Loud  |  ${d.range} (${d.label})`), marginX, y); y += 7;
+  const head = () => {
+    doc.setFillColor(...C.cream); doc.rect(marginX, y - 4.6, W, 7, "F");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(...C.dark);
+    let x = marginX; ["Date", "Particulars", "Debit (Rs.)", "Credit (Rs.)", "Balance (Rs.)"].forEach((h, i) => { doc.text(h, cols[i].a === "right" ? x + cols[i].w - 2 : x + 2, y, { align: cols[i].a }); x += cols[i].w; });
+    y += 5;
+  };
+  const row = (cells, o = {}) => {
+    doc.setFont("helvetica", o.bold ? "bold" : "normal"); doc.setFontSize(9);
+    const lines = doc.splitTextToSize(clean(cells[1]), cols[1].w - 4), h = Math.max(1, lines.length) * 4.2 + 2.6;
+    if (y + h > 280) { doc.addPage(); y = 18; head(); doc.setFont("helvetica", o.bold ? "bold" : "normal"); doc.setFontSize(9); }
+    if (o.fill) { doc.setFillColor(...C.card); doc.rect(marginX, y - 3.6, W, h, "F"); }
+    doc.setTextColor(...C.dark);
+    let x = marginX;
+    cells.forEach((c, i) => { if (i === 1) doc.text(lines, x + 2, y); else doc.text(clean(c), cols[i].a === "right" ? x + cols[i].w - 2 : x + 2, y, { align: cols[i].a }); x += cols[i].w; });
+    y += h - 2.6;
+    doc.setDrawColor(...C.line); doc.setLineWidth(0.2); doc.line(marginX, y - 0.8, marginX + W, y - 0.8);
+    y += 3.6;
+  };
+  head();
+  row([d.from ? fmtDate(d.from) : "-", "Opening balance b/f", d.opening < 0 ? n(-d.opening) : "", d.opening > 0 ? n(d.opening) : "", bal(d.opening)], { bold: true, fill: true });
+  if (!d.within.length) row(["", "No entries in this period", "", "", ""]);
+  d.within.forEach((e) => row([e.date ? fmtDate(e.date) : "-", e.what, n(e.debit), n(e.credit), bal(e.balance)]));
+  row(["", "Total", n(d.dr) || "0", n(d.cr) || "0", ""], { bold: true, fill: true });
+  row([fmtDate(d.to), "Closing balance c/d", "", "", bal(d.closing)], { bold: true, fill: true });
+  y += 3;
+  doc.setFont("helvetica", "bold"); doc.setFontSize(10.5); doc.setTextColor(...C.rust);
+  doc.text(clean(`Closing balance: ${bal(d.closing)}  -  ${d.closing > 0 ? `Rs. ${n(d.closing)} payable to ${opts.mine ? "you" : "the artist"}` : d.closing < 0 ? `Rs. ${n(-d.closing)} paid in advance` : "nothing due either way"}`), marginX, y); y += 6;
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(...C.muted);
+  doc.text(doc.splitTextToSize("Credit = amount earned (fee once the event is played, approved claims and amounts owed). Debit = payment made. Balance Cr = payable to the artist; Dr = paid in advance.", W), marginX, y);
+  const pages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) { doc.setPage(p); doc.setFontSize(8); doc.setTextColor(...C.muted); doc.text("Together, Out Loud  |  togetheroutloud.in", marginX, 290); doc.text(`Page ${p} of ${pages}`, pageWidth - marginX, 290, { align: "right" }); }
+  return doc;
 }
 async function openArtistLedger(teamId, opts = {}) {
   try { openLedgerModal(await api(`/api/team-pay/ledger/${encodeURIComponent(teamId)}`), opts); } catch (err) { alert(err.message); }
