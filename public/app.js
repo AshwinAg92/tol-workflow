@@ -10734,7 +10734,19 @@ async function renderTeamPay(main) {
   const owing = data.artists.filter((a) => a.owedNow > 0);
   const ahead = data.artists.filter((a) => a.owedNow < 0).sort((x, y) => x.owedNow - y.owedNow); // holding an advance
   const balances = [...owing.sort((x, y) => y.owedNow - x.owedNow), ...ahead];
-  const rest = data.artists.filter((a) => a.owedNow === 0 && (a.upcoming > 0 || a.items.length));
+  // Fees falling due: unpaid fees for events not yet played, one row per event (soonest first), so you can plan cash.
+  const upEvents = {};
+  data.artists.forEach((ar) => ar.items.filter((i) => !i.paid && !i.due && i.kind === "fee" && i.leadId && (i.left ?? i.amount) > 0).forEach((i) => {
+    const ev = (upEvents[i.leadId] ||= { leadId: i.leadId, date: i.date, place: i.place, eventType: i.eventType, total: 0, people: [] });
+    ev.total += i.left ?? i.amount; ev.people.push({ id: ar.id, name: ar.name, amount: i.left ?? i.amount });
+  }));
+  const upList = Object.values(upEvents).sort((x, y) => String(x.date || "9").localeCompare(String(y.date || "9")));
+  const in30 = (() => { const d = new Date(data.today + "T00:00:00"); d.setDate(d.getDate() + 30); return d.toISOString().slice(0, 10); })();
+  const soon = upList.filter((e) => e.date && e.date <= in30), soonTotal = soon.reduce((t, e) => t + e.total, 0);
+  const upRow = (e) => {
+    const l = LEADS.find((x) => x.id === e.leadId);
+    return `<button class="today-row tp-up-row" data-up-lead="${escH(e.leadId)}" data-artists="${escH(e.people.map((p) => p.id).join(","))}"><span class="today-row-main"><b>${fmtDate(e.date)} · ${escH(e.place || "")}</b><span class="muted small">${escH([l ? l.name : "", packageName(e.eventType)].filter(Boolean).join(" · "))}</span><span class="small tp-up-people">${e.people.map((p) => `${escH(p.name.split(" ")[0])} ${inr(p.amount)}`).join(" · ")}</span></span><span class="today-row-tag today-tone-warn">${inr(e.total)}</span></button>`;
+  };
   const advanceTotal = data.artists.reduce((s, a) => s + a.advance, 0);
   const doubles = [];
   data.artists.forEach((a) => {
@@ -10792,8 +10804,9 @@ async function renderTeamPay(main) {
         ${balances.length ? `${owing.map(artistRow).join("")}${ahead.length ? `<div class="ev-exp-group"><span>Advance held</span><span class="mono">${inr(ahead.reduce((s, a) => s + a.owedNow, 0))}</span></div>${ahead.map(artistRow).join("")}` : ""}` : `<p class="muted small" style="margin:8px 0 0;">Every artist is paid up for events already played.</p>`}
       </div>
       <div class="card today-section">
-        <div class="today-section-head"><b>🎵 Everyone else</b><span class="muted small">upcoming or paid up</span></div>
-        ${rest.length ? rest.map(artistRow).join("") : `<p class="muted small" style="margin:8px 0 0;">No other artists with fees yet.</p>`}
+        <div class="today-section-head"><b>📅 Fees coming up</b><span class="muted small">${soon.length ? `${inr(soonTotal)} in the next 30 days` : "events not yet played"}</span><span class="today-count${upList.length ? "" : " today-count-clear"}">${upList.length || "✓"}</span></div>
+        ${upList.length ? `${(soon.length ? soon : upList.slice(0, 5)).map(upRow).join("")}${upList.length > (soon.length || 5) ? `<details class="tp-up-more"><summary class="muted small">Later — ${upList.length - (soon.length || 5)} more event${upList.length - (soon.length || 5) === 1 ? "" : "s"}, ${inr(upList.slice(soon.length || 5).reduce((t, e) => t + e.total, 0))}</summary>${upList.slice(soon.length || 5).map(upRow).join("")}</details>` : ""}`
+          : `<p class="muted small" style="margin:8px 0 0;">No fees waiting on upcoming events.</p>`}
       </div>
     </div>
     </div>`;
@@ -10807,7 +10820,10 @@ async function renderTeamPay(main) {
     main.querySelectorAll("[data-tpt]").forEach((b) => { const on = b.dataset.tpt === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     if (onMade) drawTeamPayments(main.querySelector("#tpMade"), data, reload);
     else if (tab === "claims") drawTeamClaims(main.querySelector("#tpClaims"), claims, reload);
-    else main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
+    else {
+      main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
+      main.querySelectorAll("#tpToPay .tp-up-row").forEach((r) => { r.style.display = !teamPayView.artist || r.dataset.artists.split(",").includes(teamPayView.artist) ? "" : "none"; });
+    }
   };
   main.querySelectorAll("[data-tpt]").forEach((b) => b.addEventListener("click", () => { teamPayView.tab = b.dataset.tpt; show(); }));
   main.querySelector("#tpLedgerOpen").addEventListener("click", () => {
@@ -10840,6 +10856,7 @@ async function renderTeamPay(main) {
       renderMain();
     } catch (err) { b.disabled = false; alert(err.message); }
   }));
+  main.querySelectorAll(".tp-up-row").forEach((b) => b.addEventListener("click", () => openEvent(b.dataset.upLead, "money")));
   main.querySelectorAll(".today-row[data-artist-id]").forEach((b) => b.addEventListener("click", () => {
     openArtistPayModal(data.artists.find((a) => a.id === b.dataset.artistId), data);
   }));

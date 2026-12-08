@@ -758,6 +758,8 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tp-search-none { padding:10px 14px; }
 .tp-tab-count { display:inline-block; min-width:20px; padding:0 6px; margin-left:4px; border-radius:10px; background:#A6432B; color:#fff; font-size:12px; font-weight:700; line-height:20px; text-align:center; }
 .tp-tabs button.on .tp-tab-count { background:#fff; color:#C1602B; }
+.tp-up-people { display:block; margin-top:2px; color:var(--ink); }
+.tp-up-more summary { cursor:pointer; padding:10px 0 4px; }
 /* Team Pay: claims */
 .tp-claim { margin-bottom:12px; }
 .tp-claim-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:2px; }
