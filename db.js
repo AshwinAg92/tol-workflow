@@ -1119,6 +1119,11 @@ async function setup() {
   // The daily travel alert keeps what it listed, so the dashboard can show each one as sorted or still open.
   await pool.query("ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS items TEXT");
   // Stay plan for the client: rooms, meals at the hotel, a note.
+  // Deleted files (tickets, documents) are kept here for 30 days, so a deletion can be undone.
+  await pool.query(`CREATE TABLE IF NOT EXISTS deleted_documents (id TEXT PRIMARY KEY, row_json JSONB NOT NULL, file_data BYTEA, people TEXT, lead_id TEXT, travel_leg_id TEXT,
+    original_name TEXT, notes TEXT, deleted_at TEXT NOT NULL, deleted_by TEXT)`);
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_deleted_docs_lead ON deleted_documents(lead_id)");
+  await pool.query("DELETE FROM deleted_documents WHERE deleted_at < $1", [new Date(Date.now() - 30 * 86400e3).toISOString()]);
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS rooms INTEGER");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS meals TEXT");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS stay_note TEXT");

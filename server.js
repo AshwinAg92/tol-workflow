@@ -5767,10 +5767,66 @@ app.post("/api/documents", requireAuth, requireAnySection(["documents", "leads"]
   logActivity(req, `Document uploaded${req.body.notes ? `: ${req.body.notes}` : ""}${leadName ? ` for ${leadName}` : ""} (${req.file.originalname})`, req.body.leadId || null);
 });
 
+// Deleting a file moves it to the bin for 30 days (who it was for, too), so it can be put back.
 app.delete("/api/documents/:id", requireAuth, requireAnySection(["documents", "leads"]), async (req, res) => {
-  const gone = (await pool.query("DELETE FROM documents WHERE id = $1 RETURNING travel_leg_id", [req.params.id])).rows[0];
+  const client = await pool.connect();
+  let gone;
+  try {
+    await client.query("BEGIN");
+    const d = (await client.query("SELECT * FROM documents WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
+    if (d) {
+      const people = (await client.query("SELECT team_id FROM ticket_people WHERE doc_id = $1", [d.id])).rows.map((r) => r.team_id);
+      const { file_data, ...row } = d;
+      await client.query(`INSERT INTO deleted_documents (id, row_json, file_data, people, lead_id, travel_leg_id, original_name, notes, deleted_at, deleted_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO UPDATE SET row_json = EXCLUDED.row_json, file_data = EXCLUDED.file_data, people = EXCLUDED.people, deleted_at = EXCLUDED.deleted_at, deleted_by = EXCLUDED.deleted_by`,
+        [d.id, JSON.stringify(row), file_data, JSON.stringify(people), d.lead_id, d.travel_leg_id, d.original_name, d.notes, new Date().toISOString(), await actorName(req.user)]);
+      await client.query("DELETE FROM documents WHERE id = $1", [d.id]);
+      gone = d;
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Delete document failed:", err.message);
+    return res.status(500).json({ error: "Couldn't delete it. Please try again." });
+  } finally { client.release(); }
   if (gone && gone.travel_leg_id) await refreshLegBooking(gone.travel_leg_id);
+  if (gone) logActivity(req, `Deleted ${gone.travel_leg_id ? "a ticket" : "a document"}: ${gone.original_name}`, gone.lead_id || null);
   res.status(204).end();
+});
+// Put a deleted file back where it was (as an event document if its journey has since been removed).
+app.post("/api/documents/:id/restore", requireAuth, requireAnySection(["documents", "leads"]), async (req, res) => {
+  const b = (await pool.query("SELECT * FROM deleted_documents WHERE id = $1", [req.params.id])).rows[0];
+  if (!b) return res.status(404).json({ error: "This file is no longer in the bin (files are kept for 30 days)." });
+  const row = b.row_json || {};
+  const legOk = row.travel_leg_id && (await pool.query("SELECT 1 FROM travel_legs WHERE id = $1", [row.travel_leg_id])).rows.length;
+  const leadOk = row.lead_id && (await pool.query("SELECT 1 FROM leads WHERE id = $1", [row.lead_id])).rows.length;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO documents SELECT * FROM jsonb_populate_record(NULL::documents, $1::jsonb) ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify({ ...row, travel_leg_id: legOk ? row.travel_leg_id : null, lead_id: leadOk ? row.lead_id : null })]);
+    await client.query("UPDATE documents SET file_data = $1 WHERE id = $2", [b.file_data, b.id]);
+    if (legOk) for (const t of JSON.parse(b.people || "[]")) await client.query("INSERT INTO ticket_people (doc_id, team_id) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM team WHERE id = $2) ON CONFLICT DO NOTHING", [b.id, t]);
+    await client.query("DELETE FROM deleted_documents WHERE id = $1", [b.id]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Restore document failed:", err.message);
+    return res.status(500).json({ error: "Couldn't put it back. Please try again." });
+  } finally { client.release(); }
+  if (legOk) await refreshLegBooking(row.travel_leg_id);
+  logActivity(req, `Put back ${legOk ? "a ticket" : "a document"}: ${b.original_name}`, leadOk ? row.lead_id : null);
+  res.json({ ok: true, asEventDocument: !!row.travel_leg_id && !legOk });
+});
+// The bin: files deleted in the last 30 days, for one event (its combo dates too) or all.
+app.get("/api/deleted-documents", requireAuth, requireAnySection(["documents", "leads"]), async (req, res) => {
+  const since = new Date(Date.now() - 30 * 86400e3).toISOString();
+  const ids = req.query.leadId ? await comboLeadIds(String(req.query.leadId)) : null;
+  const rows = (await pool.query(`SELECT d.id, d.original_name, d.notes, d.lead_id, d.travel_leg_id, d.deleted_at, d.deleted_by, l.name AS event, tl.mode, tl.from_city, tl.to_city, tl.departure_at
+    FROM deleted_documents d LEFT JOIN leads l ON l.id = d.lead_id LEFT JOIN travel_legs tl ON tl.id = d.travel_leg_id
+    WHERE d.deleted_at >= $1 AND ($2::text[] IS NULL OR d.lead_id = ANY($2)) ORDER BY d.deleted_at DESC LIMIT 100`, [since, ids])).rows;
+  res.json(rows.map((r) => ({ id: r.id, name: r.original_name, notes: r.notes, event: r.event, deletedAt: r.deleted_at, deletedBy: r.deleted_by,
+    journey: r.travel_leg_id ? (r.from_city ? `${r.mode ? r.mode[0].toUpperCase() + r.mode.slice(1) + " " : ""}${r.from_city} → ${r.to_city || "?"}${r.departure_at ? " · " + fmtWall(String(r.departure_at).slice(0, 10)) : ""}` : "a journey that was removed") : null })));
 });
 
 // Copies a document from the general library onto a specific event, without
@@ -7011,6 +7067,7 @@ async function runRatingReminders() {
 }
 
 async function sendTravelReminders() {
+  pool.query("DELETE FROM deleted_documents WHERE deleted_at < $1", [new Date(Date.now() - 30 * 86400e3).toISOString()]).catch(() => {});
   try { await runRatingReminders(); } catch (err) { console.error("Rating reminders failed (not fatal):", err.message); }
   try { await runCheckinWatch(); } catch (err) { console.error("Check-in watch failed (not fatal):", err.message); }
   try {

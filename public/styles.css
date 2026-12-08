@@ -744,3 +744,5 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
   .lg .lg-n::before { content:attr(data-l); color:var(--muted, #8A6A54); font-family:inherit; font-size:12px; }
   .lg .lg-o, .lg .lg-t { background:var(--cream); }
 }
+.undo-toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:3000; display:flex; align-items:center; gap:16px; padding:12px 16px; background:#2B2118; color:#fff; border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.25); font-size:14px; max-width:calc(100vw - 32px); }
+.undo-toast button { background:none; border:0; color:#FFC68A; font:inherit; font-weight:700; cursor:pointer; padding:6px 4px; }

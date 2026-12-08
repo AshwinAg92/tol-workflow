@@ -4814,8 +4814,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
     }
     root.querySelectorAll("[data-delete-ticket]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await api(`/api/documents/${btn.dataset.deleteTicket}`, { method: "DELETE" });
-        openStandaloneTravelLegModal(leg.id, onDone);
+        await deleteDocWithUndo(btn.dataset.deleteTicket, "Ticket", () => openStandaloneTravelLegModal(leg.id, onDone));
       });
     });
     if (leg) wireTicketPeople(root, () => openStandaloneTravelLegModal(leg.id, onDone));
@@ -5955,7 +5954,7 @@ async function openLeadDocumentsModal(lead) {
               <p class="muted small" style="margin-top:8px; margin-bottom:0;">You can select several files at once — same label applies to all of them.</p>
             </div>
 
-            <div class="section-label">${lead.name}'s documents</div>
+            <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">${lead.name}'s documents <button class="link small" id="leadDocBin" style="text-transform:none; letter-spacing:0;">🗑 Recently deleted</button></div>
             ${leadDocs.length === 0 ? `<p class="muted small">No documents uploaded for this event yet.</p>` : `<div class="table" style="margin-bottom:16px;">${leadDocs.map(docRow).join("")}</div>`}
 
             ${generalDocs.length > 0 ? `
@@ -5972,13 +5971,16 @@ async function openLeadDocumentsModal(lead) {
 
     root.querySelectorAll("[data-delete-lead-doc]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await fetch(`/api/documents/${btn.dataset.deleteLeadDoc}`, { method: "DELETE" });
-        const idx = docs.findIndex((d) => d.id === btn.dataset.deleteLeadDoc);
-        if (idx !== -1) docs.splice(idx, 1);
-        renderModal();
+        const id = btn.dataset.deleteLeadDoc, gone = docs.find((d) => d.id === id);
+        await deleteDocWithUndo(id, "Document", async () => {
+          if (docs.some((d) => d.id === id)) { const idx = docs.findIndex((d) => d.id === id); docs.splice(idx, 1); }
+          else if (gone) docs.push(gone);
+          renderModal();
+        });
       });
     });
 
+    root.querySelector("#leadDocBin")?.addEventListener("click", () => openDeletedFiles(lead.id, async () => { const fresh = await api("/api/documents").catch(() => null); if (fresh) { docs.length = 0; docs.push(...fresh); } renderModal(); }));
     root.querySelector("#leadDocUploadBtn").addEventListener("click", async () => {
       const fileInput = root.querySelector("#leadDocFile");
       const files = Array.from(fileInput.files || []);
@@ -8773,6 +8775,7 @@ async function openTravelPlanModal(leadId) {
             ${comboBannerHtml()}
             ${acks && acks.length ? `<div class="small" style="margin-bottom:10px; padding:8px 12px; background:#F4F0E8; border-radius:8px;"><b>Seen by artists:</b> ${acks.map((a) => a.state === "seen" ? `<span style="color:#1C7A80;">✓ ${escH(a.name.split(" ")[0])}</span>` : a.state === "changed" ? `<span style="color:#B6752C;">⟳ ${escH(a.name.split(" ")[0])} (plan changed)</span>` : `<span class="muted">○ ${escH(a.name.split(" ")[0])} (not yet)</span>`).join(" &nbsp; ")}</div>` : ""}
             ${checkinPanelHtml()}
+            <div style="text-align:right; margin:-4px 0 6px;"><button class="link small" id="tpBin">🗑 Recently deleted tickets</button></div>
             ${(() => { const ok = [...new Map(assignments.filter((a) => a.travel_ok && a.status !== "declined").map((a) => [a.team_id, a])).values()]; return ok.length ? `<div class="small" style="margin-bottom:10px; padding:8px 12px; background:#F4F0E8; border-radius:8px;"><b>No travel needed:</b> ${ok.map((a) => `${escH(a.team_name)} <button class="link small" data-travel-needed="${escH(a.team_id)}">undo</button>`).join(" · ")}</div>` : ""; })()}
             ${legs.length === 0 && !addingNew && !linkingExisting ? `<p class="muted small">No travel added yet.</p>` : ""}
             ${(() => { const loose = sortLegsForDisplay(legs).filter((x) => !x.group_id && !x.linked_from_other); const nc = (c) => String(c || "").trim().toLowerCase(); const roundTrip = loose.length === 2 && nc(loose[0].from_city) === nc(loose[1].to_city) && nc(loose[0].to_city) === nc(loose[1].from_city); if (loose.length < 2 || roundTrip || addingNew || nextLegFrom) return ""; if (!combineOpen) return `<div style="margin-bottom:10px;"><button class="btn-ghost" id="combineOpenBtn" style="font-size:12px; padding:3px 10px;">🔀 Combine journeys into one trip</button></div>`; return `<div class="card" style="margin-bottom:12px; background:#F6F0FA; border-color:#8A5FA8;"><div style="font-weight:600; margin-bottom:6px;">Tick the journeys that form one trip</div>${loose.map((x) => `<label style="display:flex; gap:8px; align-items:center; padding:3px 0;"><input type="checkbox" data-combine-pick="${x.id}" style="width:auto;" /> <span class="small">${escH([x.from_city, x.to_city].filter(Boolean).join(" → ") || "Route not set")} · ${TRAVEL_MODE_LABELS[x.mode] || "Mode not set"}${x.departure_at ? " · " + fmtDate(x.departure_at) : ""}</span></label>`).join("")}<div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-primary" id="combineBtn">Combine</button><button class="btn-ghost" id="combineCancelBtn">Cancel</button></div></div>`; })()}
@@ -9185,6 +9188,7 @@ async function openTravelPlanModal(leadId) {
         }
       });
     });
+    root.querySelector("#tpBin")?.addEventListener("click", () => openDeletedFiles(leadId, reloadLegs));
     root.querySelectorAll("[data-travel-needed]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       try {
@@ -9216,8 +9220,7 @@ async function openTravelPlanModal(leadId) {
     });
     root.querySelectorAll("[data-delete-ticket]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await api(`/api/documents/${btn.dataset.deleteTicket}`, { method: "DELETE" });
-        await reloadLegs();
+        await deleteDocWithUndo(btn.dataset.deleteTicket, "Ticket", reloadLegs);
       });
     });
     wireTicketPeople(root, reloadLegs);
@@ -10316,6 +10319,47 @@ async function openWrapUpModal(leadId) {
   });
 }
 
+// ---------- Undo for deletions ----------
+// A small bar at the bottom: "Ticket deleted · Undo". Deleted files stay in the bin for 30 days either way.
+function undoToast(text, onUndo) {
+  document.getElementById("undoToast")?.remove();
+  const el = document.createElement("div");
+  el.id = "undoToast"; el.className = "undo-toast"; el.setAttribute("role", "status");
+  el.innerHTML = `<span>${escH(text)}</span><button type="button">Undo</button>`;
+  document.body.appendChild(el);
+  const t = setTimeout(() => el.remove(), 12000);
+  el.querySelector("button").addEventListener("click", async () => {
+    clearTimeout(t); el.querySelector("button").disabled = true; el.querySelector("span").textContent = "Putting it back…";
+    try { await onUndo(); el.querySelector("span").textContent = "Put back ✓"; setTimeout(() => el.remove(), 1800); }
+    catch (err) { el.remove(); alert(err.message); }
+  });
+}
+async function deleteDocWithUndo(id, what, after) {
+  try { await api(`/api/documents/${id}`, { method: "DELETE" }); } catch (err) { return alert(err.message); }
+  await after();
+  undoToast(`${what} deleted`, async () => { await api(`/api/documents/${id}/restore`, { method: "POST" }); await after(); });
+}
+// The bin: what was deleted in the last 30 days, with Restore.
+async function openDeletedFiles(leadId, after) {
+  const root = document.getElementById("modalRoot"), back = root.innerHTML ? null : null;
+  let rows;
+  try { rows = await api(`/api/deleted-documents${leadId ? `?leadId=${encodeURIComponent(leadId)}` : ""}`); } catch (err) { return alert(err.message); }
+  const box = document.createElement("div");
+  box.className = "modal-overlay"; box.id = "binOverlay"; box.style.zIndex = "1200";
+  box.innerHTML = `<div class="modal-card" style="width:560px; max-width:96vw;"><div class="modal-head"><h3>🗑 Recently deleted</h3><button class="icon-btn" aria-label="Close" data-bin-close>${ICON_X}</button></div>
+    <div class="modal-body"><p class="muted small" style="margin-top:0;">Tickets and documents deleted in the last 30 days${leadId ? " for this event" : ""}. Restore puts them back where they were.</p>
+    ${rows.length ? rows.map((r) => `<div class="tp-ev-row"><span class="today-row-main"><b>${r.journey ? "🎫" : "📄"} ${escH(r.name)}</b><span class="muted small">${escH([r.journey, r.notes && !r.journey ? r.notes : "", !leadId && r.event ? r.event : ""].filter(Boolean).join(" · "))}</span><span class="muted small">Deleted ${fmtDateTime(r.deletedAt)}${r.deletedBy ? ` by ${escH(r.deletedBy)}` : ""}</span></span><button class="btn-ghost" data-restore="${escH(r.id)}">Restore</button></div>`).join("") : `<p class="muted small">Nothing deleted in the last 30 days.</p>`}
+    </div></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.querySelector("[data-bin-close]").addEventListener("click", close);
+  box.addEventListener("click", (e) => { if (e.target === box) close(); });
+  box.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true; b.textContent = "Restoring…";
+    try { const r = await api(`/api/documents/${b.dataset.restore}/restore`, { method: "POST" }); b.textContent = r.asEventDocument ? "Restored to the event's documents ✓" : "Restored ✓"; if (after) await after(); }
+    catch (err) { b.disabled = false; b.textContent = "Restore"; alert(err.message); }
+  }));
+}
 // ---------- Ledger: opening balance, every entry with a running balance, closing balance ----------
 // A ledger account in the standard form: Date · Particulars · Debit · Credit · running Balance (Cr/Dr), opening balance
 // brought forward, totals, closing balance carried down. Credit = what the artist is owed (fees once played, claims);
@@ -12025,8 +12069,7 @@ async function renderDocuments(main) {
 
   groups.querySelectorAll("[data-delete-doc]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await fetch(`/api/documents/${btn.dataset.deleteDoc}`, { method: "DELETE" });
-      renderMain();
+      await deleteDocWithUndo(btn.dataset.deleteDoc, "Document", async () => renderMain());
     });
   });
 
