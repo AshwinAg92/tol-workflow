@@ -10358,9 +10358,16 @@ function openLedgerModal(data, opts = {}) {
   root.querySelector("#lgFrom").addEventListener("change", (e) => { from = e.target.value; custom(); if (to && from > to) { to = from; root.querySelector("#lgTo").value = to; } draw(); });
   root.querySelector("#lgTo").addEventListener("change", (e) => { to = e.target.value; custom(); if (from && to && to < from) { from = to; root.querySelector("#lgFrom").value = from; } draw(); });
   root.querySelector("#lgPrint").addEventListener("click", () => {
-    const w = window.open("", "_blank"); if (!w) return alert("Allow pop-ups to print.");
+    // Printed from a hidden frame on this page: no extra tab is left open afterwards.
+    document.getElementById("lgPrintFrame")?.remove();
+    const fr = document.createElement("iframe"); fr.id = "lgPrintFrame"; fr.setAttribute("aria-hidden", "true");
+    fr.style.cssText = "position:fixed; right:0; bottom:0; width:0; height:0; border:0; visibility:hidden;";
+    document.body.appendChild(fr);
+    const w = fr.contentWindow;
+    w.document.open();
     w.document.write(`<html><head><title>Ledger — ${escH(data.name)}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#222}h2{margin:0 0 4px}p{font-size:12px;color:#555}table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px}th,td{border:1px solid #ccc;padding:6px 8px;vertical-align:top}th{background:#f3eee6;text-align:left}.lg-n{text-align:right;white-space:nowrap}.lg-o td,.lg-t td{background:#faf6ef}</style></head><body>${printable}</body></html>`);
-    w.document.close(); w.focus(); w.print();
+    w.document.close();
+    setTimeout(() => { w.focus(); w.print(); setTimeout(() => fr.remove(), 60000); }, 150);
   });
   showDates();
   draw();
