@@ -3855,9 +3855,17 @@ function wireCalendarGrid(container) {
       drawDay();
     };
     calCells.querySelectorAll(".cal-pick").forEach((cell) => {
-      cell.addEventListener("click", (e) => { const pill = e.target.closest(".cal-event[data-lead-id]"); if (pill) return openLead(LEADS.find((l) => l.id === pill.dataset.leadId)); pick(cell); });
+      // A box with one event opens it; with several, the day list under the calendar comes into view to pick one.
+      const open = (cell, pill) => {
+        if (pill) return openLead(LEADS.find((l) => l.id === pill.dataset.leadId));
+        const evs = LEADS.filter((l) => l.date === cell.dataset.date && ["Confirmed", "Completed", "Tentative"].includes(l.stage));
+        if (evs.length === 1) return openLead(evs[0]);
+        pick(cell);
+        if (evs.length > 1) container.querySelector("#calDayView")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+      cell.addEventListener("click", (e) => open(cell, e.target.closest(".cal-event[data-lead-id]")));
       cell.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return pick(cell); }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return open(cell, null); }
         const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
         if (!step) return;
         e.preventDefault();
