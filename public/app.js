@@ -6548,7 +6548,7 @@ function wireEventHub(root, lead) {
       p.dates > 1 ? `Covers all ${p.dates} dates of this combo.` : "",
     ].filter(Boolean);
     pBox.innerHTML = `<div class="ev-profit-head"><span>${p.over ? "Profit" : "Expected profit"}</span><b class="mono" style="color:${p.profit < 0 ? "var(--danger)" : "var(--success)"};">${inr(p.profit)}${pct != null ? ` <span class="muted small">(${pct}%)</span>` : ""}</b></div>
-      <details><summary class="muted small">How it's worked out</summary>${row("Professional fee", inr(p.fee))}${p.artists ? row("Artists' fees", "− " + inr(p.artists)) : ""}${p.claims ? row("Artists' reimbursements (not billed)", "− " + inr(p.claims)) : ""}${p.other.map((o) => row(escH(o.head), "− " + inr(o.amount))).join("")}${row("Profit", inr(p.profit), "total")}</details>
+      <details><summary class="muted small">How it's worked out</summary>${row("Professional fee", inr(p.fee))}${p.artists ? row("Artists' fees", "− " + inr(p.artists)) : ""}${p.claims ? row("Artists' reimbursements (not billed)", "− " + inr(p.claims)) : ""}${p.bonuses ? row("Bonuses to artists", "− " + inr(p.bonuses)) : ""}${p.other.map((o) => row(escH(o.head), "− " + inr(o.amount))).join("")}${row("Profit", inr(p.profit), "total")}</details>
       ${notes.map((n) => `<div class="muted small">${n}</div>`).join("")}`;
   }).catch(() => { pBox.innerHTML = `<span class="muted small">Couldn't work out the profit. Reopen the event to try again.</span>`; });
   // Stage: same rules as the Leads card. Afterwards the event window comes back if it's still a booking.
@@ -6671,7 +6671,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   // Only musicians not already promoted into Team are offered here — once
   // promoted they show up in the regular Team checklist below like anyone else.
   const unpromotedMusicians = allMusicians.filter((m) => !m.team_id && !tempArtists.some((t) => t.musician_id === m.id));
-  const leadReimbursements = myReimbursements.filter((r) => r.lead_id === leadId && !(isAdmin && !r.approved));
+  const leadReimbursements = myReimbursements.filter((r) => r.lead_id === leadId && !(isAdmin && !r.approved) && !/^(Bonus|Amount owed)/.test(r.head || ""));
   const reimbStatusLabel = { 0: "Pending approval", 1: "Approved" };
   const byTeamId = {};
   assignments.forEach((a) => (byTeamId[a.team_id] = a));
@@ -6695,7 +6695,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   const expenseStatusHtml = (e) => {
     const member = e.category === "reimbursement" ? (TEAM.find((m) => m.id === e.team_id)?.name || e.head.replace(/^Reimbursement — /, "")) : "";
     const pay = member
-      ? `${/^Amount owed/.test(e.head || "") ? "Owed to" : "Paid by"} <b>${escH(member)}</b> · ${e.paid ? `<span style="color:var(--success);">paid back${e.payment_date ? ` ${fmtDate(e.payment_date)}` : ""}</span>` : Number(e.paid_amount) > 0 ? `${inr(e.paid_amount)} of ${inr(e.amount)} paid back` : `<span style="color:#B6752C;">owed to them in Team Pay</span>`}`
+      ? `${/^Amount owed/.test(e.head || "") ? "Owed to" : /^Bonus/.test(e.head || "") ? "Bonus to" : "Paid by"} <b>${escH(member)}</b> · ${e.paid ? `<span style="color:var(--success);">${/^Bonus/.test(e.head || "") ? `given${e.payment_mode ? ` by ${e.payment_mode}` : ""}` : "paid back"}${e.payment_date ? ` ${fmtDate(e.payment_date)}` : ""}</span>` : Number(e.paid_amount) > 0 ? `${inr(e.paid_amount)} of ${inr(e.amount)} paid back` : `<span style="color:#B6752C;">owed to them in Team Pay</span>`}`
       : `${e.paid ? `Paid${e.payment_mode ? ` · ${e.payment_mode}` : ""}` : "Pending"}`;
     const bill = e.billed_status ? ` · 🔁 Client pays back · ${e.billed_status === "due" ? `<span style="color:#B6752C;">due</span>` : `<span style="color:var(--success);">received ✓</span>`}` : "";
     return pay + bill;
@@ -6712,7 +6712,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const claim = e.category === "reimbursement";
     return `<div class="ev-exp">
       <div class="tp-ev-row">
-        <span class="today-row-main"><b>${escH(claim ? (e.notes || "Expense") : e.head)}</b><span class="muted small">${expenseStatusHtml(e)}</span>${e.notes && !claim ? `<span class="muted small">📝 ${escH(e.notes)}</span>` : ""}</span>
+        <span class="today-row-main"><b>${escH(claim ? (/^Bonus/.test(e.head || "") ? `Bonus${e.notes ? ` — ${e.notes}` : ""}` : e.notes || "Expense") : e.head)}</b><span class="muted small">${expenseStatusHtml(e)}</span>${e.notes && !claim ? `<span class="muted small">📝 ${escH(e.notes)}</span>` : ""}</span>
         <b class="mono">${inr(e.amount)}</b>
         <span class="ev-exp-btns">${claim ? "" : `<button class="btn-ghost edit-expense-payment-btn" data-expense-id="${e.id}">${e.paid ? "Edit" : "Pay / edit"}</button>`}<button class="icon-btn remove-other-expense-btn" data-expense-id="${e.id}" aria-label="Remove ${escH(claim ? (e.notes || "expense") : e.head)}" title="Remove">🗑</button></span>
       </div>
@@ -6720,8 +6720,9 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     </div>`;
   };
   const expenseGroupsHtml = () => {
+    const bonus = (e) => e.category === "reimbursement" && /^Bonus/.test(e.head || "");
     const groups = [["To pay", otherExpenses.filter((e) => e.category !== "reimbursement" && !e.paid)], ["Paid by us", otherExpenses.filter((e) => e.category !== "reimbursement" && e.paid)],
-      ["Paid by the team", otherExpenses.filter((e) => e.category === "reimbursement")]].filter(([, l]) => l.length);
+      ["Paid by the team", otherExpenses.filter((e) => e.category === "reimbursement" && !bonus(e))], ["🎁 Bonuses", otherExpenses.filter(bonus)]].filter(([, l]) => l.length);
     return groups.map(([label, l]) => `<div class="ev-exp-group"><span>${label}</span><span class="mono">${inr(l.reduce((s, e) => s + Number(e.amount), 0))}</span></div>${l.map(expenseRowHtml).join("")}`).join("");
   };
 
@@ -6967,12 +6968,12 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
               return `<div class="card ev-card" data-tab="money">
                 <div class="section-label" style="margin-top:0; display:flex; justify-content:space-between;">Team payments<span>${due ? `<span style="color:var(--danger);">${inr(due)} to pay</span>` : rows.length ? `<span style="color:var(--success);">All paid ✓</span>` : ""}</span></div>
                 ${rows.map(({ a, i }) => `<div class="tp-ev-row">
-                  <span class="today-row-main"><b>${escH(a.name)}</b><span class="muted small">${i.kind === "due" ? `Amount owed${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "reimbursement" ? `Reimbursement${i.notes ? ` — ${escH(i.notes)}` : ""}${i.billed ? " · 🔁 billed to client" : ""}` : "Fee"}${i.paid ? ` · paid${i.paymentDate ? ` ${fmtDate(i.paymentDate)}` : ""}${i.mode ? ` · ${escH(i.mode)}` : ""}` : i.paidAmount > 0 ? ` · ${inr(i.paidAmount)} paid, ${inr(i.left)} left` : i.due ? " · due" : " · after the event"}</span></span>
+                  <span class="today-row-main"><b>${escH(a.name)}</b><span class="muted small">${i.kind === "due" ? `Amount owed${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "bonus" ? `🎁 Bonus${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "reimbursement" ? `Reimbursement${i.notes ? ` — ${escH(i.notes)}` : ""}${i.billed ? " · 🔁 billed to client" : ""}` : "Fee"}${i.paid ? ` · paid${i.paymentDate ? ` ${fmtDate(i.paymentDate)}` : ""}${i.mode ? ` · ${escH(i.mode)}` : ""}` : i.paidAmount > 0 ? ` · ${inr(i.paidAmount)} paid, ${inr(i.left)} left` : i.due ? " · due" : " · after the event"}</span></span>
                   <b class="mono">${inr(i.amount)}</b>
                   ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
                 </div>`).join("")}
                 ${noFee.map((n) => `<div class="tp-ev-row"><span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small" style="color:var(--danger);">Fee not set — enter it in the Team tab</span></span></div>`).join("")}
-                <button class="btn-ghost" id="evOpenTeamPay" style="margin-top:8px; padding:7px 12px; font-size:13px;">All artists in Team Pay ›</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn-ghost" id="evBonus" style="padding:7px 12px; font-size:13px;">🎁 Give a bonus</button><button class="btn-ghost" id="evOpenTeamPay" style="padding:7px 12px; font-size:13px;">All artists in Team Pay ›</button></div>
               </div>`;
             })() : ""}
             <div class="card ev-card" data-tab="money" id="evExpenses">
@@ -7374,6 +7375,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   root.querySelectorAll(".open-team-pay-btn").forEach((b) => b.addEventListener("click", () => payArtistForEvent(b.dataset.teamId, leadId, "team")));
   root.querySelectorAll(".ev-pay-artist").forEach((b) => b.addEventListener("click", () => payArtistForEvent(b.dataset.teamId, leadId, "money")));
   root.querySelector("#evOpenTeamPay")?.addEventListener("click", () => { root.innerHTML = ""; openTeamPayFor(null); });
+  root.querySelector("#evBonus")?.addEventListener("click", () => openBonusModal(teamPayData, { leadId, lineup: assignments.filter((x) => x.status !== "declined").map((x) => x.team_id), onDone: () => { teamWindowState = { leadId, tab: "money" }; openAssignTeamModal(leadId); } }));
 
   // Ticking someone assigns them right away, so their WhatsApp / Copy link buttons
   // (which need the assignment's confirm link) appear immediately instead of only
@@ -10463,6 +10465,7 @@ function openTeamPayFor(artistId) {
 
 function teamPayItemLabel(i) {
   if (i.kind === "due") return { title: `Amount owed${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
+  if (i.kind === "bonus") return { title: `🎁 Bonus${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "reimbursement") return { title: `Reimbursement${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   return { title: `${fmtDate(i.date)} · ${i.place}`, sub: [packageName(i.eventType), i.stage === "Cancelled" ? "cancelled event" : ""].filter(Boolean).join(" · ") };
 }
@@ -10591,6 +10594,81 @@ function drawTeamPayments(box, data, reload) {
   $("#tpfLedger")?.addEventListener("click", () => openArtistLedger(one.id));
   box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtistQ"); if (s) s.value = (TEAM.find((m) => m.id === v.artist) || {}).name || ""; redraw(); }));
   wireTeamPayEntries(box, shown, data, reload);
+}
+
+// Events an artist played or is booked on (from their fees), newest first, for picking one.
+function artistEventsFor(ar) {
+  const seen = new Map();
+  ((ar && ar.items) || []).filter((i) => i.leadId && i.kind === "fee").forEach((i) => {
+    const l = LEADS.find((x) => x.id === i.leadId);
+    if (!seen.has(i.leadId)) seen.set(i.leadId, { leadId: i.leadId, date: i.date || "", label: [i.date ? fmtDate(i.date) : "", i.place, l ? l.name : ""].filter(Boolean).join(" · ") });
+  });
+  return [...seen.values()].sort((x, y) => String(y.date).localeCompare(String(x.date)));
+}
+
+// A bonus: an expense of the event, and a credit on the artist's ledger ("Bonus"). Usually handed over there and then,
+// so it is always saved as paid on the day: the artist's balance doesn't change.
+function openBonusModal(data, opts = {}) {
+  const root = document.getElementById("modalRoot");
+  const founders = new Set((data && data.founders) || []);
+  const of = (id) => ((data && data.artists) || []).find((x) => x.id === id);
+  const lead = opts.leadId ? LEADS.find((l) => l.id === opts.leadId) : null;
+  const people = opts.leadId
+    ? TEAM.filter((m) => (opts.lineup || []).includes(m.id) || (of(m.id) && of(m.id).items.some((i) => i.leadId === opts.leadId))).filter((m) => !founders.has(m.id))
+    : TEAM.filter((m) => !founders.has(m.id));
+  people.sort((x, y) => x.name.localeCompare(y.name));
+  const today = (data && data.today) || todayYmd(), modes = (data && data.modes) || ["UPI", "Cash", "Bank transfer"];
+  root.innerHTML = `<div class="modal-overlay" id="bnOverlay"><div class="modal-card" style="width:480px; max-width:96vw;">
+    <div class="modal-head"><h3>🎁 Give a bonus</h3><button class="icon-btn" aria-label="Close" id="bnClose">${ICON_X}</button></div>
+    <div class="modal-body">
+      <p class="muted small" style="margin-top:0;">A gesture over and above the fee. It's added to the event's expenses and shows on the artist's ledger as a bonus, without changing their balance.</p>
+      <label for="bnWho">Artist</label>
+      <select id="bnWho"><option value="">Choose…</option>${people.map((m) => `<option value="${escH(m.id)}" ${m.id === opts.teamId ? "selected" : ""}>${escH(m.name)}</option>`).join("")}</select>
+      <label for="bnEvent" style="display:block; margin-top:10px;">Event</label>
+      ${lead ? `<div id="bnEventFixed" style="padding:6px 0;"><b>${fmtDate(lead.date)} · ${escH(lead.city || "")}</b> <span class="muted small">${escH(lead.name)}</span></div>` : `<select id="bnEvent"></select>`}
+      <div class="tp-pay-card" style="margin-top:12px;">
+        <label class="muted small" for="bnAmt">Bonus ₹</label><input type="number" id="bnAmt" min="1" inputmode="numeric" style="font-size:18px; font-weight:700;" />
+        <label class="muted small" for="bnNote" style="display:block; margin-top:8px;">Note (optional)</label><input id="bnNote" maxlength="200" placeholder="e.g. for the extra hour" />
+        <div class="row-2" style="margin-top:10px;">
+          <div><label class="muted small" for="bnDate">Given on</label><input type="date" id="bnDate" value="${today}" max="${today}" data-no-clear /></div>
+          <div><label class="muted small" for="bnMode">Paid by</label><select id="bnMode">${modes.map((m) => `<option value="${m}" ${m === "Cash" ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+        </div>
+        <p class="muted small" id="bnHint" style="margin:8px 0 0;"></p>
+        <button class="btn-primary full" id="bnSave" disabled style="margin-top:10px;">Save bonus</button>
+      </div>
+    </div></div></div>`;
+  const $ = (s) => root.querySelector(s);
+  // Cancel just re-opens what was underneath, through its own opener.
+  const cancel = () => { root.innerHTML = ""; if (opts.onDone) opts.onDone(); };
+  $("#bnClose").addEventListener("click", cancel);
+  $("#bnOverlay").addEventListener("click", (e) => { if (e.target.id === "bnOverlay") cancel(); });
+  const fillEvents = () => {
+    if (lead) return;
+    const evs = artistEventsFor(of($("#bnWho").value));
+    $("#bnEvent").innerHTML = !$("#bnWho").value ? `<option value="">Pick the artist first</option>` : evs.length ? evs.map((x) => `<option value="${escH(x.leadId)}">${escH(x.label)}</option>`).join("") : `<option value="">No events with a fee for this artist</option>`;
+    const played = evs.find((x) => x.date && x.date <= today);
+    if (played) $("#bnEvent").value = played.leadId; // the latest event already played: the usual one
+  };
+  const draw = () => {
+    const n = Math.round(Number($("#bnAmt").value)) || 0, who = (TEAM.find((m) => m.id === $("#bnWho").value) || {}).name || "";
+    $("#bnHint").textContent = !n || !who ? "" : `A gesture, not part of any fee. ${who.split(" ")[0]}'s ledger shows it as a bonus and paid the same day, so their balance doesn't change.`;
+    $("#bnSave").disabled = !(n > 0 && $("#bnWho").value && (lead || $("#bnEvent").value));
+    $("#bnSave").textContent = n > 0 ? `Save ${inr(n)} bonus` : "Save bonus";
+  };
+  $("#bnWho").addEventListener("change", () => { fillEvents(); draw(); });
+  $("#bnEvent")?.addEventListener("change", draw);
+  $("#bnAmt").addEventListener("input", draw);
+  fillEvents(); draw();
+  $("#bnSave").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, paidNow = true;
+    if (!$("#bnDate").value) return alert("Pick the date it was given.");
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      await api("/api/team-pay/bonus", { method: "POST", body: JSON.stringify({ teamId: $("#bnWho").value, leadId: lead ? lead.id : $("#bnEvent").value, amount: Math.round(Number($("#bnAmt").value)), note: $("#bnNote").value, paidNow, paidOn: $("#bnDate").value, mode: $("#bnMode").value }) });
+      root.innerHTML = "";
+      if (opts.onDone) opts.onDone(); else renderMain();
+    } catch (err) { alert(err.message); draw(); }
+  });
 }
 
 // An advance: money paid before it is owed. It is kept against the artist and comes off their dues by itself, first
@@ -10948,12 +11026,12 @@ function openArtistPayModal(artist, data, opts = {}) {
       <div class="modal-card" style="width:560px; max-width:96vw;">
         <div class="modal-head"><h3>Pay ${escH(artist.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body" id="tpBody">
-          <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:4px; flex-wrap:wrap;"><button class="btn-ghost" id="tpHistoryBtn" style="font-size:12.5px; padding:4px 10px;">🧾 Payment history</button><button class="btn-ghost" id="tpLedgerBtn" style="font-size:12.5px; padding:4px 10px;">📒 Ledger</button><button class="btn-ghost" id="tpAddDueBtn" style="font-size:12.5px; padding:4px 10px;">+ Add amount owed</button></div>
+          <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:4px; flex-wrap:wrap;"><button class="btn-ghost" id="tpHistoryBtn" style="font-size:12.5px; padding:4px 10px;">🧾 Payment history</button><button class="btn-ghost" id="tpLedgerBtn" style="font-size:12.5px; padding:4px 10px;">📒 Ledger</button><button class="btn-ghost" id="tpAddDueBtn" style="font-size:12.5px; padding:4px 10px;">+ Add amount owed</button><button class="btn-ghost" id="tpBonusBtn" style="font-size:12.5px; padding:4px 10px;">🎁 Add bonus</button></div>
           <div class="card" id="tpAddDue" hidden style="padding:10px 12px; margin-bottom:10px;">
             <div class="muted small" style="margin-bottom:6px;">Anything we owe ${escH(artist.name.split(" ")[0])} that isn't a fee on a line-up — e.g. old dues from before the CRM. It's added to what's due now.</div>
             <div class="row-2">
               <input type="number" id="tpDueAmt" min="1" inputmode="numeric" placeholder="Amount ₹" />
-              <select id="tpDueLead"><option value="">No particular event</option>${(artist.events || []).map((l) => `<option value="${escH(l.leadId)}">${fmtDate(l.date)} · ${escH(l.name)}</option>`).join("")}</select>
+              <select id="tpDueLead"><option value="">No particular event</option>${artistEventsFor(artist).map((l) => `<option value="${escH(l.leadId)}">${escH(l.label)}</option>`).join("")}</select>
             </div>
             <input id="tpDueWhat" maxlength="200" placeholder="What's it for? e.g. Dues from the March event" style="margin-top:6px;" />
             <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-primary" id="tpDueSave" style="font-size:12.5px; padding:5px 12px;">Add</button><button class="btn-ghost" id="tpDueCancel" style="font-size:12.5px; padding:5px 12px;">Cancel</button></div>
@@ -11069,6 +11147,7 @@ function openArtistPayModal(artist, data, opts = {}) {
   q("#tpLedgerBtn").addEventListener("click", () => openArtistLedger(artist.id, { onClose: () => openArtistPayModal(artist, data, opts) }));
   q("#tpAddDueBtn").addEventListener("click", () => { q("#tpAddDue").hidden = false; q("#tpAddDueBtn").hidden = true; q("#tpDueAmt").focus(); });
   q("#tpDueCancel").addEventListener("click", () => { q("#tpAddDue").hidden = true; q("#tpAddDueBtn").hidden = false; });
+  q("#tpBonusBtn").addEventListener("click", () => openBonusModal(data, { teamId: artist.id, onDone: reopen }));
   q("#tpDueSave").addEventListener("click", async (e) => {
     const amount = Math.round(Number(q("#tpDueAmt").value)), what = q("#tpDueWhat").value.trim();
     if (!(amount > 0)) return alert("Enter the amount owed.");
@@ -15778,6 +15857,7 @@ const perfLegWhen = (l) => [l.departureAt ? fmtDate(l.departureAt) : "", l.depar
 const perfMaps = (e) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([e.venue, e.city].filter(Boolean).join(", "))}`;
 const perfMoneyLabel = (i) => i.kind === "fee" ? `Fee · ${i.place || "event"}${i.date ? ` · ${fmtDate(i.date)}` : ""}`
   : i.kind === "due" ? `Amount owed${i.what ? ` · ${i.what}` : ""}${i.place ? ` · ${i.place}` : ""}`
+  : i.kind === "bonus" ? `🎁 Bonus${i.place ? ` · ${i.place}` : ""}${i.what ? ` · ${i.what}` : ""}`
   : `Reimbursement${i.what ? ` · ${i.what}` : ""}${i.place ? ` · ${i.place}` : ""}`;
 // What an artist's pay for one event looks like: paid / part paid / due / after the event.
 function perfPayLine(e) {

@@ -4471,11 +4471,12 @@ app.get("/api/leads/:id/profit", requireAuth, requireSection("accounts"), async 
   const one = async (sql, p) => Number((await pool.query(sql, p)).rows[0].n);
   const fee = Number(lead.final_amount || lead.quote_amount || 0);
   const artists = sumNet(costs.filter((c) => c.category === "artist_fee"));
-  const claims = sumNet(costs.filter((c) => c.category === "reimbursement"));
+  const isBonus = (c) => c.category === "reimbursement" && /^Bonus/.test(c.head || "");
+  const claims = sumNet(costs.filter((c) => c.category === "reimbursement" && !isBonus(c))), bonuses = sumNet(costs.filter(isBonus));
   const other = costs.filter((c) => c.category !== "artist_fee" && c.category !== "reimbursement" && Number(c.net) > 0);
   const total = sumNet(costs);
   res.json({
-    fee, artists, claims, other: other.map((c) => ({ head: c.head, amount: Number(c.net) })), otherTotal: sumNet(other), costs: total, profit: fee - total,
+    fee, artists, claims, bonuses, other: other.map((c) => ({ head: c.head, amount: Number(c.net) })), otherTotal: sumNet(other), costs: total, profit: fee - total,
     billed: await one("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE lead_id = ANY($1) AND type = 'client_reimbursement'", [ids]),
     missingFees: await one(`SELECT COUNT(*) AS n FROM event_assignments ea WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND NOT (ea.team_id = ANY($2::text[]))
       AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.lead_id = ea.lead_id AND e.team_id = ea.team_id AND e.category = 'artist_fee')`, [liveIds, founders]),
@@ -5222,7 +5223,24 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
 });
 
 app.delete("/api/expenses/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
-  const exp = (await pool.query("SELECT payout_id, paid_amount, paid FROM expenses WHERE id = $1", [req.params.id])).rows[0];
+  const exp = (await pool.query("SELECT payout_id, paid_amount, paid, head, team_id, amount, lead_id FROM expenses WHERE id = $1", [req.params.id])).rows[0];
+  // A bonus is one entry with its own payment: removing it removes both (only when that payment covers nothing else).
+  if (exp && /^Bonus/.test(exp.head || "") && exp.payout_id) {
+    const others = (await pool.query("SELECT 1 FROM team_payout_items WHERE payout_id = $1 AND expense_id <> $2 LIMIT 1", [exp.payout_id, req.params.id])).rows.length;
+    if (!others) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("DELETE FROM team_payout_items WHERE payout_id = $1", [exp.payout_id]);
+        await client.query("DELETE FROM expenses WHERE id = $1", [req.params.id]);
+        await client.query("DELETE FROM team_payouts WHERE id = $1", [exp.payout_id]);
+        await client.query("COMMIT");
+      } catch (err) { await client.query("ROLLBACK").catch(() => {}); return res.status(500).json({ error: "Couldn't remove the bonus. Nothing was changed." }); }
+      finally { client.release(); }
+      logActivity(req, `Removed a bonus: ${exp.head} — ₹${Number(exp.amount).toLocaleString("en-IN")}`, exp.lead_id);
+      return res.status(204).end();
+    }
+  }
   if (exp && (exp.payout_id || (!exp.paid && Number(exp.paid_amount) > 0))) return res.status(400).json({ error: "This was paid through Team Pay. Undo that payment there before removing it." });
   if ((await pool.query("SELECT 1 FROM payments WHERE expense_id = $1 AND payment_mode = 'Adjusted against fee'", [req.params.id])).rows.length) {
     return res.status(400).json({ error: "This was adjusted against the client's fee — remove it in Payments & receipts instead." });
@@ -5446,7 +5464,7 @@ app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, 
     const paidAmount = r.paid ? amount : Math.min(amount, Number(r.paid_amount || 0));
     const left = amount - paidAmount;
     a.items.push({
-      id: r.id, kind: r.category === "reimbursement" ? (/^Amount owed/.test(r.head || "") ? "due" : "reimbursement") : "fee", amount, paid: !!r.paid, paidAmount, left, billed: !!r.billed_payment,
+      id: r.id, kind: r.category === "reimbursement" ? (/^Amount owed/.test(r.head || "") ? "due" : /^Bonus/.test(r.head || "") ? "bonus" : "reimbursement") : "fee", amount, paid: !!r.paid, paidAmount, left, billed: !!r.billed_payment,
       paymentDate: r.payment_date, mode: r.payment_mode, payoutId: r.payout_id, confirmed: !!r.member_received,
       leadId: r.lead_id, place: r.lead_id ? placeOf(r) : "General", date: r.date, eventType: r.event_type, stage: r.stage, due, notes: r.notes,
     });
@@ -5484,6 +5502,45 @@ app.post("/api/team-pay/dues", requireAuth, requireSection("accounts"), requireA
     VALUES ($1, $2, $3, $4, $5, 0, $6, $7, 'reimbursement', 1, $8)`, [id, leadId, teamId, `Amount owed — ${m.name}`, amount, what, new Date().toISOString(), await actorName(req.user)]);
   logActivity(req, `Added an amount owed to ${m.name}: ₹${amount.toLocaleString("en-IN")} — ${what}`, leadId);
   res.status(201).json({ id });
+});
+
+// A bonus for an artist on an event: an expense of that event, and on the artist's ledger. It's a gesture handed over
+// there and then, not part of any fee, so it is always recorded as paid on the day: credit and debit together, the
+// balance (and any advance) never moves.
+app.post("/api/team-pay/bonus", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const teamId = String(req.body.teamId || ""), leadId = String(req.body.leadId || "");
+  const amount = Math.round(Number(req.body.amount)), note = cleanText(req.body.note, 200), paidNow = true;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return res.status(400).json({ error: "Enter the bonus amount." });
+  const m = (await pool.query("SELECT id, name FROM team WHERE id = $1", [teamId])).rows[0];
+  if (!m) return res.status(404).json({ error: "Artist not found" });
+  const lead = (await pool.query("SELECT id, name, venue, city, date, stage FROM leads WHERE id = $1", [leadId])).rows[0];
+  if (!lead) return res.status(400).json({ error: "Pick the event the bonus is for." });
+  const paidOn = String(req.body.paidOn || todayIST()), mode = TEAM_PAY_MODES.includes(req.body.mode) ? req.body.mode : null;
+  if (paidNow && !mode) return res.status(400).json({ error: "Choose how it was paid." });
+  if (paidNow && (!isDayString(paidOn) || paidOn > todayIST())) return res.status(400).json({ error: "Pick the date it was paid (today or earlier)." });
+  const id = uuid(), now = new Date().toISOString(), by = await actorName(req.user);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO expenses (id, lead_id, team_id, head, amount, paid, notes, created_at, category, approved, requested_by)
+      VALUES ($1, $2, $3, $4, $5, 0, $6, $7, 'reimbursement', 1, $8)`, [id, lead.id, m.id, `Bonus — ${m.name}`, amount, note || null, now, by]);
+    if (paidNow) {
+      const payoutId = uuid();
+      await client.query("INSERT INTO team_payouts (id, team_id, amount, paid_on, mode, reference, note, created_by, created_at, extra, extra_total) VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,0,0)",
+        [payoutId, m.id, amount, paidOn, mode, "Bonus", by, now]);
+      await client.query("INSERT INTO team_payout_items (payout_id, expense_id, amount) VALUES ($1,$2,$3)", [payoutId, id, amount]);
+      await client.query("UPDATE expenses SET paid = 1, paid_amount = $1, payout_id = $2, payment_date = $3, payment_mode = $4 WHERE id = $5", [amount, payoutId, paidOn, mode, id]);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Bonus failed:", err.message);
+    return res.status(500).json({ error: "Couldn't save the bonus. Nothing was changed — please try again." });
+  } finally { client.release(); }
+  res.status(201).json({ id });
+  const place = placeOf(lead);
+  addTeamNotification(m.id, `🎁 Bonus: ₹${amount.toLocaleString("en-IN")} for ${place}${note ? ` — ${note}` : ""}. ${paidNow ? `Paid by ${mode} on ${paidOn}.` : "Added to what we owe you."} Thank you! 🎶`).catch(() => {});
+  logActivity(req, `Bonus to ${m.name}: ₹${amount.toLocaleString("en-IN")}${note ? ` — ${note}` : ""}${paidNow ? ` (paid by ${mode})` : " (to pay)"}`, lead.id);
 });
 
 // Set a fee for an artist on an event that doesn't have one yet.
@@ -7240,7 +7297,7 @@ async function buildArtistPortal(p) {
     WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND ea.team_id <> $2 ORDER BY t.name`, [ids, p.member.id])).rows : [];
   for (const e of events) e.lineup = crew.filter((c) => c.lead_id === e.leadId).map((c) => ({ name: c.name, role: c.role || "", confirmed: c.status === "accepted" }));
   const claimRows = await attachReceiptInfo((await pool.query(
-    "SELECT * FROM expenses WHERE category = 'reimbursement' AND head NOT LIKE 'Amount owed%' AND team_id = $1 AND lead_id = ANY($2::text[]) ORDER BY created_at DESC",
+    "SELECT * FROM expenses WHERE category = 'reimbursement' AND head NOT LIKE 'Amount owed%' AND head NOT LIKE 'Bonus%' AND team_id = $1 AND lead_id = ANY($2::text[]) ORDER BY created_at DESC",
     [p.member.id, p.rows.map((r) => r.lead_id)])).rows);
   for (const e of events) {
     const row = p.rows.find((r) => r.confirm_token === e.confirmToken);
@@ -7273,17 +7330,18 @@ async function artistLedger(teamId) {
   const payouts = (await pool.query(`SELECT p.id, p.amount, p.paid_on, p.mode, p.reference, p.extra_total, p.created_at,
       COALESCE((SELECT json_agg(json_build_object('e', i.expense_id, 'a', i.amount)) FROM team_payout_items i WHERE i.payout_id = p.id), '[]') AS covers
     FROM team_payouts p WHERE p.team_id = $1`, [teamId])).rows;
-  const label = (r) => r.category === "artist_fee" ? `Fee — ${r.lead_id ? placeOf(r) : "event"}` : /^Amount owed/.test(r.head || "") ? `Amount owed${r.notes ? ` — ${r.notes}` : ""}` : `Reimbursement${r.notes ? ` — ${r.notes}` : ""}${r.lead_id ? ` (${placeOf(r)})` : ""}`;
+  const label = (r) => r.category === "artist_fee" ? `Fee — ${r.lead_id ? placeOf(r) : "event"}` : /^Amount owed/.test(r.head || "") ? `Amount owed${r.notes ? ` — ${r.notes}` : ""}` : /^Bonus/.test(r.head || "") ? `Bonus${r.lead_id ? ` — ${placeOf(r)}` : ""}${r.notes ? ` (${r.notes})` : ""}` : `Reimbursement${r.notes ? ` — ${r.notes}` : ""}${r.lead_id ? ` (${placeOf(r)})` : ""}`;
   const out = [], through = {};
   for (const p of payouts) {
     const covers = (p.covers || []).map((c) => ({ id: c.e, amount: Number(c.a) }));
     covers.forEach((c) => { through[c.id] = (through[c.id] || 0) + c.amount; });
     const what = covers.map((c) => items.find((r) => r.id === c.id)).filter(Boolean).map((r) => (r.lead_id ? placeOf(r) : r.category === "artist_fee" ? "fee" : "claim"));
-    out.push({ date: p.paid_on, what: `Payment${p.mode ? ` by ${p.mode}` : ""}${p.reference ? ` (ref ${p.reference})` : ""}${what.length ? ` — for ${[...new Set(what)].slice(0, 3).join("; ")}` : ""}${Number(p.extra_total) > 0 ? `${what.length ? "," : " —"} includes advance` : ""}`, credit: 0, debit: Number(p.amount), order: 1, at: p.created_at });
+    const bonusOnly = covers.length && covers.every((c) => /^Bonus/.test((items.find((r) => r.id === c.id) || {}).head || ""));
+    out.push({ date: p.paid_on, what: `${bonusOnly ? "Bonus paid" : "Payment"}${p.mode ? ` by ${p.mode}` : ""}${p.reference ? ` (ref ${p.reference})` : ""}${what.length ? ` — for ${[...new Set(what)].slice(0, 3).join("; ")}` : ""}${Number(p.extra_total) > 0 ? `${what.length ? "," : " —"} includes advance` : ""}`, credit: 0, debit: Number(p.amount), order: 1, at: p.created_at });
   }
   for (const r of items) {
     const amount = Number(r.amount), due = r.category !== "artist_fee" || !r.date || r.date < today || r.stage === "Completed";
-    if (due) out.push({ date: (r.category === "artist_fee" && r.date) || String(r.created_at || "").slice(0, 10) || r.date, what: label(r), credit: amount, debit: 0, order: 0, at: r.created_at });
+    if (due) out.push({ date: (r.category === "artist_fee" && r.date) || (/^Bonus/.test(r.head || "") && r.payment_date) || String(r.created_at || "").slice(0, 10) || r.date, what: label(r), credit: amount, debit: 0, order: 0, at: r.created_at });
     const paid = r.paid ? amount : Math.min(amount, Number(r.paid_amount || 0)), hand = paid - (through[r.id] || 0);
     if (hand > 0) out.push({ date: r.payment_date || r.date || String(r.created_at || "").slice(0, 10), what: `Payment${r.payment_mode ? ` by ${r.payment_mode}` : ""} — for ${label(r).replace(/^Fee — /, "fee, ")}`, credit: 0, debit: hand, order: 1, at: r.created_at });
   }
@@ -7310,7 +7368,7 @@ async function artistMoney(teamId) {
     ORDER BY l.date ASC NULLS LAST, e.created_at ASC`, [teamId])).rows;
   const items = rows.map((r) => {
     const amount = Number(r.amount), paidAmount = r.paid ? amount : Math.min(amount, Number(r.paid_amount || 0));
-    const kind = r.category === "reimbursement" ? (/^Amount owed/.test(r.head || "") ? "due" : "reimbursement") : "fee";
+    const kind = r.category === "reimbursement" ? (/^Amount owed/.test(r.head || "") ? "due" : /^Bonus/.test(r.head || "") ? "bonus" : "reimbursement") : "fee";
     const due = kind !== "fee" || !r.date || r.date < today || r.stage === "Completed";
     return { id: r.id, kind, amount, paidAmount, left: amount - paidAmount, paid: !!r.paid, due, date: r.date, leadId: r.lead_id,
       place: r.lead_id ? placeOf(r) : "", what: kind === "fee" ? "" : (r.notes || ""), paymentDate: r.payment_date, mode: r.payment_mode, memberReceived: !!r.member_received };
@@ -7475,7 +7533,7 @@ app.patch("/api/travel-penalties/:id", requireAuth, requireAdmin, async (req, re
   if (action === "apply") {
     await pool.query("UPDATE travel_penalties SET status = 'applied', decided_at = $2, decided_by = $3 WHERE id = $1", [pen.id, now, who]);
     const held = (await pool.query(`UPDATE expenses SET withheld_by = $1 WHERE team_id = $2 AND lead_id = ANY($3) AND category = 'reimbursement'
-      AND head NOT LIKE 'Amount owed%' AND paid = 0 AND COALESCE(paid_amount, 0) = 0 AND withheld_by IS NULL RETURNING amount`, [pen.id, pen.team_id, ids])).rows;
+      AND head NOT LIKE 'Amount owed%' AND head NOT LIKE 'Bonus%' AND paid = 0 AND COALESCE(paid_amount, 0) = 0 AND withheld_by IS NULL RETURNING amount`, [pen.id, pen.team_id, ids])).rows;
     const sum = held.reduce((s, r) => s + Number(r.amount), 0);
     await addTeamNotification(pen.team_id, `Your check-in for ${leg ? legWhat(leg) : "your journey"} was ${pen.kind === "late" ? "late" : "missed"}, so travel reimbursement for this trip is withheld${sum ? ` (${"₹" + sum.toLocaleString("en-IN")})` : ""}. Please check in at least 1 hour before departure.`);
     logActivity(req, `Check-in penalty applied for ${pen.name}${sum ? ` — ₹${sum.toLocaleString("en-IN")} reimbursement withheld` : ""}`, pen.lead_id);

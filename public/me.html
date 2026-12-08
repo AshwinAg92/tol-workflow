@@ -206,7 +206,7 @@
     function moneyHtml() {
       const m = data.money || { items: [], history: [], owedNow: 0, upcoming: 0, received: 0 };
       const byId = Object.fromEntries(m.items.map((i) => [i.id, i]));
-      const label = (i) => (i.kind === "fee" ? `Fee · ${i.place || "event"}${i.date ? " · " + fmtDate(i.date) : ""}` : `${i.kind === "due" ? "Amount owed" : "Reimbursement"}${i.what ? " · " + i.what : ""}${i.place ? " · " + i.place : ""}`);
+      const label = (i) => (i.kind === "fee" ? `Fee · ${i.place || "event"}${i.date ? " · " + fmtDate(i.date) : ""}` : `${i.kind === "due" ? "Amount owed" : i.kind === "bonus" ? "🎁 Bonus" : "Reimbursement"}${i.what ? " · " + i.what : ""}${i.place ? " · " + i.place : ""}`);
       const line = (i) => `<div class="claim"><div><b>${esc(label(i))}</b>${i.paidAmount > 0 ? `<div class="muted">${inr(i.paidAmount)} of ${inr(i.amount)} paid</div>` : ""}</div><b>${inr(i.left)}</b></div>`;
       const owed = m.items.filter((i) => i.due && i.left > 0), later = m.items.filter((i) => !i.due && i.left > 0);
       return `<div class="card"><div class="muted">${m.owedNow < 0 ? "Balance — paid to you in advance" : "Owed to you now"}</div><div class="title" style="color:${m.owedNow > 0 ? "#A6432B" : "#1C7A80"};">${inr(m.owedNow)}</div>
