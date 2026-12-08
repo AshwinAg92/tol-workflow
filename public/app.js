@@ -9493,10 +9493,9 @@ const ACCT_PHONE_BATCH = 15;
 const ACCT_PHONE_TXNS = 10;
 
 async function renderAccounts(main) {
-  const [{ bookings, totals }, expenses, pendingReimbursements] = await Promise.all([
+  const [{ bookings, totals }, expenses] = await Promise.all([
     api("/api/accounts"),
     api("/api/expenses"),
-    api("/api/reimbursements/pending").catch(() => []),
   ]);
   const sortedBookings = bookings.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
 
@@ -9542,7 +9541,7 @@ async function renderAccounts(main) {
     <div class="section-label">Events — tap one to add a payment or view its ledger</div>
     <div id="acctCards" style="margin-bottom:24px;"></div>
 
-    <div class="section-label" style="justify-content:space-between;">Add an expense or artist fee <button class="btn-ghost filters-toggle" id="acctExpenseToggle">Open</button></div>
+    <div class="section-label" style="justify-content:space-between;">Add an expense <button class="btn-ghost filters-toggle" id="acctExpenseToggle">Open</button></div>
     <div class="card acct-expense-card" id="acctExpenseCard" style="margin-bottom:20px;">
       <div class="upload-form" style="margin-bottom:0;">
         <select id="expLead">
@@ -9550,15 +9549,10 @@ async function renderAccounts(main) {
           ${LEADS.slice().sort((a, b) => new Date(a.date) - new Date(b.date)).map((l) => `<option value="${l.id}">${l.name} — ${fmtDate(l.date)}${l.city ? `, ${l.city}` : ""}</option>`).join("")}
         </select>
         <select id="expType">
-          <optgroup label="Artist fee">
-            ${TEAM.map((m) => `<option value="team:${m.id}">${m.name}</option>`).join("")}
-          </optgroup>
-          <optgroup label="Other">
-            <option value="Travel">Travel</option>
-            <option value="Lights">Lights</option>
-            <option value="Sound">Sound</option>
-            <option value="custom">Custom…</option>
-          </optgroup>
+          <option value="Travel">Travel</option>
+          <option value="Lights">Lights</option>
+          <option value="Sound">Sound</option>
+          <option value="custom">Custom…</option>
         </select>
         <input id="expCustomHead" placeholder="Custom expense name" style="display:none; flex:1; min-width:140px;" />
         <input id="expAmount" type="number" placeholder="Amount ₹" style="width:130px;" />
@@ -9577,13 +9571,10 @@ async function renderAccounts(main) {
 
     ${(() => {
       const owedToArtists = expenses.filter((e) => !e.paid && isTeamPayRow(e));
-      return owedToArtists.length ? `<div class="card" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🎵 Artist fees and reimbursements are paid in <b>Team Pay</b> — ${owedToArtists.length} unpaid, ${inr(owedToArtists.reduce((s, e) => s + e.amount, 0))}.</span><button class="btn-ghost" id="acctOpenTeamPay">Open Team Pay</button></div>` : "";
+      return `<div class="card" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🎵 Everything to do with artists (fees, reimbursement claims, advances, payments and ledgers) is in <b>Team Pay</b>${owedToArtists.length ? ` — ${owedToArtists.length} unpaid, ${inr(owedToArtists.reduce((s, e) => s + e.amount, 0))}` : ""}.</span><button class="btn-ghost" id="acctOpenTeamPay">Open Team Pay</button></div>`;
     })()}
     <div class="section-label">Pending expenses (not yet paid)${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length ? ` — ${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length}` : ""}</div>
     <div class="card" style="margin-bottom:20px;"><div id="expenseRows"></div></div>
-
-    <div class="section-label">Reimbursement requests${pendingReimbursements.length ? ` — ${pendingReimbursements.length} pending` : ""}</div>
-    <div class="card" style="margin-bottom:20px;"><div id="reimbRows"></div></div>
 
     <div class="section-label">Recent transactions</div>
     <div class="card"><div id="txnRows"><p class="muted small">Loading…</p></div></div>
@@ -9774,65 +9765,6 @@ async function renderAccounts(main) {
     });
   }
   renderExpenseRows();
-
-  // ---- Reimbursement requests: compact tap-friendly rows ----
-  function renderReimbRows() {
-    const reimbRows = main.querySelector("#reimbRows");
-    if (pendingReimbursements.length === 0) { reimbRows.innerHTML = `<p class="muted small">No reimbursement requests pending</p>`; return; }
-    reimbRows.innerHTML = "";
-    pendingReimbursements.forEach((r) => {
-      const lead = LEADS.find((l) => l.id === r.lead_id);
-      reimbRows.appendChild(el(`
-        <div class="dash-list-item">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <div>
-              <div>${r.head}${r.notes ? ` <span class="muted small">— ${r.notes}</span>` : ""}</div>
-              <div class="muted small">${lead ? lead.name : "General"} · requested by ${r.requested_by || "—"}</div>
-              <div class="small" style="margin-top:4px;">${(r.receipts || []).length ? r.receipts.map((x, i) => /^image\//.test(x.mime || "") ? `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener" title="Open full size"><img src="/api/reimbursement-receipts/${x.id}/file" alt="Slip ${i + 1}" class="slip-thumb" loading="lazy" /></a>` : `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener">📎 Receipt ${i + 1}</a>`).join(" ") : `<span style="color:#B6752C;">⚠ No receipt attached</span>`}</div>
-            </div>
-          </div>
-          <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px;">
-            <input type="number" class="reimb-amount" data-reimb-id="${r.id}" value="${r.amount}" style="width:90px;" />
-            <input type="date" class="reimb-date" data-reimb-id="${r.id}" max="${todayYmd()}" style="flex:1; min-width:130px;" />
-            <select class="reimb-mode" data-reimb-id="${r.id}" style="width:100px;">
-              <option value="">Mode —</option>
-              <option value="Cash">Cash</option>
-              <option value="UPI">UPI</option>
-            </select>
-            <button class="btn-ghost reimb-approve-btn" data-reimb-id="${r.id}" style="padding:5px 10px; font-size:12.5px;">Approve</button>
-            <button class="icon-btn" aria-label="Remove" data-reject-reimb="${r.id}">${ICON_X}</button>
-          </div>
-        </div>
-      `));
-    });
-    reimbRows.querySelectorAll(".reimb-approve-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.reimbId;
-        const amount = reimbRows.querySelector(`.reimb-amount[data-reimb-id="${id}"]`).value;
-        const date = reimbRows.querySelector(`.reimb-date[data-reimb-id="${id}"]`).value;
-        const mode = reimbRows.querySelector(`.reimb-mode[data-reimb-id="${id}"]`).value;
-        const markPaid = confirm("Mark this reimbursement as paid now? Cancel to approve it as unpaid (settle later).");
-        if (markPaid && !date) return alert("Enter the payment date before marking this paid.");
-        try {
-          await api(`/api/reimbursements/${id}/approve`, {
-            method: "POST",
-            body: JSON.stringify({ amount, paid: markPaid, paymentDate: date || null, paymentMode: mode || null }),
-          });
-          renderMain();
-        } catch (err) {
-          alert(err.message);
-        }
-      });
-    });
-    reimbRows.querySelectorAll("[data-reject-reimb]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        if (!confirm("Reject and remove this reimbursement request?")) return;
-        await api(`/api/reimbursements/${btn.dataset.rejectReimb}`, { method: "DELETE" });
-        renderMain();
-      });
-    });
-  }
-  renderReimbRows();
 
   main.querySelector("#expType").addEventListener("change", (e) => {
     main.querySelector("#expCustomHead").style.display = e.target.value === "custom" ? "block" : "none";
@@ -10149,6 +10081,7 @@ function refreshTodayAfterModal() {
 
 function openTodayRow(sectionId, leadId, artistId) {
   if (sectionId === "artistpay") return openTeamPayFor(artistId);
+  if (sectionId === "claims") { teamPayView.tab = "claims"; return openTeamPayFor(null); }
   if (sectionId === "wrapup") return openWrapUpModal(leadId);
   const lead = LEADS.find((l) => l.id === leadId);
   if (!lead) return;
@@ -10656,7 +10589,7 @@ function drawTeamPayments(box, data, reload) {
   $("#tpfPay")?.addEventListener("click", () => openArtistPayModal(one, data));
   $("#tpfAdv")?.addEventListener("click", () => openAdvanceModal(data, one.id));
   $("#tpfLedger")?.addEventListener("click", () => openArtistLedger(one.id));
-  box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtist"); if (s) s.value = v.artist; redraw(); }));
+  box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtistQ"); if (s) s.value = (TEAM.find((m) => m.id === v.artist) || {}).name || ""; redraw(); }));
   wireTeamPayEntries(box, shown, data, reload);
 }
 
@@ -10717,9 +10650,83 @@ function openAdvanceModal(data, artistId) {
   });
 }
 
+// A type-to-search artist picker: the list opens on focus, narrows as you type (any part of the name), and picking one
+// (click, or Enter for the top match) calls onPick(id). Clearing the box goes back to all artists.
+function wireArtistSearch(input, list, people, onPick) {
+  let hi = 0, matches = [];
+  const nameOf = (id) => (people.find((m) => m.id === id) || {}).name || "";
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); };
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    matches = [{ id: "", name: "All artists" }, ...people.filter((m) => !q || m.name.toLowerCase().includes(q))];
+    if (q) matches = matches.slice(1);
+    hi = Math.min(hi, Math.max(0, matches.length - 1));
+    list.innerHTML = matches.length ? matches.map((m, i) => `<div class="tp-search-opt${i === hi ? " on" : ""}${m.id ? "" : " muted"}" role="option" data-id="${escH(m.id)}" aria-selected="${i === hi}">${escH(m.name)}</div>`).join("")
+      : `<div class="tp-search-none muted small">No artist called “${escH(input.value.trim())}”</div>`;
+    list.hidden = false; input.setAttribute("aria-expanded", "true");
+    list.querySelector(".tp-search-opt.on")?.scrollIntoView({ block: "nearest" });
+  };
+  const pick = (id) => { input.value = nameOf(id); close(); input.blur(); onPick(id); };
+  input.addEventListener("focus", () => { hi = 0; input.select(); draw(); });
+  input.addEventListener("input", () => { hi = 0; draw(); if (!input.value) onPick(""); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); hi = Math.min(hi + 1, matches.length - 1); draw(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); hi = Math.max(hi - 1, 0); draw(); }
+    else if (e.key === "Enter") { e.preventDefault(); if (matches[hi]) pick(matches[hi].id); }
+    else if (e.key === "Escape") { close(); input.blur(); }
+  });
+  // mousedown (not click) so the pick lands before the box loses focus.
+  list.addEventListener("mousedown", (e) => { const o = e.target.closest(".tp-search-opt"); if (o) { e.preventDefault(); pick(o.dataset.id); } });
+  input.addEventListener("blur", () => setTimeout(() => {
+    close();
+    const typed = input.value.trim().toLowerCase();
+    // Left with half a name typed: put back the artist that's picked (or nothing for all artists).
+    if (typed !== nameOf(teamPayView.artist).toLowerCase()) input.value = nameOf(teamPayView.artist);
+  }, 150));
+}
+
+// Reimbursement claims waiting for a decision. Approve = owed to the artist (on their ledger, paid from To pay);
+// deny = removed. The artist picker narrows the list.
+function drawTeamClaims(box, claims, reload) {
+  const v = teamPayView, shown = claims.filter((c) => !v.artist || c.team_id === v.artist);
+  const who = (c) => (TEAM.find((m) => m.id === c.team_id) || {}).name || String(c.head || "").replace(/^Reimbursement — /, "");
+  const slips = (c) => (c.receipts || []).length ? c.receipts.map((x, i) => /^image\//.test(x.mime || "") ? `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener" title="Open full size"><img src="/api/reimbursement-receipts/${x.id}/file" alt="Slip ${i + 1}" class="slip-thumb" loading="lazy" /></a>` : `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener">📎 Receipt ${i + 1}</a>`).join(" ") : `<span style="color:#B6752C;">⚠ No slip attached</span>`;
+  const eventOf = (c) => { const l = LEADS.find((x) => x.id === c.lead_id); return l ? [l.name, l.city, l.date ? fmtDate(l.date) : ""].filter(Boolean).join(" · ") : "Not tied to an event"; };
+  box.innerHTML = shown.length ? shown.map((c) => `
+    <div class="card tp-claim" data-id="${escH(c.id)}">
+      <div class="tp-claim-head"><b>${escH(who(c))}</b><span class="mono">${inr(c.amount)}</span></div>
+      <div>${escH(c.notes || "Expense")}</div>
+      <div class="muted small">${escH(eventOf(c))} · claimed ${c.created_at ? fmtDate(String(c.created_at).slice(0, 10)) : ""}${c.requested_by && c.requested_by !== who(c) ? ` by ${escH(c.requested_by)}` : ""}</div>
+      <div class="small" style="margin-top:6px;">${slips(c)}</div>
+      <div class="tp-claim-act">
+        <label class="muted small" style="display:flex; align-items:center; gap:6px;">Approve ₹<input type="number" class="tc-amt" min="1" inputmode="numeric" value="${c.amount}" style="width:100px;" aria-label="Amount to approve" /></label>
+        ${c.lead_id ? `<label class="small" style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" class="tc-bill" style="width:auto;" /> Client pays this back</label>` : ""}
+        <span class="tp-claim-btns"><button class="btn-primary tc-ok">Approve</button><button class="btn-ghost tc-no">Deny</button></span>
+      </div>
+    </div>`).join("")
+    : `<div class="card"><p class="muted" style="margin:0;">${claims.length ? `No claims from ${escH((TEAM.find((m) => m.id === v.artist) || {}).name || "this artist")} waiting. ${claims.length} from others.` : "No claims waiting. Artists claim from their own app or link, and you get a notification when one comes in."}</p></div>`;
+  box.querySelectorAll(".tp-claim").forEach((card) => {
+    const c = claims.find((x) => x.id === card.dataset.id), q = (s) => card.querySelector(s);
+    q(".tc-ok").addEventListener("click", async (e) => {
+      const amount = Math.round(Number(q(".tc-amt").value));
+      if (!(amount > 0)) return alert("Enter the amount to approve.");
+      e.currentTarget.disabled = true;
+      try {
+        await api(`/api/reimbursements/${c.id}/approve`, { method: "POST", body: JSON.stringify({ amount, paid: false, billToClient: !!q(".tc-bill")?.checked }) });
+        reload();
+      } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    });
+    q(".tc-no").addEventListener("click", async (e) => {
+      if (!confirm(`Deny ${who(c)}'s claim of ${inr(c.amount)} for "${c.notes || "expense"}"? It is removed and not paid.`)) return;
+      e.currentTarget.disabled = true;
+      try { await api(`/api/reimbursements/${c.id}`, { method: "DELETE" }); reload(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    });
+  });
+}
+
 async function renderTeamPay(main) {
   main.innerHTML = `<div class="view-head"><div><h2>Team Pay</h2><p class="muted">What each artist is owed, and paying them in one go.</p></div></div><p class="muted">Loading…</p>`;
-  const data = await api("/api/team-pay");
+  const [data, claims] = await Promise.all([api("/api/team-pay"), api("/api/reimbursements/pending").catch(() => [])]);
   if (currentTab !== "teampay") return;
   const month = data.today.slice(0, 7);
   if (teamPayView.artist && !TEAM.some((m) => m.id === teamPayView.artist)) teamPayView.artist = "";
@@ -10762,12 +10769,13 @@ async function renderTeamPay(main) {
       <button type="button" class="card dash-stat dash-stat-click tp-stat" id="tpPaidStat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div><div class="muted small">${inr(paidEver)} paid in all · see payments ›</div></button>
     </div>
     <div class="tp-bar">
-      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button></div>
-      <span class="tp-artist-pick"><select id="tpArtist" aria-label="Artist"><option value="">All artists</option>${TEAM.filter((m) => !(data.founders || []).includes(m.id) || data.artists.some((a) => a.id === m.id)).sort((x, y) => x.name.localeCompare(y.name)).map((m) => `<option value="${escH(m.id)}" ${teamPayView.artist === m.id ? "selected" : ""}>${escH(m.name)}</option>`).join("")}</select><button type="button" class="btn-ghost" id="tpLedgerOpen" title="Open this artist's ledger to view or send">📒 Ledger</button></span>
+      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button><button type="button" role="tab" data-tpt="claims">Claims${claims.length ? ` <span class="tp-tab-count">${claims.length}</span>` : ""}</button></div>
+      <span class="tp-artist-pick"><span class="tp-search"><input type="search" id="tpArtistQ" placeholder="🔍 All artists — type a name" autocomplete="off" aria-label="Artist" role="combobox" aria-expanded="false" aria-controls="tpArtistList" value="${escH((TEAM.find((m) => m.id === teamPayView.artist) || {}).name || "")}" /><div class="tp-search-list" id="tpArtistList" role="listbox" hidden></div></span><button type="button" class="btn-ghost" id="tpLedgerOpen" title="Open this artist's ledger to view or send">📒 Ledger</button></span>
     </div>
     <div id="tpMade" hidden></div>
+    <div id="tpClaims" hidden></div>
     <div id="tpToPay">
-    ${data.pendingApprovals ? `<div class="card" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🧾 ${data.pendingApprovals} reimbursement request${data.pendingApprovals > 1 ? "s" : ""} waiting for your approval. Once approved, they show up here to pay.</span><button class="btn-ghost" id="tpOpenAccounts">Review in Accounts</button></div>` : ""}
+    ${claims.length ? `<div class="card" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🧾 ${claims.length} reimbursement claim${claims.length > 1 ? "s" : ""} waiting for you to approve or deny. Approved claims go on the artist's ledger and show up here to pay.</span><button class="btn-ghost" id="tpOpenClaims">Check claims</button></div>` : ""}
     ${doubles.length ? `<div class="card" style="margin-bottom:14px; border-color:var(--danger);"><b>⚠ The same fee is entered twice</b>${doubles.map((d) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;"><span>${escH(d.name)} · ${fmtDate(d.date)} · ${escH(d.place)} <span class="muted small">${d.amounts.map(inr).join(" + ")}</span></span><button class="btn-ghost tp-dup" data-id="${escH(d.id)}">Remove the extra ${inr(d.amount)}</button></div>`).join("")}</div>` : ""}
     ${data.needsFee.length ? `
       <div class="card today-section" style="margin-bottom:16px;">
@@ -10792,20 +10800,28 @@ async function renderTeamPay(main) {
   // Saving a correction redraws everything, at the same place on the page.
   const reload = async () => { const y = main.scrollTop, wy = window.scrollY; await renderTeamPay(main); main.scrollTop = y; window.scrollTo(0, wy); };
   const show = () => {
-    const onMade = teamPayView.tab === "made";
+    const tab = ["made", "claims"].includes(teamPayView.tab) ? teamPayView.tab : "pay", onMade = tab === "made";
     main.querySelector("#tpMade").hidden = !onMade;
-    main.querySelector("#tpToPay").hidden = onMade;
-    main.querySelectorAll("[data-tpt]").forEach((b) => { const on = (b.dataset.tpt === "made") === onMade; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
+    main.querySelector("#tpClaims").hidden = tab !== "claims";
+    main.querySelector("#tpToPay").hidden = tab !== "pay";
+    main.querySelectorAll("[data-tpt]").forEach((b) => { const on = b.dataset.tpt === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     if (onMade) drawTeamPayments(main.querySelector("#tpMade"), data, reload);
+    else if (tab === "claims") drawTeamClaims(main.querySelector("#tpClaims"), claims, reload);
     else main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
   };
   main.querySelectorAll("[data-tpt]").forEach((b) => b.addEventListener("click", () => { teamPayView.tab = b.dataset.tpt; show(); }));
   main.querySelector("#tpLedgerOpen").addEventListener("click", () => {
-    if (!teamPayView.artist) { const sel = main.querySelector("#tpArtist"); sel.focus(); return alert("Pick the artist in the list first."); }
+    if (!teamPayView.artist) { main.querySelector("#tpArtistQ").focus(); return alert("Pick the artist in the list first."); }
     openArtistLedger(teamPayView.artist);
   });
-  main.querySelector("#tpArtist").addEventListener("change", (e) => { teamPayView.artist = e.target.value; if (teamPayView.artist && teamPayView.period === "month") teamPayView.period = "all"; show(); });
-  main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtist").value = ""; show(); });
+  const pickable = TEAM.filter((m) => !(data.founders || []).includes(m.id) || data.artists.some((x) => x.id === m.id)).sort((x, y) => x.name.localeCompare(y.name));
+  wireArtistSearch(main.querySelector("#tpArtistQ"), main.querySelector("#tpArtistList"), pickable, (id) => {
+    teamPayView.artist = id;
+    if (id && teamPayView.period === "month") teamPayView.period = "all";
+    show();
+  });
+  main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtistQ").value = ""; show(); });
+  main.querySelector("#tpOpenClaims")?.addEventListener("click", () => { teamPayView.tab = "claims"; show(); window.scrollTo(0, 0); });
   show();
   main.querySelector("#tpRefresh").addEventListener("click", () => renderMain());
   main.querySelector("#tpAdvance").addEventListener("click", () => openAdvanceModal(data, teamPayView.artist));
@@ -10814,7 +10830,6 @@ async function renderTeamPay(main) {
     b.disabled = true;
     try { await api(`/api/expenses/${b.dataset.id}`, { method: "DELETE" }); renderMain(); } catch (err) { alert(err.message); b.disabled = false; }
   }));
-  main.querySelector("#tpOpenAccounts")?.addEventListener("click", () => { currentTab = "accounts"; renderNav(); renderMain(); });
   main.querySelectorAll(".tp-fee-save").forEach((b) => b.addEventListener("click", async () => {
     const n = data.needsFee[Number(b.dataset.k)];
     const amount = Number(main.querySelector(`.tp-fee-input[data-k="${b.dataset.k}"]`).value);

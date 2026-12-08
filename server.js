@@ -5260,6 +5260,10 @@ app.post("/api/reimbursements", requireAuth, requireCapability("assign_team"), a
   res.status(201).json(row);
   const lead = leadId ? (await pool.query("SELECT name, date FROM leads WHERE id = $1", [leadId])).rows[0] : null;
   logActivity(req, `Reimbursement requested for ${resolvedName}${lead ? ` (${lead.name})` : ""} — ₹${Number(amount).toLocaleString("en-IN")}, pending admin approval`, leadId || null);
+  const nowIso = new Date().toISOString(), where = lead ? [lead.name, lead.date].filter(Boolean).join(", ") : "not tied to an event";
+  pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+    [uuid(), `🧾 Reimbursement claim: ${escHtml(resolvedName)} — ₹${Number(amount).toLocaleString("en-IN")}${notes ? ` for ${escHtml(notes)}` : ""} (${escHtml(where)}), logged by ${escHtml(requestedBy)}. Approve or deny it in Team Pay → Claims.`, nowIso]).catch(() => {});
+  sendPushToAll("🧾 Reimbursement to check", `${resolvedName} — ₹${Number(amount).toLocaleString("en-IN")}${notes ? ` for ${notes}` : ""}`, "/login", { adminOnly: true }).catch(() => {});
 });
 
 // Receipts: the requester (or admin) attaches photos/PDFs; only admin or the requester can open them.
@@ -7349,7 +7353,7 @@ app.post("/api/my/claims", requireAuth, upload.single("file"), async (req, res) 
   res.status(201).json({ ok: true });
   const where = [a.city ? String(a.city).trim() : "", a.date].filter(Boolean).join(", ");
   pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
-    [uuid(), `🧾 Reimbursement claim: ${escHtml(m.name)} — ₹${amount.toLocaleString("en-IN")} for ${escHtml(what)} (${escHtml(a.client_name)}, ${escHtml(where)})${req.file ? " · slip attached" : " · no slip"}. Check it in the event's Money tab.`, now]).catch(() => {});
+    [uuid(), `🧾 Reimbursement claim: ${escHtml(m.name)} — ₹${amount.toLocaleString("en-IN")} for ${escHtml(what)} (${escHtml(a.client_name)}, ${escHtml(where)})${req.file ? " · slip attached" : " · no slip"}. Approve or deny it in Team Pay → Claims.`, now]).catch(() => {});
   logActivity({ user: null }, `Reimbursement claimed by ${m.name}: ₹${amount.toLocaleString("en-IN")} — ${what}`, a.lead_id);
   sendPushToAll("🧾 Reimbursement to check", `${m.name} — ₹${amount.toLocaleString("en-IN")} for ${what}`, "/login", { adminOnly: true }).catch(() => {});
 });
@@ -7510,7 +7514,7 @@ app.post("/api/public/me/:token/claims", upload.single("file"), async (req, res)
   // Let admin know straight away — in the app's alerts and as a push.
   const where = [row.city ? String(row.city).trim() : "", row.date].filter(Boolean).join(", ");
   pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
-    [uuid(), `🧾 Reimbursement claim: ${escHtml(p.member.name)} — ₹${amount.toLocaleString("en-IN")} for ${escHtml(what)} (${escHtml(row.client_name)}, ${escHtml(where)})${req.file ? " · slip attached" : " · no slip"}. Check it in the event's Money tab.`, now]).catch(() => {});
+    [uuid(), `🧾 Reimbursement claim: ${escHtml(p.member.name)} — ₹${amount.toLocaleString("en-IN")} for ${escHtml(what)} (${escHtml(row.client_name)}, ${escHtml(where)})${req.file ? " · slip attached" : " · no slip"}. Approve or deny it in Team Pay → Claims.`, now]).catch(() => {});
   logActivity({ user: null }, `Reimbursement claimed by ${p.member.name}: ₹${amount.toLocaleString("en-IN")} — ${what}`, row.lead_id);
   sendPushToAll("🧾 Reimbursement to check", `${p.member.name} — ₹${amount.toLocaleString("en-IN")} for ${what}`, "/login", { adminOnly: true }).catch(() => {});
 });

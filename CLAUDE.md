@@ -29,7 +29,7 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Managers never see any commercials (fees, rates, quotes, payments, invoices) or artist fees. Team tab and Musicians pool are admin-only.
 - Musicians/freelancers see only an event's location (venue/city), never the client's name — in links, screens, notifications, messages.
 - Client-facing ledger: simple — total and total due only; do not expose fee-vs-reimbursement allocation.
-- Event-specific admin actions (e.g. approving reimbursements) live in that event's Team & Expenses modal, not Accounts.
+- Everything to do with artists' money (fees, reimbursement claims, advances, payments, ledgers) lives in Team Pay; claims can also be approved in the event's Team & Expenses modal. Accounts is being phased out, so add nothing artist-related there.
 - A nav link is added whenever a new website section is added. Gallery captions show only what the admin wrote. India map uses real geocoding only.
 - Lead form: email optional, WhatsApp separate from phone, confirmed dates blocked with a graceful alternative.
 
