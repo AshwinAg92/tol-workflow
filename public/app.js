@@ -10404,7 +10404,7 @@ function openLedgerModal(data, opts = {}) {
         <div><label for="lgFrom">From</label><input type="date" id="lgFrom" max="${t}" data-no-clear /></div><div><label for="lgTo">To</label><input type="date" id="lgTo" max="${t}" data-no-clear /></div></div>
       <div id="lgBody"></div>
     </div>
-    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print</button><button class="btn-ghost" id="lgPdf">📤 Share PDF</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
+    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print</button><button class="btn-ghost" id="lgPdf">📤 Share PDF</button>${opts.sendTo ? `<button class="btn-ghost" id="lgSend">💬 Send to ${escH(opts.sendTo.first)}</button>` : ""}<button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
   const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); };
   root.querySelector("#closeModal").addEventListener("click", close); root.querySelector("#lgDone").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
@@ -10420,6 +10420,23 @@ function openLedgerModal(data, opts = {}) {
       const doc = await ledgerPdf(data.name, pdfData, opts);
       const file = `Ledger - ${data.name} - ${pdfData.range}.pdf`.replace(/[\/:*?"<>|]/g, "");
       await sharePdfOrDownload(doc, file, { text: `Ledger — ${data.name} (${pdfData.range})` });
+    } catch (err) { alert("Couldn't make the PDF: " + err.message); }
+    btn.disabled = false; btn.textContent = keep;
+  });
+  // To the artist: on a phone the share sheet opens with the PDF (pick their chat); on a computer the PDF downloads and their WhatsApp chat opens to attach it.
+  root.querySelector("#lgSend")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget, keep = btn.textContent, to = opts.sendTo;
+    btn.disabled = true; btn.textContent = "Making PDF…";
+    try {
+      const doc = await ledgerPdf(data.name, pdfData, opts);
+      const closing = pdfData.closing, amt = Math.abs(closing).toLocaleString("en-IN");
+      const text = `Hi ${to.first}, here is your ledger with Together, Out Loud for ${pdfData.range}.
+
+Closing balance: ${closing > 0 ? `₹${amt} payable to you` : closing < 0 ? `₹${amt} paid to you in advance` : "nothing due either way"}.
+
+Please check it and let us know if anything doesn't match. Thank you! 🎶`;
+      const r = await sharePdfOrDownload(doc, `Ledger - ${data.name} - ${pdfData.range}.pdf`, { text, digitsOnly: to.digits });
+      if (r && r.method === "download" && !to.digits) alert("The PDF has downloaded. There's no phone number for this artist, so send it to them yourself.");
     } catch (err) { alert("Couldn't make the PDF: " + err.message); }
     btn.disabled = false; btn.textContent = keep;
   });
@@ -10485,7 +10502,9 @@ async function ledgerPdf(name, d, opts = {}) {
   return doc;
 }
 async function openArtistLedger(teamId, opts = {}) {
-  try { openLedgerModal(await api(`/api/team-pay/ledger/${encodeURIComponent(teamId)}`), opts); } catch (err) { alert(err.message); }
+  const m = TEAM.find((x) => x.id === teamId), d = String((m && (m.phone || m.whatsapp)) || "").replace(/\D/g, "");
+  const sendTo = m ? { first: String(m.name).split(" ")[0], digits: d.length === 10 ? "91" + d : d } : null;
+  try { openLedgerModal(await api(`/api/team-pay/ledger/${encodeURIComponent(teamId)}`), { sendTo, ...opts }); } catch (err) { alert(err.message); }
 }
 // ---------- Team Pay ----------
 // What each artist is owed (events already done), what's coming up, and paying any mix of it in
@@ -10703,7 +10722,7 @@ async function renderTeamPay(main) {
   const data = await api("/api/team-pay");
   if (currentTab !== "teampay") return;
   const month = data.today.slice(0, 7);
-  if (teamPayView.artist && !data.artists.some((a) => a.id === teamPayView.artist)) teamPayView.artist = "";
+  if (teamPayView.artist && !TEAM.some((m) => m.id === teamPayView.artist)) teamPayView.artist = "";
   const mine = (a) => !teamPayView.artist || a.id === teamPayView.artist;
   const owing = data.artists.filter((a) => a.owedNow > 0);
   const ahead = data.artists.filter((a) => a.owedNow < 0).sort((x, y) => x.owedNow - y.owedNow); // holding an advance
@@ -10744,7 +10763,7 @@ async function renderTeamPay(main) {
     </div>
     <div class="tp-bar">
       <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button></div>
-      <select id="tpArtist" aria-label="Artist"><option value="">All artists</option>${data.artists.filter((a) => a.items.length || a.payouts.length).sort((x, y) => x.name.localeCompare(y.name)).map((a) => `<option value="${escH(a.id)}" ${teamPayView.artist === a.id ? "selected" : ""}>${escH(a.name)}</option>`).join("")}</select>
+      <span class="tp-artist-pick"><select id="tpArtist" aria-label="Artist"><option value="">All artists</option>${TEAM.filter((m) => !(data.founders || []).includes(m.id) || data.artists.some((a) => a.id === m.id)).sort((x, y) => x.name.localeCompare(y.name)).map((m) => `<option value="${escH(m.id)}" ${teamPayView.artist === m.id ? "selected" : ""}>${escH(m.name)}</option>`).join("")}</select><button type="button" class="btn-ghost" id="tpLedgerOpen" title="Open this artist's ledger to view or send">📒 Ledger</button></span>
     </div>
     <div id="tpMade" hidden></div>
     <div id="tpToPay">
@@ -10781,6 +10800,10 @@ async function renderTeamPay(main) {
     else main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
   };
   main.querySelectorAll("[data-tpt]").forEach((b) => b.addEventListener("click", () => { teamPayView.tab = b.dataset.tpt; show(); }));
+  main.querySelector("#tpLedgerOpen").addEventListener("click", () => {
+    if (!teamPayView.artist) { const sel = main.querySelector("#tpArtist"); sel.focus(); return alert("Pick the artist in the list first."); }
+    openArtistLedger(teamPayView.artist);
+  });
   main.querySelector("#tpArtist").addEventListener("change", (e) => { teamPayView.artist = e.target.value; if (teamPayView.artist && teamPayView.period === "month") teamPayView.period = "all"; show(); });
   main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtist").value = ""; show(); });
   show();
