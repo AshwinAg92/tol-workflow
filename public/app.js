@@ -10314,8 +10314,10 @@ async function openWrapUpModal(leadId) {
 // Debit = what we paid. Cr balance = payable to the artist; Dr balance = paid ahead (advance).
 function openLedgerModal(data, opts = {}) {
   const root = document.getElementById("modalRoot"), t = data.today, y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)), fy = m >= 4 ? y : y - 1;
-  const periods = { fy: ["This financial year", `${fy}-04-01`, `${fy + 1}-03-31`], lastfy: ["Last financial year", `${fy - 1}-04-01`, `${fy}-03-31`], month: ["This month", t.slice(0, 7) + "-01", t.slice(0, 7) + "-31"], all: ["All time", "", "9999"], custom: ["Pick dates", "", ""] };
+  const periods = { fy: ["This financial year", `${fy}-04-01`, `${fy + 1}-03-31`], lastfy: ["Last financial year", `${fy - 1}-04-01`, `${fy}-03-31`], month: ["This month", t.slice(0, 7) + "-01", t.slice(0, 7) + "-31"], all: ["All time", "", "9999"], custom: ["Custom dates", "", ""] };
   let pick = "fy", from = "", to = "";
+  // The From and To boxes always show the dates in use; changing either one makes it a custom period.
+  const showDates = () => { const [, f0, t0] = periods[pick]; if (pick !== "custom") { from = f0; to = t0 === "9999" || t0 > t ? t : t0; } root.querySelector("#lgFrom").value = from; root.querySelector("#lgTo").value = to; };
   const amt = (n) => (n ? Number(n).toLocaleString("en-IN") : "");
   const bal = (n) => (n ? `${Math.abs(n).toLocaleString("en-IN")} ${n > 0 ? "Cr" : "Dr"}` : "0");
   const balWords = (n) => (n > 0 ? `${inr(n)} payable to ${opts.mine ? "you" : "the artist"}` : n < 0 ? `${inr(-n)} paid in advance` : "Nothing due either way");
@@ -10344,21 +10346,23 @@ function openLedgerModal(data, opts = {}) {
     <div class="modal-head"><h3>📒 Ledger — ${escH(data.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
     <div class="modal-body">
       <div class="tp-filter" style="margin-bottom:10px;"><div><label for="lgPeriod">Period</label><select id="lgPeriod">${Object.entries(periods).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
-        <div id="lgDates" hidden><label>From – to</label><div class="row-2"><input type="date" id="lgFrom" max="${t}" /><input type="date" id="lgTo" max="${t}" /></div></div></div>
+        <div><label for="lgFrom">From</label><input type="date" id="lgFrom" max="${t}" data-no-clear /></div><div><label for="lgTo">To</label><input type="date" id="lgTo" max="${t}" data-no-clear /></div></div>
       <div id="lgBody"></div>
     </div>
     <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print / PDF</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
   const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); };
   root.querySelector("#closeModal").addEventListener("click", close); root.querySelector("#lgDone").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
-  root.querySelector("#lgPeriod").addEventListener("change", (e) => { pick = e.target.value; root.querySelector("#lgDates").hidden = pick !== "custom"; draw(); });
-  root.querySelector("#lgFrom").addEventListener("change", (e) => { from = e.target.value; draw(); });
-  root.querySelector("#lgTo").addEventListener("change", (e) => { to = e.target.value; draw(); });
+  const custom = () => { pick = "custom"; root.querySelector("#lgPeriod").value = "custom"; };
+  root.querySelector("#lgPeriod").addEventListener("change", (e) => { pick = e.target.value; showDates(); draw(); });
+  root.querySelector("#lgFrom").addEventListener("change", (e) => { from = e.target.value; custom(); if (to && from > to) { to = from; root.querySelector("#lgTo").value = to; } draw(); });
+  root.querySelector("#lgTo").addEventListener("change", (e) => { to = e.target.value; custom(); if (from && to && to < from) { from = to; root.querySelector("#lgFrom").value = from; } draw(); });
   root.querySelector("#lgPrint").addEventListener("click", () => {
     const w = window.open("", "_blank"); if (!w) return alert("Allow pop-ups to print.");
     w.document.write(`<html><head><title>Ledger — ${escH(data.name)}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#222}h2{margin:0 0 4px}p{font-size:12px;color:#555}table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px}th,td{border:1px solid #ccc;padding:6px 8px;vertical-align:top}th{background:#f3eee6;text-align:left}.lg-n{text-align:right;white-space:nowrap}.lg-o td,.lg-t td{background:#faf6ef}</style></head><body>${printable}</body></html>`);
     w.document.close(); w.focus(); w.print();
   });
+  showDates();
   draw();
 }
 async function openArtistLedger(teamId, opts = {}) {
