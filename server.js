@@ -7212,19 +7212,19 @@ async function artistLedger(teamId) {
   const payouts = (await pool.query(`SELECT p.id, p.amount, p.paid_on, p.mode, p.reference, p.extra_total, p.created_at,
       COALESCE((SELECT json_agg(json_build_object('e', i.expense_id, 'a', i.amount)) FROM team_payout_items i WHERE i.payout_id = p.id), '[]') AS covers
     FROM team_payouts p WHERE p.team_id = $1`, [teamId])).rows;
-  const label = (r) => r.category === "artist_fee" ? `Fee · ${r.lead_id ? placeOf(r) : "event"}` : /^Amount owed/.test(r.head || "") ? `Amount owed${r.notes ? ` · ${r.notes}` : ""}` : `Reimbursement${r.notes ? ` · ${r.notes}` : ""}${r.lead_id ? ` (${placeOf(r)})` : ""}`;
+  const label = (r) => r.category === "artist_fee" ? `Fee — ${r.lead_id ? placeOf(r) : "event"}` : /^Amount owed/.test(r.head || "") ? `Amount owed${r.notes ? ` — ${r.notes}` : ""}` : `Reimbursement${r.notes ? ` — ${r.notes}` : ""}${r.lead_id ? ` (${placeOf(r)})` : ""}`;
   const out = [], through = {};
   for (const p of payouts) {
     const covers = (p.covers || []).map((c) => ({ id: c.e, amount: Number(c.a) }));
     covers.forEach((c) => { through[c.id] = (through[c.id] || 0) + c.amount; });
     const what = covers.map((c) => items.find((r) => r.id === c.id)).filter(Boolean).map((r) => (r.lead_id ? placeOf(r) : r.category === "artist_fee" ? "fee" : "claim"));
-    out.push({ date: p.paid_on, what: `Payment${p.mode ? ` · ${p.mode}` : ""}${p.reference ? ` · ref ${p.reference}` : ""}${what.length ? ` — for ${[...new Set(what)].slice(0, 3).join("; ")}` : Number(p.extra_total) > 0 ? " — advance" : ""}`, credit: 0, debit: Number(p.amount), order: 1, at: p.created_at });
+    out.push({ date: p.paid_on, what: `Payment${p.mode ? ` by ${p.mode}` : ""}${p.reference ? ` (ref ${p.reference})` : ""}${what.length ? ` — for ${[...new Set(what)].slice(0, 3).join("; ")}` : ""}${Number(p.extra_total) > 0 ? `${what.length ? "," : " —"} includes advance` : ""}`, credit: 0, debit: Number(p.amount), order: 1, at: p.created_at });
   }
   for (const r of items) {
     const amount = Number(r.amount), due = r.category !== "artist_fee" || !r.date || r.date < today || r.stage === "Completed";
     if (due) out.push({ date: (r.category === "artist_fee" && r.date) || String(r.created_at || "").slice(0, 10) || r.date, what: label(r), credit: amount, debit: 0, order: 0, at: r.created_at });
     const paid = r.paid ? amount : Math.min(amount, Number(r.paid_amount || 0)), hand = paid - (through[r.id] || 0);
-    if (hand > 0) out.push({ date: r.payment_date || r.date || String(r.created_at || "").slice(0, 10), what: `Paid${r.payment_mode ? ` · ${r.payment_mode}` : ""} — ${label(r)}`, credit: 0, debit: hand, order: 1, at: r.created_at });
+    if (hand > 0) out.push({ date: r.payment_date || r.date || String(r.created_at || "").slice(0, 10), what: `Payment${r.payment_mode ? ` by ${r.payment_mode}` : ""} — for ${label(r).replace(/^Fee — /, "fee, ")}`, credit: 0, debit: hand, order: 1, at: r.created_at });
   }
   out.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || a.order - b.order || String(a.at || "").localeCompare(String(b.at || "")));
   let bal = 0;

@@ -10309,40 +10309,56 @@ async function openWrapUpModal(leadId) {
 }
 
 // ---------- Ledger: opening balance, every entry with a running balance, closing balance ----------
+// A ledger account in the standard form: Date · Particulars · Debit · Credit · running Balance (Cr/Dr), opening balance
+// brought forward, totals, closing balance carried down. Credit = what the artist is owed (fees once played, claims);
+// Debit = what we paid. Cr balance = payable to the artist; Dr balance = paid ahead (advance).
 function openLedgerModal(data, opts = {}) {
   const root = document.getElementById("modalRoot"), t = data.today, y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)), fy = m >= 4 ? y : y - 1;
   const periods = { fy: ["This financial year", `${fy}-04-01`, `${fy + 1}-03-31`], lastfy: ["Last financial year", `${fy - 1}-04-01`, `${fy}-03-31`], month: ["This month", t.slice(0, 7) + "-01", t.slice(0, 7) + "-31"], all: ["All time", "", "9999"], custom: ["Pick dates", "", ""] };
   let pick = "fy", from = "", to = "";
-  const bal = (n) => (n > 0 ? `${inr(n)} due` : n < 0 ? `${inr(-n)} advance` : inr(0));
+  const amt = (n) => (n ? Number(n).toLocaleString("en-IN") : "");
+  const bal = (n) => (n ? `${Math.abs(n).toLocaleString("en-IN")} ${n > 0 ? "Cr" : "Dr"}` : "0");
+  const balWords = (n) => (n > 0 ? `${inr(n)} payable to ${opts.mine ? "you" : "the artist"}` : n < 0 ? `${inr(-n)} paid in advance` : "Nothing due either way");
+  let printable = "";
   const draw = () => {
-    const [, f0, t0] = periods[pick], f = pick === "custom" ? from : f0, tt = pick === "custom" ? to || "9999" : t0;
+    const [label, f0, t0] = periods[pick], f = pick === "custom" ? from : f0, tt = pick === "custom" ? to || t : t0 === "9999" ? t : t0 > t ? t : t0;
     const before = data.entries.filter((e) => String(e.date || "") < f), within = data.entries.filter((e) => String(e.date || "") >= f && String(e.date || "") <= tt);
     const opening = before.length ? before[before.length - 1].balance : 0, closing = within.length ? within[within.length - 1].balance : opening;
-    const earned = within.reduce((s, e) => s + e.credit, 0), paid = within.reduce((s, e) => s + e.debit, 0);
+    const dr = within.reduce((s2, e) => s2 + e.debit, 0) + (opening < 0 ? -opening : 0), cr = within.reduce((s2, e) => s2 + e.credit, 0) + (opening > 0 ? opening : 0);
+    const range = `${f ? fmtDate(f) : "the start"} to ${fmtDate(tt)}`;
+    const row = (d, p, de, c, b, cls = "") => `<tr class="${cls}"><td class="lg-d">${d}</td><td class="lg-p">${p}</td><td class="lg-n" data-l="Debit">${de}</td><td class="lg-n" data-l="Credit">${c}</td><td class="lg-n lg-b" data-l="Balance">${b}</td></tr>`;
+    const table = `<table class="lg"><thead><tr><th>Date</th><th>Particulars</th><th class="lg-n">Debit ₹</th><th class="lg-n">Credit ₹</th><th class="lg-n">Balance ₹</th></tr></thead><tbody>
+      ${row(f ? fmtDate(f) : "—", "<b>Opening balance b/f</b>", opening < 0 ? amt(-opening) : "", opening > 0 ? amt(opening) : "", bal(opening), "lg-o")}
+      ${within.map((e) => row(e.date ? fmtDate(e.date) : "—", escH(e.what), amt(e.debit), amt(e.credit), bal(e.balance))).join("") || row("", `<span class="muted">No entries in this period</span>`, "", "", "")}
+      ${row("", "<b>Total</b>", `<b>${amt(dr) || "0"}</b>`, `<b>${amt(cr) || "0"}</b>`, "", "lg-t")}
+      ${row(fmtDate(tt), "<b>Closing balance c/d</b>", "", "", `<b>${bal(closing)}</b>`, "lg-o")}
+    </tbody></table>`;
     root.querySelector("#lgBody").innerHTML = `
-      <div class="ev-money" style="margin-bottom:10px;"><div><span class="muted small">Opening</span><b class="mono">${bal(opening)}</b></div><div><span class="muted small">Earned − paid</span><b class="mono">${inr(earned)} − ${inr(paid)}</b></div><div><span class="muted small">Closing</span><b class="mono" style="color:${closing > 0 ? "var(--danger)" : "var(--success)"};">${bal(closing)}</b></div></div>
-      <div class="lg-table"><div class="lg-row lg-head"><span>Date</span><span>Particulars</span><span>Earned</span><span>Paid</span><span>Balance</span></div>
-        <div class="lg-row lg-open"><span>${f ? fmtDate(f) : ""}</span><span><b>Opening balance</b></span><span></span><span></span><span class="mono">${bal(opening)}</span></div>
-        ${within.map((e) => `<div class="lg-row"><span>${e.date ? fmtDate(e.date) : "—"}</span><span>${escH(e.what)}</span><span class="mono">${e.credit ? inr(e.credit) : ""}</span><span class="mono">${e.debit ? inr(e.debit) : ""}</span><span class="mono">${bal(e.balance)}</span></div>`).join("") || `<div class="lg-row"><span></span><span class="muted">Nothing in this period.</span><span></span><span></span><span></span></div>`}
-        <div class="lg-row lg-open"><span>${tt !== "9999" ? fmtDate(tt > t ? t : tt) : fmtDate(t)}</span><span><b>Closing balance</b></span><span class="mono">${inr(earned)}</span><span class="mono">${inr(paid)}</span><span class="mono"><b>${bal(closing)}</b></span></div>
-      </div>
-      <p class="muted small" style="margin:8px 0 0;">Earned = fees for events already played, approved claims and amounts owed. "Due" means ${opts.mine ? "Team TOL owes you" : "we owe the artist"}; "advance" means paid ahead.</p>`;
+      <p class="muted small" style="margin:0 0 8px;">${escH(data.name)} · in the books of Together, Out Loud · ${escH(range)}</p>
+      <div class="lg-sum"><div><span>Opening</span><b>${bal(opening)}</b></div><div><span>Debit (paid)</span><b>${amt(dr - (opening < 0 ? -opening : 0)) || "0"}</b></div><div><span>Credit (earned)</span><b>${amt(cr - (opening > 0 ? opening : 0)) || "0"}</b></div><div class="lg-close"><span>Closing</span><b>${bal(closing)}</b><em>${escH(balWords(closing))}</em></div></div>
+      ${table}
+      <p class="muted small" style="margin:8px 0 0;"><b>Credit</b> = amount earned by ${opts.mine ? "you" : "the artist"} (fee once the event is played, approved claims). <b>Debit</b> = payment made. Balance <b>Cr</b> = payable to ${opts.mine ? "you" : "the artist"}; <b>Dr</b> = paid in advance.</p>`;
+    printable = `<h2>Ledger account — ${escH(data.name)}</h2><p>In the books of Together, Out Loud · ${escH(range)} (${escH(label)})</p>${table}<p>Credit = amount earned (fee once the event is played, approved claims). Debit = payment made. Balance Cr = payable to the artist; Dr = paid in advance.</p><p><b>Closing balance: ${escH(bal(closing))}</b> — ${escH(balWords(closing))}</p>`;
   };
-  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:720px; max-width:96vw;">
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:760px; max-width:96vw;">
     <div class="modal-head"><h3>📒 Ledger — ${escH(data.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
     <div class="modal-body">
       <div class="tp-filter" style="margin-bottom:10px;"><div><label for="lgPeriod">Period</label><select id="lgPeriod">${Object.entries(periods).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
         <div id="lgDates" hidden><label>From – to</label><div class="row-2"><input type="date" id="lgFrom" max="${t}" /><input type="date" id="lgTo" max="${t}" /></div></div></div>
       <div id="lgBody"></div>
     </div>
-    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
+    <div class="modal-foot"><button class="btn-ghost" id="lgPrint">🖨 Print / PDF</button><button class="btn-primary" id="lgDone">Done</button></div></div></div>`;
   const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); };
   root.querySelector("#closeModal").addEventListener("click", close); root.querySelector("#lgDone").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
   root.querySelector("#lgPeriod").addEventListener("change", (e) => { pick = e.target.value; root.querySelector("#lgDates").hidden = pick !== "custom"; draw(); });
   root.querySelector("#lgFrom").addEventListener("change", (e) => { from = e.target.value; draw(); });
   root.querySelector("#lgTo").addEventListener("change", (e) => { to = e.target.value; draw(); });
-  root.querySelector("#lgPrint").addEventListener("click", () => { const w = window.open("", "_blank"); if (!w) return; w.document.write(`<html><head><title>Ledger — ${escH(data.name)}</title><style>body{font-family:sans-serif;padding:20px}.lg-row{display:grid;grid-template-columns:90px 1fr 90px 90px 110px;gap:8px;padding:5px 0;border-bottom:1px solid #ddd;font-size:13px}.lg-head{font-weight:700}.ev-money{display:flex;gap:30px;margin-bottom:12px}.ev-money div{display:flex;flex-direction:column}.muted{color:#777}</style></head><body><h2>Ledger — ${escH(data.name)}</h2><p>Together, Out Loud · ${escH(periods[pick][0])}</p>${root.querySelector("#lgBody").innerHTML}</body></html>`); w.document.close(); w.print(); });
+  root.querySelector("#lgPrint").addEventListener("click", () => {
+    const w = window.open("", "_blank"); if (!w) return alert("Allow pop-ups to print.");
+    w.document.write(`<html><head><title>Ledger — ${escH(data.name)}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#222}h2{margin:0 0 4px}p{font-size:12px;color:#555}table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px}th,td{border:1px solid #ccc;padding:6px 8px;vertical-align:top}th{background:#f3eee6;text-align:left}.lg-n{text-align:right;white-space:nowrap}.lg-o td,.lg-t td{background:#faf6ef}</style></head><body>${printable}</body></html>`);
+    w.document.close(); w.focus(); w.print();
+  });
   draw();
 }
 async function openArtistLedger(teamId, opts = {}) {
