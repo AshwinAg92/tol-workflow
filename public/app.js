@@ -10366,8 +10366,10 @@ async function openDeletedFiles(leadId, after) {
 // Debit = what we paid. Cr balance = payable to the artist; Dr balance = paid ahead (advance).
 function openLedgerModal(data, opts = {}) {
   const root = document.getElementById("modalRoot"), t = data.today, y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)), fy = m >= 4 ? y : y - 1;
-  const periods = { fy: ["This financial year", `${fy}-04-01`, `${fy + 1}-03-31`], lastfy: ["Last financial year", `${fy - 1}-04-01`, `${fy}-03-31`], month: ["This month", t.slice(0, 7) + "-01", t.slice(0, 7) + "-31"], all: ["All time", "", "9999"], custom: ["Custom dates", "", ""] };
-  let pick = "fy", from = "", to = "";
+  const back = (days) => new Date(Date.parse(t + "T00:00:00Z") - days * 864e5).toISOString().slice(0, 10);
+  // Opens on this month, so the From and To dates are close to today and easy to adjust.
+  const periods = { month: ["This month", t.slice(0, 7) + "-01", t.slice(0, 7) + "-31"], d30: ["Last 30 days", back(29), t], d90: ["Last 3 months", back(89), t], fy: ["This financial year", `${fy}-04-01`, `${fy + 1}-03-31`], lastfy: ["Last financial year", `${fy - 1}-04-01`, `${fy}-03-31`], all: ["All time", "", "9999"], custom: ["Custom dates", "", ""] };
+  let pick = "month", from = "", to = "";
   // The From and To boxes always show the dates in use; changing either one makes it a custom period.
   const showDates = () => { const [, f0, t0] = periods[pick]; if (pick !== "custom") { from = f0; to = t0 === "9999" || t0 > t ? t : t0; } root.querySelector("#lgFrom").value = from; root.querySelector("#lgTo").value = to; };
   const amt = (n) => (n ? Number(n).toLocaleString("en-IN") : "");
