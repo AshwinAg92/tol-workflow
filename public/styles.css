@@ -191,7 +191,8 @@ nav { display:flex; flex-direction:column; gap:2px; }
 .team-count { margin-top:8px; font-size:12px; }
 .team-lead { font-size:12px; display:flex; align-items:center; gap:4px; margin-top:6px; color:var(--muted); }
 
-.accounts-summary { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:20px; }
+.accounts-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+.accounts-summary .card { padding:12px 14px; }
 .summary-card .big { font-size:22px; margin-top:4px; font-family:'Space Grotesk',sans-serif; font-weight:700; }
 .summary-card-compact { padding:10px !important; overflow:hidden; }
 .summary-card-compact .muted { font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -906,3 +907,10 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .lg-table { width:100%; border-collapse:collapse; font-size:13.5px; }
 .lg-table th { text-align:left; font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:#8A7A66; padding:6px 8px; border-bottom:1px solid #EEE7DA; }
 .lg-table td { padding:7px 8px; border-bottom:1px solid #F3EEE4; vertical-align:top; }
+
+/* Sub-tabs (Accounts, Settings): one area at a time */
+.sub-tabs { display:flex; gap:6px; overflow-x:auto; margin:0 0 14px; padding-bottom:2px; scrollbar-width:none; }
+.sub-tabs::-webkit-scrollbar { display:none; }
+.sub-tab { flex-shrink:0; background:#fff; border:1px solid #E6DDCB; color:#6B5B48; border-radius:999px; padding:7px 14px; font-size:13.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
+.sub-tab.on { background:#C1602B; border-color:#C1602B; color:#fff; }
+.acct-expense-card:not(.acct-expense-open) { display:none; }

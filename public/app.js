@@ -9776,16 +9776,17 @@ const ACCT_PHONE_TXNS = 10;
 // ---------- Ledgers: one per bank account, card and cash ----------
 // Bank/cash: opening balance + money in − money out. Card: spends grouped by bill (statement day), and "Pay bill"
 // records the settlement — it lowers what's due on the card and shows as money out of the bank it was paid from.
-async function openLedgersModal(selectedId = null) {
-  const root = document.getElementById("modalRoot");
+async function openLedgersModal(selectedId = null, inline = null) {
+  const root = inline || document.getElementById("modalRoot");
   await loadMoneyAccounts(true);
   let sel = selectedId || (MONEY_ACCOUNTS.find((a) => a.active) || {}).id || null, monthFilter = "";
   const close = () => { root.innerHTML = ""; };
-  root.innerHTML = `<div class="modal-overlay" id="lgOverlay"><div class="modal-card" style="width:860px; max-width:97vw;">
+  if (inline) root.innerHTML = `<div id="lgBody"></div>`;
+  else root.innerHTML = `<div class="modal-overlay" id="lgOverlay"><div class="modal-card" style="width:860px; max-width:97vw;">
     <div class="modal-head"><h3>🏦 Bank, card &amp; cash ledgers</h3><button class="icon-btn" aria-label="Close" id="lgClose">${ICON_X}</button></div>
     <div class="modal-body" id="lgBody"></div></div></div>`;
-  root.querySelector("#lgClose").addEventListener("click", close);
-  root.querySelector("#lgOverlay").addEventListener("click", (e) => { if (e.target.id === "lgOverlay") close(); });
+  root.querySelector("#lgClose")?.addEventListener("click", close);
+  root.querySelector("#lgOverlay")?.addEventListener("click", (e) => { if (e.target.id === "lgOverlay") close(); });
   const body = root.querySelector("#lgBody");
   const fmtM = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }); };
   // The bill a card spend falls in: the statement on the next bill day (on or after the spend).
@@ -9921,6 +9922,7 @@ async function openLedgersModal(selectedId = null) {
   draw();
 }
 
+let ACCT_TAB = "events";
 async function renderAccounts(main) {
   const [{ bookings, totals }, expenses] = await Promise.all([
     api("/api/accounts"),
@@ -9928,12 +9930,11 @@ async function renderAccounts(main) {
     loadMoneyAccounts(true),
   ]);
   const sortedBookings = bookings.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
-  setTimeout(() => document.getElementById("ledgersBtn")?.addEventListener("click", () => openLedgersModal()), 0);
 
   main.innerHTML = `
     <div class="view-head">
-      <div><h2>Accounts</h2><p class="muted">Confirmed events, what's owed, and what's outstanding.</p></div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn-ghost" id="ledgersBtn">🏦 Bank, card &amp; cash ledgers</button><button class="btn-ghost" id="exportExcelBtn">⬇ Export to Excel</button></div>
+      <div><h2>Accounts</h2></div>
+      <button class="btn-ghost" id="exportExcelBtn" style="font-size:13px;">⬇ Excel</button>
     </div>
 
     <div class="accounts-summary">
@@ -9944,8 +9945,13 @@ async function renderAccounts(main) {
     </div>
     <p class="muted small" id="acctSumFilterNote" style="margin:-8px 0 16px;"></p>
 
-    <div class="card" style="margin-bottom:18px;">
-      <div class="section-label acct-filter-label" style="margin-bottom:10px;">Filter — updates the totals above and the event list below</div>
+    <div class="sub-tabs" id="acctTabs">
+      ${[["events", "📅 Events"], ["expenses", "🧾 Expenses"], ["ledgers", "🏦 Bank & cards"], ["txns", "↔ Transactions"]].map(([k, l]) => `<button class="sub-tab ${ACCT_TAB === k ? "on" : ""}" data-acct-tab="${k}">${l}</button>`).join("")}
+    </div>
+
+    <div data-acct-pane="events">
+
+    <div class="card" style="margin-bottom:14px; padding:10px 12px;">
       <div class="acct-filter-grid" id="acctFilterGrid">
         <input type="text" id="acctSearch" class="acct-filter-search" placeholder="🔍 Name or phone…" />
         <button class="btn-ghost filters-toggle" id="acctFiltersToggle">⚙ Filters</button>
@@ -9969,10 +9975,11 @@ async function renderAccounts(main) {
       </div>
     </div>
 
-    <div class="section-label">Events — tap one to add a payment or view its ledger</div>
     <div id="acctCards" style="margin-bottom:24px;"></div>
+    </div>
 
-    <div class="section-label" style="justify-content:space-between;">Add an expense <button class="btn-ghost filters-toggle" id="acctExpenseToggle">Open</button></div>
+    <div data-acct-pane="expenses">
+    <div style="display:flex; justify-content:flex-end; margin-bottom:10px;"><button class="btn-primary" id="acctExpenseToggle">+ Add expense</button></div>
     <div class="card acct-expense-card" id="acctExpenseCard" style="margin-bottom:20px;">
       <div class="upload-form" style="margin-bottom:0;">
         <select id="expLead">
@@ -9988,11 +9995,11 @@ async function renderAccounts(main) {
         <input id="expCustomHead" placeholder="Custom expense name" style="display:none; flex:1; min-width:140px;" />
         <input id="expAmount" type="number" placeholder="Amount ₹" style="width:130px;" />
         <input id="expDate" type="date" max="${todayYmd()}" />
-        <select id="expMode">
-          <option value="">Mode —</option>
-          <option value="Cash">Cash</option>
-          <option value="UPI">UPI</option>
+        <select id="expMode" style="width:auto;">
+          <option value="">Paid from —</option>
+          ${payFromOptions("", "")}
         </select>
+        <input id="expNotes" maxlength="300" placeholder="Notes (optional)" style="flex:1; min-width:160px;" />
         <label class="muted small" style="display:flex; align-items:center; gap:5px; white-space:nowrap;">
           <input type="checkbox" id="expPaidNow" /> Already paid
         </label>
@@ -10007,9 +10014,23 @@ async function renderAccounts(main) {
     <div class="section-label">Pending expenses (not yet paid)${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length ? ` — ${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length}` : ""}</div>
     <div class="card" style="margin-bottom:20px;"><div id="expenseRows"></div></div>
 
-    <div class="section-label">Recent transactions</div>
+    </div>
+
+    <div data-acct-pane="ledgers"><div id="acctLedgers"></div></div>
+
+    <div data-acct-pane="txns">
     <div class="card"><div id="txnRows"><p class="muted small">Loading…</p></div></div>
+    </div>
   `;
+  // One area at a time.
+  const showAcctTab = (k) => {
+    ACCT_TAB = k;
+    main.querySelectorAll("[data-acct-tab]").forEach((b) => b.classList.toggle("on", b.dataset.acctTab === k));
+    main.querySelectorAll("[data-acct-pane]").forEach((p) => { p.style.display = p.dataset.acctPane === k ? "" : "none"; });
+    if (k === "ledgers") openLedgersModal(null, main.querySelector("#acctLedgers"));
+  };
+  main.querySelectorAll("[data-acct-tab]").forEach((b) => b.addEventListener("click", () => showAcctTab(b.dataset.acctTab)));
+  showAcctTab(ACCT_TAB);
 
   api("/api/transactions").then((txns) => {
     const txnRows = main.querySelector("#txnRows");
@@ -10082,7 +10103,7 @@ async function renderAccounts(main) {
       return;
     }
     acctCards.innerHTML = "";
-    const shownBookings = isPhoneWidth() ? filtered.slice(0, acctShown) : filtered;
+    const shownBookings = filtered.slice(0, acctShown);
     shownBookings.forEach((l) => {
       const total = l.final_amount || l.quote_amount || 0;
       const balance = total - l.received + (l.reimbursement_due || 0);
@@ -10121,7 +10142,7 @@ async function renderAccounts(main) {
   main.querySelector("#acctFiltersToggle").addEventListener("click", () => main.querySelector("#acctFilterGrid").classList.toggle("acct-filters-open"));
   main.querySelector("#acctExpenseToggle").addEventListener("click", (e) => {
     const open = main.querySelector("#acctExpenseCard").classList.toggle("acct-expense-open");
-    e.target.textContent = open ? "Close" : "Open";
+    e.target.textContent = open ? "Close" : "+ Add expense";
   });
   main.querySelector("#acctSearch").addEventListener("input", (e) => { acctFilters.search = e.target.value; renderAcctCards(); });
   main.querySelector("#acctCityFilter").addEventListener("input", (e) => { acctFilters.city = e.target.value; renderAcctCards(); });
@@ -10226,7 +10247,9 @@ async function renderAccounts(main) {
         teamId,
         paid: paidNow,
         paymentDate: expDate || null,
-        paymentMode: main.querySelector("#expMode").value || null,
+        paymentMode: splitPayFrom(main.querySelector("#expMode").value).mode,
+        accountId: splitPayFrom(main.querySelector("#expMode").value).accountId,
+        notes: main.querySelector("#expNotes").value.trim() || null,
       }),
     });
     renderMain();
@@ -15622,9 +15645,20 @@ function openNotInterestedReportModal() {
   render();
 }
 
+// Settings tabs: [key, label, which section titles belong there]. Anything unmatched goes to "Connections & data".
+const SETTINGS_GROUPS = [
+  ["messages", "💬 Messages", null],
+  ["money", "💰 Pricing & payments", /^(Pricing|Rate card|Quotation wording|Bank \/ UPI)/],
+  ["clients", "🤝 Clients", /^(Follow-up behavior|Thank-you|Client feedback|Not Interested)/],
+  ["team", "🎤 Team & events", /^(Our tech manager|Check-in penalties)/],
+  ["data", "🔗 Connections & data", /^(Google|Data backup|Activity history)/],
+];
+let SETTINGS_TAB = "messages";
 async function renderSettings(main) {
   main.innerHTML = `
-    <div class="view-head"><div><h2>Settings</h2><p class="muted">Customize wording and options yourself — no code changes needed. Tap a section to expand it.</p></div></div>
+    <div class="view-head"><div><h2>Settings</h2></div></div>
+    <div class="sub-tabs" id="setTabs">${SETTINGS_GROUPS.map(([k, l]) => `<button class="sub-tab ${SETTINGS_TAB === k ? "on" : ""}" data-set-tab="${k}">${l}</button>`).join("")}</div>
+    <input type="text" id="tplSearch" placeholder="🔍 Find a message…" style="margin-bottom:10px; width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #E6DDCB; border-radius:10px; font-size:15px; background:#fff;" />
 
     <div id="templateCards"></div>
 
@@ -15793,6 +15827,26 @@ async function renderSettings(main) {
       </div>
     </details>
   `).join("");
+
+  // Sort every block into its tab, and show one tab at a time.
+  [...main.children].forEach((el) => {
+    if (el.classList.contains("view-head") || el.id === "setTabs") return;
+    if (el.id === "templateCards" || el.id === "tplSearch") { el.dataset.setPane = "messages"; return; }
+    const title = (el.querySelector(".section-label, summary")?.textContent || "").trim();
+    const g = SETTINGS_GROUPS.find(([, , match]) => match && match.test(title));
+    el.dataset.setPane = g ? g[0] : "data";
+  });
+  const showSetTab = (k) => {
+    SETTINGS_TAB = k;
+    main.querySelectorAll("[data-set-tab]").forEach((b) => b.classList.toggle("on", b.dataset.setTab === k));
+    main.querySelectorAll("[data-set-pane]").forEach((p) => { p.style.display = p.dataset.setPane === k ? "" : "none"; });
+  };
+  main.querySelectorAll("[data-set-tab]").forEach((b) => b.addEventListener("click", () => showSetTab(b.dataset.setTab)));
+  showSetTab(SETTINGS_TAB);
+  main.querySelector("#tplSearch").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    container.querySelectorAll("details").forEach((d) => { d.style.display = !q || d.textContent.toLowerCase().includes(q) ? "" : "none"; });
+  });
 
   wireGoogleCalendarSettings(main);
   wireGoogleAnalyticsSettings(main);
