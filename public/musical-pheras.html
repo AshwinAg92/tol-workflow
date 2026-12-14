@@ -305,7 +305,6 @@
           <div class="ly-line"><div class="ly-s skt" lang="sa"><span class="w">शरण्ये</span> <span class="w">त्र्यम्बके</span> <span class="w">गौरि</span> <span class="w">नारायणि</span> <span class="w">नमोऽस्तु</span> <span class="w">ते</span> ॥</div>
             <div class="ly-r"><span class="w">śaraṇye</span> <span class="w">tryambake</span> <span class="w">gauri</span> <span class="w">nārāyaṇi</span> <span class="w">namo'stu</span> <span class="w">te</span></div></div>
           <div class="ly-t">“You who are the blessing in every blessing, who bring every wish to fulfilment, our refuge, Gauri, Narayani — we bow to you.”</div>
-          <button class="pill ly-play" id="lyPlay">🔊 Play the mantra</button>
         </div>
         <div class="now-playing" id="nowPlaying">
           <div class="np-l"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</div>
@@ -571,28 +570,68 @@
     if (e.key === "ArrowLeft") document.getElementById("prevBtn").click();
   });
 
-  // Sing along: opens the words of Sarva Mangal, lit up word by word at chanting pace (on a loop while open).
-  var lyrics = document.getElementById("lyrics"), singBtn = document.getElementById("singBtn"), lyTimer = null;
-  var lyS = lyrics.querySelectorAll(".ly-s .w"), lyR = lyrics.querySelectorAll(".ly-r .w");
+  // Sing along: opens the words of Sarva Mangal and plays the recording; each word lights up as it is sung,
+  // following the video's own clock. WORD_TIMES = when each of the 9 words starts (seconds into the video),
+  // MANTRA_END = when the recitation ends (the video then goes back to the first word). Timed by hand with
+  // /musical-pheras?time-words=1. Until they are set, the words move at an even pace from YT_START.
+  var WORD_TIMES = null, MANTRA_END = null;
+  try { var saved = JSON.parse(localStorage.getItem("tolMantraTimes") || "null"); if (saved && !WORD_TIMES) { WORD_TIMES = saved.words; MANTRA_END = saved.end; } } catch (e) {}
+  var lyrics = document.getElementById("lyrics"), singBtn = document.getElementById("singBtn"), lyTimer = null, lyStartedSound = false;
+  var lyS = lyrics.querySelectorAll(".ly-s .w"), lyR = lyrics.querySelectorAll(".ly-r .w"), lyLit = -2;
+  function lyLight(k) {
+    if (k === lyLit) return; lyLit = k;
+    lyS.forEach(function (w, i) { w.classList.toggle("hl", i === k); }); lyR.forEach(function (w, i) { w.classList.toggle("hl", i === k); });
+  }
+  function wordAt(t) {
+    if (WORD_TIMES) {
+      if (t < WORD_TIMES[0] || (MANTRA_END && t >= MANTRA_END)) return -1;
+      var k = -1; for (var i = 0; i < WORD_TIMES.length; i++) if (t >= WORD_TIMES[i]) k = i; return k;
+    }
+    if (t < YT_START) return -1;
+    var k2 = Math.floor((t - YT_START) / 1.5) % (lyS.length + 1); return k2 < lyS.length ? k2 : -1;
+  }
+  function lyTick() {
+    if (!ytReady || !yt.getCurrentTime) return;
+    var t = yt.getCurrentTime();
+    // Loop the one recitation: after its last word, back to the first.
+    if (MANTRA_END && t >= MANTRA_END && yt.getPlayerState && yt.getPlayerState() === 1) { yt.seekTo(WORD_TIMES ? Math.max(0, WORD_TIMES[0] - 0.6) : YT_START, true); return; }
+    if (lyrics.classList.contains("show")) lyLight(wordAt(t));
+  }
+  lyTimer = setInterval(lyTick, 100);
   function lyricsOpen(open) {
     lyrics.classList.toggle("show", open);
     np.classList.toggle("lyrics-open", open);
     singBtn.textContent = open ? "✕ Close lyrics" : "🎵 Sing along";
     singBtn.classList.toggle("on", open);
-    clearInterval(lyTimer);
-    var clear = function () { lyS.forEach(function (w) { w.classList.remove("hl"); }); lyR.forEach(function (w) { w.classList.remove("hl"); }); };
-    clear();
-    if (!open) return;
-    var k = 0;
-    var tick = function () {
-      clear();
-      if (k >= lyS.length) { k = 0; return; } // a short breath before it starts again
-      lyS[k].classList.add("hl"); if (lyR[k]) lyR[k].classList.add("hl"); k++;
-    };
-    tick(); lyTimer = setInterval(tick, 1500);
-    document.getElementById("lyPlay").style.display = soundOn ? "none" : "";
+    lyLight(-1);
+    if (open && !soundOn) { lyStartedSound = true; soundBtn.click(); }
+    else if (!open && soundOn && lyStartedSound) { lyStartedSound = false; soundBtn.click(); }
+    if (!open) lyStartedSound = false;
   }
-  document.getElementById("lyPlay").addEventListener("click", function () { if (!soundOn) soundBtn.click(); this.style.display = "none"; });
+
+  // Timing helper, for the admin only (open the page with ?time-words=1): play the mantra and press the space bar
+  // (or the big button) as each word starts, then once more when the mantra ends. Send the numbers it shows to Claude.
+  if (/[?&]time-words=1/.test(location.search)) {
+    var tw = document.createElement("div");
+    tw.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:99;background:#fff;color:#222;border-radius:14px;padding:14px;font:14px Inter,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.4)";
+    tw.innerHTML = '<b>Word timing</b> — turn on Sound, then press Space or the button as each word starts (9 words), and once more when the mantra ends.<div id="twNext" style="margin:8px 0;font-size:18px"></div><button id="twTap" style="font-size:18px;padding:12px 20px;border-radius:10px;border:0;background:#C8622E;color:#fff">Tap</button> <button id="twReset">Start again</button><pre id="twOut" style="white-space:pre-wrap;margin-top:8px"></pre>';
+    document.body.appendChild(tw);
+    var taps = [], names = [].map.call(lyS, function (w) { return w.textContent; }).concat(["(end of mantra)"]);
+    var showNext = function () { document.getElementById("twNext").textContent = taps.length < names.length ? "Next: " + names[taps.length] : "Done ✓"; };
+    var tap = function () {
+      if (!ytReady || taps.length >= names.length) return;
+      taps.push(Math.round(yt.getCurrentTime() * 100) / 100); showNext();
+      if (taps.length === names.length) {
+        var out = { words: taps.slice(0, 9), end: taps[9] };
+        localStorage.setItem("tolMantraTimes", JSON.stringify(out)); WORD_TIMES = out.words; MANTRA_END = out.end;
+        document.getElementById("twOut").textContent = "Copy this and send it to Claude:\n" + JSON.stringify(out) + "\n(It is also used on this browser now, so open Sing along to check it.)";
+      }
+    };
+    document.getElementById("twTap").addEventListener("click", tap);
+    document.getElementById("twReset").addEventListener("click", function () { taps = []; document.getElementById("twOut").textContent = ""; localStorage.removeItem("tolMantraTimes"); WORD_TIMES = null; MANTRA_END = null; showNext(); if (ytReady) yt.seekTo(YT_START, true); });
+    document.addEventListener("keydown", function (e) { if (e.code === "Space") { e.preventDefault(); tap(); } });
+    showNext();
+  }
   // Tapping a step's Sanskrit line still lights it up word by word.
   var singTimer = null;
   function sing() {
