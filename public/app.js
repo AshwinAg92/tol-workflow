@@ -16514,9 +16514,9 @@ function renderPerformerTabContent() {
       ${(() => {
         const recentN = (notifications || []).filter((n) => n.created_at >= new Date(Date.now() - 30 * 86400000).toISOString());
         const tidyN = (m) => String(m || "").replace(/(\d{4}-\d{2}-\d{2})/g, (d) => fmtDate(d)).replace(/\s*— check My Events\.?/i, ".");
-        return `<div style="display:flex; justify-content:space-between; align-items:center;"><div class="section-label">🔔 Updates${recentN.length ? ` (${recentN.length})` : ""}</div>${(notifications || []).length ? `<button class="link small" id="perfAllUpdates">See all ›</button>` : ""}</div>
+        return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><div class="section-label">🔔 Notifications${recentN.length ? ` (${recentN.length})` : ""}</div>${(notifications || []).length ? `<span style="display:flex; gap:6px;"><button class="btn-ghost" id="perfAllUpdates" style="font-size:12px; padding:4px 10px;">See all</button><button class="btn-ghost" id="perfHomeClearAll" style="font-size:12px; padding:4px 10px;">Clear all</button></span>` : ""}</div>
         <div class="card perf-updates" style="margin-bottom:16px;">
-          ${recentN.slice(0, 4).map((n) => `<div class="dash-list-item"><div>${perfEsc(tidyN(n.message))}</div><div class="muted small">${fmtDateTime(n.created_at)}</div></div>`).join("") || `<p class="muted small" style="margin:0;">No new updates. New events, changes and messages from the team show here.</p>`}
+          ${recentN.slice(0, 4).map((n) => `<div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;"><div style="flex:1;">${perfEsc(tidyN(n.message))}<div class="muted small">${fmtDateTime(n.created_at)}</div></div><button class="icon-btn" data-home-dismiss="${perfEsc(n.id)}" title="Clear this notification" aria-label="Clear this notification">${ICON_X}</button></div>`).join("") || `<p class="muted small" style="margin:0;">No new notifications. New events, changes and messages from the team show here.</p>`}
           ${recentN.length > 4 ? `<button class="link small" id="perfMoreUpdates" style="margin-top:6px;">+ ${recentN.length - 4} more</button>` : ""}
         </div>`;
       })()}
@@ -16587,6 +16587,18 @@ function renderPerformerTabContent() {
     body.querySelectorAll("[data-home-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.homeCheckin, null, () => reloadPerformer())));
     body.querySelectorAll("[data-rate-open]").forEach((b) => b.addEventListener("click", () => openPerformerRatingModal(toRate[Number(b.dataset.rateOpen)])));
     ["#perfAllUpdates", "#perfMoreUpdates"].forEach((sel) => body.querySelector(sel)?.addEventListener("click", () => { performerTab = "messages"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
+    body.querySelectorAll("[data-home-dismiss]").forEach((btn) => btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try { await api(`/api/my/notifications/${btn.dataset.homeDismiss}`, { method: "DELETE" }); } catch (err) { btn.disabled = false; return alert(err.message || "Couldn't clear"); }
+      performerData.notifications = performerData.notifications.filter((n) => n.id !== btn.dataset.homeDismiss);
+      renderPerformerTabBar(); renderPerformerTabContent();
+    }));
+    body.querySelector("#perfHomeClearAll")?.addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api("/api/my/notifications", { method: "DELETE" }); } catch (err) { e.currentTarget.disabled = false; return alert(err.message || "Couldn't clear"); }
+      performerData.notifications = [];
+      renderPerformerTabBar(); renderPerformerTabContent();
+    });
     wireRows();
     return;
   }
@@ -16680,7 +16692,7 @@ function renderPerformerTabContent() {
     const eventFor = (m) => { const d = (String(m).match(/\d{4}-\d{2}-\d{2}/) || [])[0]; return d ? all.find((e) => e.date === d) : null; };
     body.innerHTML = `
       ${notifications.length ? `
-        <div style="display:flex; justify-content:space-between; align-items:center;"><div class="section-label">🔔 Updates for you</div><button class="btn-ghost" id="perfClearAllNotifs" style="font-size:12px; padding:4px 10px;">Clear all</button></div>
+        <div style="display:flex; justify-content:space-between; align-items:center;"><div class="section-label">🔔 Notifications</div><button class="btn-ghost" id="perfClearAllNotifs" style="font-size:12px; padding:4px 10px;">Clear all</button></div>
         <div class="card" style="margin-bottom:16px;">
           ${shown.map((n) => { const ev = eventFor(n.message); return `
             <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
