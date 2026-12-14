@@ -427,6 +427,10 @@
       if (preselect && cfg.experiences.some(e => e.id === preselect)) {
         experienceSelect.value = preselect;
       }
+      // The Musical Pheras page's planner sends what the couple chose, to start the details box.
+      const prefill = new URLSearchParams(window.location.search).get("details");
+      const detailsBox = document.getElementById("details");
+      if (prefill && detailsBox && !detailsBox.value) detailsBox.value = prefill.slice(0, 500);
     });
 
     document.getElementById("leadForm").addEventListener("submit", async (e) => {

@@ -622,6 +622,9 @@ app.get("/login", (req, res) => {
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "home.html"));
 });
+app.get("/musical-pheras", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "musical-pheras.html"));
+});
 
 const packageName = (id) => PACKAGES.find((p) => p.id === id)?.name || id;
 
