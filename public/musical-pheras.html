@@ -158,6 +158,19 @@
 
   /* ---------- ceremony ---------- */
   .cer{background:var(--paper);}
+  /* reels from Instagram, same size and arrows as "Follow along" on the home page */
+  .live{border-bottom:1px solid var(--hairline);}
+  .live.hidden{display:none;}
+  .reel-wrap{position:relative;}
+  .reel-track{display:flex; gap:18px; overflow-x:auto; padding-bottom:12px; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;}
+  .reel-track::-webkit-scrollbar{height:8px;}
+  .reel-track::-webkit-scrollbar-thumb{background:var(--hairline); border-radius:4px;}
+  .reel-track .instagram-media{scroll-snap-align:start; flex-shrink:0; margin:0 !important; width:250px !important; min-width:250px !important; max-width:250px !important;}
+  .scroll-arrow{position:absolute; top:50%; transform:translateY(-50%); width:40px; height:40px; border-radius:50%; background:var(--paper); border:1px solid var(--hairline); box-shadow:0 4px 14px rgba(43,36,32,.12); display:flex; align-items:center; justify-content:center; cursor:pointer; z-index:5; font-size:16px; color:var(--ink); transition:background .2s, opacity .2s;}
+  .scroll-arrow:hover{background:var(--terracotta); color:var(--cream);}
+  .scroll-arrow.prev{left:-6px;} .scroll-arrow.next{right:-6px;}
+  .ig-more{display:inline-block; margin-top:18px; font-family:'Space Grotesk'; font-weight:700; font-size:14px; color:var(--terracotta);}
+  @media (max-width:760px){ .scroll-arrow{width:34px; height:34px; font-size:14px;} .reel-track .instagram-media{width:220px !important; min-width:220px !important; max-width:220px !important;} }
   .rail{display:flex; gap:0; overflow-x:auto; scrollbar-width:none; padding:6px 0 18px; position:relative;}
   .rail::-webkit-scrollbar{display:none;}
   .stop{flex:1 0 120px; background:none; border:0; cursor:pointer; text-align:center; position:relative; padding:0 6px;}
@@ -363,6 +376,23 @@
   </div>
 </section>
 
+<!-- ============ REELS ============ -->
+<section class="live hidden" id="live">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="tag">See it live</span>
+      <h2>From real mandaps.</h2>
+      <p>Pheras we've played, straight from our Instagram.</p>
+    </div>
+    <div class="reel-wrap">
+      <div class="reel-track" id="pheraReels"></div>
+      <button class="scroll-arrow prev" id="pheraPrev" aria-label="Scroll left">←</button>
+      <button class="scroll-arrow next" id="pheraNext" aria-label="Scroll right">→</button>
+    </div>
+    <a class="ig-more" href="https://www.instagram.com/togetheroutloudclub" target="_blank" rel="noopener noreferrer">📷 More on @togetheroutloudclub →</a>
+  </div>
+</section>
+
 <!-- ============ PLANNER ============ -->
 <section id="plan">
   <div class="wrap">
@@ -408,6 +438,34 @@
 
 <!-- Our own recording of the mantra: put the file in /public/audio and set src="/audio/sarva-mangal.mp3" here; it then plays instead of the YouTube video. -->
 <audio id="mantraAudio" preload="none" loop></audio>
+<script>
+// Musical Pheras reels: picked on the server from our Instagram by their captions; the section stays hidden if there are none.
+(function () {
+  var track = document.getElementById("pheraReels"), prev = document.getElementById("pheraPrev"), next = document.getElementById("pheraNext");
+  function arrows() {
+    prev.style.opacity = track.scrollLeft > 8 ? "1" : "0.35";
+    next.style.opacity = track.scrollLeft + track.clientWidth < track.scrollWidth - 8 ? "1" : "0.35";
+  }
+  var amount = function () { return Math.min(track.clientWidth * 0.85, 600); };
+  prev.addEventListener("click", function () { track.scrollBy({ left: -amount(), behavior: "smooth" }); });
+  next.addEventListener("click", function () { track.scrollBy({ left: amount(), behavior: "smooth" }); });
+  track.addEventListener("scroll", arrows); window.addEventListener("resize", arrows);
+  var pend = false;
+  new MutationObserver(function () { if (pend) return; pend = true; setTimeout(function () { pend = false; arrows(); }, 300); }).observe(track, { childList: true, subtree: true, attributes: true });
+  function esc(v) { var d = document.createElement("div"); d.textContent = v || ""; return d.innerHTML; }
+  fetch("/api/public/reels/pheras").then(function (r) { return r.json(); }).then(function (data) {
+    var reels = Array.isArray(data.reels) ? data.reels : [];
+    if (!reels.length) return;
+    document.getElementById("live").classList.remove("hidden");
+    track.innerHTML = reels.map(function (r) { return '<blockquote class="instagram-media" data-instgrm-permalink="' + esc(r.permalink) + '" data-instgrm-version="14"></blockquote>'; }).join("");
+    arrows();
+    if (window.instgrm && window.instgrm.Embeds) { window.instgrm.Embeds.process(); return; }
+    var sc = document.createElement("script"); sc.async = true; sc.src = "https://www.instagram.com/embed.js";
+    sc.onload = function () { if (window.instgrm) window.instgrm.Embeds.process(); };
+    document.body.appendChild(sc);
+  }).catch(function () {});
+})();
+</script>
 <footer>© Together, Out Loud · <a href="/">Back to the main site</a> · <a href="https://www.instagram.com/togetheroutloudclub" rel="noopener">Instagram</a></footer>
 
 <script>

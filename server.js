@@ -1775,7 +1775,6 @@ async function fetchLatestReels() {
     // Instagram now reports reels as media_type "VIDEO" (older data says "REEL"); a /reel/ link is the reliable marker.
     .filter((r) => r.media_permalink && (r.media_type === "REEL" || (r.media_type === "VIDEO" && /\/reel\//.test(r.media_permalink))))
     .sort((a, b) => new Date(b.media_timestamp) - new Date(a.media_timestamp))
-    .slice(0, 12)
     .map((r) => ({
       id: r.media_id,
       permalink: r.media_permalink,
@@ -1786,20 +1785,25 @@ async function fetchLatestReels() {
     }));
 }
 
-app.get("/api/public/reels", async (req, res) => {
+// All reels of the last two years, newest first (cached 6 h).
+async function allReels() {
   const isFresh = reelsCache.data && (Date.now() - reelsCache.fetchedAt) < REELS_TTL_MS;
-  if (isFresh) return res.json({ reels: reelsCache.data });
+  if (isFresh) return reelsCache.data;
   try {
     const reels = await fetchLatestReels();
-    if (reels && reels.length) {
-      reelsCache = { data: reels, fetchedAt: Date.now() };
-      return res.json({ reels });
-    }
-    return res.json({ reels: reelsCache.data || [] });
+    if (reels && reels.length) { reelsCache = { data: reels, fetchedAt: Date.now() }; return reels; }
   } catch (err) {
     console.error("Live reels fetch failed:", err.message);
-    return res.json({ reels: reelsCache.data || [] });
   }
+  return reelsCache.data || [];
+}
+app.get("/api/public/reels", async (req, res) => {
+  res.json({ reels: (await allReels()).slice(0, 12) });
+});
+// Reels about Musical Pheras (for /musical-pheras): picked by their caption, newest first.
+const PHERAS_REEL_RE = /phera|pheron|pheray|फेर|vachan|वचन|saptapadi|सप्तपदी|kanyadaan|mandap/i;
+app.get("/api/public/reels/pheras", async (req, res) => {
+  res.json({ reels: (await allReels()).filter((r) => PHERAS_REEL_RE.test(r.caption || "")).slice(0, 10) });
 });
 
 // ---------- Google Calendar sync (Confirmed/Completed events) ----------
