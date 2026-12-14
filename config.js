@@ -43,7 +43,10 @@ const TEAM = [
 // PACKAGES so the two can never drift out of sync (they used to be two
 // separate lists, which caused the combo package to have mismatched ids
 // between the public form and the admin app).
-const EXPERIENCES = PACKAGES.map((p) => ({ id: p.id, name: p.name }));
+// What the public enquiry forms offer: the four formats on the website, plus the wedding combo.
+// The CRM still has every package (old leads keep their format and price).
+const PUBLIC_FORMATS = ["pheras", "jam", "satsang", "shraddhanjali", "jam_pheras_both"];
+const EXPERIENCES = PUBLIC_FORMATS.map((id) => PACKAGES.find((p) => p.id === id)).filter(Boolean).map((p) => ({ id: p.id, name: p.name }));
 
 const OCCASIONS = [
   "Wedding", "Engagement", "Sangeet", "Reception", "Housewarming", "Birthday",
