@@ -5541,7 +5541,6 @@ function openAddPersonModal(onCreated, defaults = {}) {
           <label>Starts from</label><input id="apSalFrom" type="month" value="${todayYmd().slice(0, 7)}" />
           <p class="muted small" style="margin:6px 0 0;">You can change it later under 💼 Salary & access on their card.</p>
         </div>` : ""}
-        <label class="check-row" id="apOwnRoomRow" style="margin-top:10px;" hidden><input type="checkbox" id="apOwnRoom" /> Book a separate room for them when travelling (not double sharing)</label>
         ${isAdmin ? `<label style="margin-top:8px;">Notes (private)</label><input id="apNotes" placeholder="How you know them, availability\u2026" />` : ""}
         ${isAdmin ? idUploadFieldsHtml("ap") : ""}
         ${isAdmin ? `<div class="card" style="margin-top:12px; padding:10px 12px;">
@@ -5564,7 +5563,6 @@ function openAddPersonModal(onCreated, defaults = {}) {
     root.querySelector("#apRoleBox").hidden = !soc;
     if (root.querySelector("#apFeeRow")) root.querySelector("#apFeeRow").hidden = soc;
     if (root.querySelector("#apSalaryBox")) root.querySelector("#apSalaryBox").hidden = !soc;
-    root.querySelector("#apOwnRoomRow").hidden = !soc;
     const ml = root.querySelector("#apMakeLogin");
     if (ml && !ml.dataset.touched) { ml.checked = soc; root.querySelector("#apLoginBox").hidden = !soc; }
   };
@@ -5598,7 +5596,6 @@ function openAddPersonModal(onCreated, defaults = {}) {
       }) });
       const problems = [];
       if (soc && salMonthly !== "") await api(`/api/team/${r.id}/salary`, { method: "POST", body: JSON.stringify({ model: salModel, monthly: salMonthly, perEvent: salPerEvent, from: root.querySelector("#apSalFrom").value }) }).catch((e) => problems.push("Salary: " + e.message));
-      if (soc && root.querySelector("#apOwnRoom").checked) await api(`/api/team/${r.id}`, { method: "PATCH", body: JSON.stringify({ ownRoom: true }) }).catch((e) => problems.push("Room: " + e.message));
       if (makeLogin) await api("/api/users", { method: "POST", body: JSON.stringify({ existingTeamId: r.id, username, password, accessLevel: "performer", isPerformer: false }) }).catch((e) => problems.push("Login: " + e.message + " — add it from their card."));
       if (isAdmin) { const failed = await uploadPickedIds("ap", r.id); if (failed) problems.push(`${failed} ID file(s) didn't upload \u2014 you can add them from the person's card.`); }
       if (problems.length) alert(`${name} was added, but:\n\n${problems.join("\n")}`);
