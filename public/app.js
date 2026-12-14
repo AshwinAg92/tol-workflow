@@ -6705,7 +6705,11 @@ function openEditTotalModal(lead) {
 function sendBalanceReminder(lead, balance) {
   const due = lead.balance_due_date || lead.date;
   const overdue = due && due < todayYmd();
-  const text = `Hi ${leadFirstName(lead) || "there"}, hope you're doing well! 🙏 A gentle reminder that the balance of ${inr(balance)} for your ${occasionPhrase(lead)} on ${fmtDate(lead.date)} ${overdue ? `was due on ${fmtDate(due)}` : `is due by ${fmtDate(due)}`}. Please let us know once it's done. Thank you!\n\nTogether, Out Loud`;
+  // Wording lives in Settings → Pricing & payments → Payment reminder to client.
+  const text = fillTemplate(MESSAGE_TEMPLATES.balance_reminder || TEMPLATE_META.balance_reminder.default, {
+    firstName: leadFirstName(lead) || "there", balance: inr(balance), occasion: occasionPhrase(lead), eventDate: fmtDate(lead.date),
+    dueClause: overdue ? `was due on ${fmtDate(due)}` : `is due by ${fmtDate(due)}`, dueDate: fmtDate(due),
+  });
   goWhatsApp(`https://wa.me/${(lead.whatsapp_number || lead.phone).replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
 }
 
@@ -15275,6 +15279,12 @@ const TEMPLATE_META = {
     description: "The quieter version, used only for Shraddhanjali Satsang events.",
     placeholders: ["experience"],
     default: "Namaste, and thank you all for being here.\n\nWe have gathered to honour and remember a loved one, and to find comfort in prayer and music.\n\nWith us are Together, Out Loud, founded by husband-wife duo Prakriti Modi and Ashwin Agarwal, whose devotional music has been heard across India and in Europe, Thailand, Bhutan and Nepal. Their music invites everyone to sing together, gently and from the heart.\n\nWe request you to kindly be seated, keep your phones on silent, and join in the bhajans whenever you feel moved to.\n\nWith folded hands, we invite Prakriti, Ashwin and the band: Together, Out Loud.",
+  },
+  balance_reminder: {
+    label: "Payment reminder to client",
+    description: "Sent with \"💬 Remind on WhatsApp\" in Accounts → Events and \"💬 Remind client\" on an event's Money tab, when a balance is still due.",
+    placeholders: ["firstName", "balance", "occasion", "eventDate", "dueClause", "dueDate"],
+    default: "Hi {firstName}, hope you're doing well! 🙏 A gentle reminder that the balance of {balance} for your {occasion} on {eventDate} {dueClause}. Please let us know once it's done. Thank you!\n\nTogether, Out Loud",
   },
   document_share: {
     label: "Document share message",
