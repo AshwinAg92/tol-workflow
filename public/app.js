@@ -6892,7 +6892,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             // exactly the moments you need the full list in view.
             if (teamListMemo.leadId !== leadId) teamListMemo = { leadId, open: false, search: "" };
             const startExpanded = assignedCount === 0 || !!autoCheckTeamId || teamListMemo.open;
-            const lineupTeam = TEAM.filter((m) => byTeamId[m.id]).map((m) => ({ name: m.name, role: m.role, status: byTeamId[m.id].status, guest: false }));
+            // Who is actually playing: anyone who declined is left out (they're still in the Team members list below).
+            const lineupTeam = TEAM.filter((m) => byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ name: m.name, role: m.role, status: byTeamId[m.id].status, guest: false }));
             const lineupGuests = [];
             const lineupAll = [...lineupTeam, ...lineupGuests];
             const chip = { accepted: ["#E3F4E5", "#1E6B2B", "Accepted"], declined: ["#FBE3DE", "#A6432B", "Declined"], pending: ["#FFF4E5", "#8A5A1F", "Awaiting"], cancel_requested: ["#FFF4E5", "#8A5A1F", "Cancel requested"] };
