@@ -334,6 +334,11 @@
   .testimonial-card .quote{font-family:'Space Grotesk',sans-serif; font-style:normal; font-weight:600; font-size:16px; color:var(--ink); line-height:1.4;}
   .testimonial-card .name{margin-top:12px; font-family:'Space Grotesk'; font-weight:700; font-size:13px; color:var(--terracotta);}
   .testimonial-card .instagram-media{width:100% !important; margin:0 0 14px !important;}
+  /* Video testimonials look exactly like the reels in Follow along: the bare Instagram embed, 250px wide (220px on phones). */
+  .testimonial-card.has-video{width:250px; padding:0; background:none; border:0; border-radius:0;}
+  .testimonial-card.has-video .instagram-media{width:250px !important; min-width:250px !important; max-width:250px !important; margin:0 !important;}
+  .testimonial-card.has-video .quote{margin-top:12px; font-size:14.5px;}
+  .testimonial-card.quote-only{width:250px;}
   /* Written-only testimonials (no video) get a compact quote-card treatment,
      sized to match the other cards in the row rather than towering over them
      with empty space. */
@@ -382,6 +387,9 @@
     .gallery-grid img{height:110px; border-radius:8px;}
     .gallery-caption{font-size:10px; padding:10px 6px 5px;}
     .testimonial-card{width:250px; padding:18px;}
+    .testimonial-card.has-video{width:220px; padding:0;}
+    .testimonial-card.has-video .instagram-media{width:220px !important; min-width:220px !important; max-width:220px !important;}
+    .testimonial-card.quote-only{width:220px;}
   }
   @media (max-width:480px){
     .gallery-grid{grid-template-columns:repeat(2,1fr);}
@@ -1122,6 +1130,9 @@
       next.style.opacity = (track.scrollLeft + track.clientWidth) < (track.scrollWidth - 8) ? '1' : '0.35';
     }
     track.addEventListener('scroll', updateArrowVisibility);
+    // Rows fill in after the page loads (reels, testimonials), so re-check the arrows when their content changes.
+    let pend = false;
+    new MutationObserver(() => { if (pend) return; pend = true; setTimeout(() => { pend = false; updateArrowVisibility(); }, 300); }).observe(track, { childList: true, subtree: true, attributes: true });
     window.addEventListener('resize', updateArrowVisibility);
     updateArrowVisibility();
   }
@@ -1379,7 +1390,7 @@
     document.getElementById('mobileNavTestimonialsLink').style.display = '';
     const isInstagram = (url) => /instagram\.com\/(reel|p|tv)\//.test(url || '');
     document.getElementById('testimonialsGrid').innerHTML = items.map((t) => `
-      <div class="testimonial-card${!t.videoUrl ? ' quote-only' : ''}">
+      <div class="testimonial-card${!t.videoUrl ? ' quote-only' : ' has-video'}">
         ${t.videoUrl && isInstagram(t.videoUrl) ? `<blockquote class="instagram-media" data-instgrm-permalink="${escapeHtml(t.videoUrl)}" data-instgrm-version="14" style="margin:0 0 14px !important;"></blockquote>` : ''}
         ${t.videoUrl && !isInstagram(t.videoUrl) ? `<a href="${escapeHtml(t.videoUrl)}" target="_blank" rel="noopener noreferrer" class="btn-text" style="margin-bottom:12px; display:inline-block;">▶ Watch</a>` : ''}
         ${!t.videoUrl ? `
