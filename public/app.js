@@ -16881,6 +16881,7 @@ function renderPerformerTabBar() {
     { id: "home", label: "Overview" },
     { id: "events", label: "Events", badge: pending },
     { id: "money", label: "Money" },
+    ...(CURRENT_USER?.accessLevel !== "admin" ? [{ id: "messages", label: "Chat" }] : []),
   ] : [
     { id: "home", label: "Home" },
     { id: "events", label: portal.kind === "social" ? "My events" : "Events", badge: pending },
@@ -16956,11 +16957,6 @@ function renderPerformerTabContent() {
         <span><span class="muted small">Coming up</span><b class="mono">${inr(money.upcoming)}</b></span>
         <span><span class="muted small">Received this month</span><b class="mono" style="color:#1C7A80;">${inr(money.receivedThisMonth)}</b></span>
       </button>
-      ${portal.myRatings && portal.myRatings.count ? `<div class="section-label" style="margin-top:16px;">How the team rates you</div>
-      <div class="card perf-detail" style="margin-bottom:0;">${portal.myRatings.shown ? `
-        <div style="font-size:17px;"><b>${starsText(portal.myRatings.overall)}</b> <span class="muted small">overall · ${portal.myRatings.count} ratings</span></div>
-        ${RATING_KEYS.map(([k, label]) => `<div><span class="muted">${label}</span> ${starsText(portal.myRatings[k])}</div>`).join("")}
-        <div class="muted small">Anonymous — averaged from your teammates' ratings after each event.</div>` : `<div class="muted small">Your averages show here after ${3} ratings (${portal.myRatings.count} so far).</div>`}</div>` : ""}
       <div class="section-label" style="margin-top:16px;">Calendar</div>
       <div class="card" id="perfCalCard" style="margin-bottom:16px;">${performerCalendarMarkup(all)}</div>
       <div class="section-label">Days I'm not available</div>
@@ -17029,6 +17025,11 @@ function renderPerformerTabContent() {
     const list = perfEventsView === "past" ? portal.past : portal.upcoming;
     body.innerHTML = `
       <div class="perf-seg"><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">${portal.kind === "social" ? "Covered" : "Played"} (${portal.past.length})</button></div>
+      ${perfEventsView === "past" && portal.myRatings && portal.myRatings.count ? `<div class="section-label" style="margin-top:4px;">⭐ How the team rates you</div>
+      <div class="card perf-detail" style="margin-bottom:16px;">${portal.myRatings.shown ? `
+        <div style="font-size:17px;"><b>${starsText(portal.myRatings.overall)}</b> <span class="muted small">overall · ${portal.myRatings.count} ratings</span></div>
+        ${RATING_KEYS.map(([k, label]) => `<div><span class="muted">${label}</span> ${starsText(portal.myRatings[k])}</div>`).join("")}
+        <div class="muted small">Anonymous — averaged from your teammates' ratings after each event.</div>` : `<div class="muted small">Your averages show here after ${3} ratings (${portal.myRatings.count} so far).</div>`}</div>` : ""}
       ${list.length ? list.map((e) => perfEventRow(e)).join("") : `<p class="muted small">${perfEventsView === "past" ? (portal.kind === "social" ? "No covered events yet." : "No played events yet.") : "No upcoming events assigned to you."}</p>`}`;
     body.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { perfEventsView = b.dataset.seg; renderPerformerTabContent(); }));
     wireRows();
@@ -17114,6 +17115,7 @@ function renderPerformerTabContent() {
     const tidy = (m) => String(m || "").replace(/(\d{4}-\d{2}-\d{2})/g, (d) => fmtDate(d)).replace(/\s*— check My Events\.?/i, ".").replace(/ in ([^ ]+) on ([^ ]+ [^ ]+ \d{4}) in \1/, " in $1 on $2");
     const eventFor = (m) => { const d = (String(m).match(/\d{4}-\d{2}-\d{2}/) || [])[0]; return d ? all.find((e) => e.date === d) : null; };
     body.innerHTML = `
+      <div id="perfChatBox" style="margin-bottom:16px;"></div>
       ${notifications.length ? `
         <div style="display:flex; justify-content:space-between; align-items:center;"><div class="section-label">🔔 Notifications</div><button class="btn-ghost" id="perfClearAllNotifs" style="font-size:12px; padding:4px 10px;">Clear all</button></div>
         <div class="card" style="margin-bottom:16px;">
@@ -17128,13 +17130,7 @@ function renderPerformerTabContent() {
         <div class="section-label">📢 Announcements</div>
         <div class="card" style="margin-bottom:16px;">${announcements.map((a) => `<div class="dash-list-item"><div>${perfEsc(a.message)}</div><div class="muted small">${perfEsc(a.created_by)} · ${fmtDateTime(a.created_at)}</div></div>`).join("")}</div>` : ""}
       ${!notifications.length && !announcements.length ? `<p class="muted small" style="margin-bottom:16px;">Nothing new from the team right now.</p>` : ""}
-      <div class="card">
-        <div class="section-label">✉️ Message the team</div>
-        <p class="muted small" style="margin-top:-4px;">About a specific event? Use 💬 Event chat inside the event instead.</p>
-        <div class="pm-thread" data-my-thread></div>
-        <textarea id="generalMsgInput" rows="2" placeholder="e.g. Can we talk about next month's schedule…" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
-        <div style="display:flex; align-items:center; gap:8px; margin-top:8px;"><button class="btn-primary" id="sendGeneralMsgBtn">Send</button><span class="muted small" id="generalMsgSentNote" style="display:none; color:#1C7A80;">Sent ✓</span></div>
-      </div>`;
+`;
     body.querySelector("#perfOlder")?.addEventListener("click", () => { perfShowOldNotifs = true; renderPerformerTabContent(); });
     body.querySelectorAll("[data-dismiss-notif]").forEach((btn) => btn.addEventListener("click", async () => {
       await api(`/api/my/notifications/${btn.dataset.dismissNotif}`, { method: "DELETE" });
@@ -17147,16 +17143,7 @@ function renderPerformerTabContent() {
       performerData.notifications = [];
       renderPerformerTabBar(); renderPerformerTabContent();
     });
-    fillMyThread(body);
-    body.querySelector("#sendGeneralMsgBtn").addEventListener("click", async (e) => {
-      const btn = e.currentTarget, input = body.querySelector("#generalMsgInput"), msgBody = input.value.trim();
-      if (!msgBody) return;
-      btn.disabled = true;
-      try {
-        await api("/api/messages/general", { method: "POST", body: JSON.stringify({ body: msgBody }) });
-        input.value = ""; fillMyThread(body); const note = body.querySelector("#generalMsgSentNote"); note.style.display = "inline"; setTimeout(() => { note.style.display = "none"; }, 2000);
-      } catch (err) { alert(err.message); } finally { btn.disabled = false; }
-    });
+    drawArtistChat(body.querySelector("#perfChatBox"));
     wireRows();
   }
 }
@@ -17167,7 +17154,8 @@ async function fillMyThread(scope) {
   if (!box) return;
   let rows;
   try { rows = await api("/api/my/messages"); } catch { return; }
-  box.innerHTML = rows.slice(-30).map((m) => `<div class="pm-msg ${m.from_admin ? "them" : "me"}">${m.from_admin ? `<b class="small">${escH(m.author_name)}</b><br>` : ""}${escH(m.body).replace(/\n/g, "<br>")}<div class="pm-meta">${fmtDateTime(m.created_at)}</div></div>`).join("");
+  box.classList.add("tc-msgs");
+  box.innerHTML = chatBubblesHtml(rows.slice(-30), { isEvent: false, isMine: (m) => !m.from_admin }) || `<div class="tc-empty-thread" style="margin-top:10px;">No messages yet.</div>`;
   box.scrollTop = box.scrollHeight;
 }
 
@@ -17449,22 +17437,159 @@ function openPerformerEvent(leadId) {
 
 // Shared event-chat modal — used by both the performer view and the admin's Assign Team modal.
 let eventChatInterval = null;
+// Message bubbles in the same look as Team Manager → Chat: day separators, who wrote it (in group chats), time.
+function chatBubblesHtml(msgs, { isEvent, isMine }) {
+  let lastDay = "", lastWho = "", html = "";
+  (msgs || []).forEach((m) => {
+    const day = tcDay(m.created_at);
+    if (day !== lastDay) { html += `<div class="tc-day"><span>${escH(day)}</span></div>`; lastDay = day; lastWho = ""; }
+    const mine = isMine(m), who = m.author_name || "";
+    const showName = isEvent && who !== lastWho;
+    html += `<div class="tc-msg ${mine ? "mine" : "theirs"}${who === lastWho ? " cont" : ""}"><div class="tc-bubble">${showName ? `<div class="tc-by${mine ? " tc-by-me" : ""}">${escH(who)}</div>` : ""}<div class="tc-body">${tcText(m.body)}</div><div class="tc-meta">${escH(tcWhen(m.created_at, true))}${mine ? " ✓" : ""}</div></div></div>`;
+    lastWho = who;
+  });
+  return html;
+}
+// Which messages in an event chat are "mine": the admin side writes as the team (from_admin); anyone else by their own name.
+function eventChatIsMine() {
+  if (CURRENT_USER && CURRENT_USER.accessLevel === "admin") return (m) => !!m.from_admin;
+  const me = (performerData && performerData.portal && performerData.portal.name) || ((typeof TEAM !== "undefined" && TEAM.find((t) => t.id === CURRENT_USER?.teamId)) || {}).name || CURRENT_USER?.username || "";
+  return (m) => !m.from_admin && m.author_name === me;
+}
+// Wires a compose box: grows as you type, Enter sends, Shift+Enter is a new line.
+function wireChatCompose(form, input, onSend) {
+  let sending = false;
+  const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; };
+  input.addEventListener("input", grow);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = input.value.trim(); if (!body || sending) return;
+    const btn = form.querySelector("button[type=submit]");
+    sending = true; if (btn) btn.disabled = true;
+    try { await onSend(body); input.value = ""; grow(); }
+    catch (err) { alert(err.message || "Couldn't send"); }
+    finally { sending = false; if (btn) btn.disabled = false; input.focus(); }
+  });
+}
+
+// ---------- Artist app → Messages: the same chat as Team Manager → Chat, from the artist's side ----------
+// One chat with Team TOL, plus the group chat of each event they're on (upcoming, and the last few weeks).
+let artistChatView = { thread: null, q: "" };
+let artistChatTimer = null;
+async function drawArtistChat(box) {
+  if (artistChatTimer) { clearInterval(artistChatTimer); artistChatTimer = null; }
+  if (!box || !performerData) return;
+  const portal = performerData.portal, money = portal.money || {}, me = portal.name || "";
+  const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
+  const evs = [...portal.upcoming.filter((e) => e.status === "accepted"), ...portal.past.filter((e) => String(e.date || "") >= since && e.status === "accepted")];
+  const threads = [
+    { id: "dm", type: "dm", title: "Team TOL", sub: "Prakriti & Ashwin", url: "/api/my/messages", send: "/api/messages/general", mine: (m) => !m.from_admin },
+    ...evs.map((e) => ({ id: "ev:" + e.leadId, type: "event", leadId: e.leadId, title: e.place || "Event", sub: `${fmtDate(e.date)}${e.experience ? " · " + e.experience : ""}`,
+      url: `/api/my/events/${encodeURIComponent(e.leadId)}/messages`, mine: (m) => !m.from_admin && m.author_name === me })),
+  ];
+  threads.forEach((t) => { t.send = t.send || t.url; t.msgs = null; });
+  const v = artistChatView;
+  if (v.thread && !threads.some((t) => t.id === v.thread)) v.thread = null;
+  box.innerHTML = `
+    <div class="tc-wrap tc-artist${v.thread ? " tc-open" : ""}">
+      <aside class="tc-side">
+        <div class="tc-side-head"><b>Chats</b></div>
+        <div class="tc-search"><input type="search" id="acQ" placeholder="Search chats" autocomplete="off" value="${escH(v.q)}" /></div>
+        <div class="tc-list" id="acList"><div class="tc-empty-list">Loading…</div></div>
+      </aside>
+      <section class="tc-main" id="acMain"></section>
+    </div>`;
+  const wrap = box.querySelector(".tc-wrap"), listEl = box.querySelector("#acList"), mainEl = box.querySelector("#acMain");
+  const lastOf = (t) => (t.msgs && t.msgs.length ? t.msgs[t.msgs.length - 1] : null);
+  const drawList = () => {
+    const q = v.q.trim().toLowerCase();
+    const shown = threads.filter((t) => !q || `${t.title} ${t.sub}`.toLowerCase().includes(q))
+      .sort((a, b) => (a.type === "dm" ? -1 : b.type === "dm" ? 1 : String((lastOf(b) || {}).created_at || "").localeCompare(String((lastOf(a) || {}).created_at || ""))));
+    listEl.innerHTML = shown.map((t) => { const last = lastOf(t); return `
+      <button type="button" class="tc-item${t.id === v.thread ? " on" : ""}" data-thread="${escH(t.id)}">
+        ${tcAvatar(t.title, t.type === "event")}
+        <span class="tc-item-main">
+          <span class="tc-item-top"><b>${escH(t.title)}</b><span class="tc-time">${escH(tcWhen(last && last.created_at))}</span></span>
+          <span class="tc-item-sub">${t.type === "event" ? `<span class="tc-tag">Event</span>` : ""}${escH(t.sub || "")}</span>
+          <span class="tc-item-last"><span>${last ? `${t.mine(last) ? "You: " : t.type === "event" ? `${escH(String(last.author_name || "").split(" ")[0])}: ` : ""}${escH(String(last.body || "").replace(/\s+/g, " ").slice(0, 90))}` : t.msgs ? (t.type === "event" ? "No messages yet" : "Say hello 👋") : ""}</span></span>
+        </span>
+      </button>`; }).join("") || `<div class="tc-empty-list">Nothing matches.</div>`;
+    listEl.querySelectorAll("[data-thread]").forEach((b) => b.addEventListener("click", () => { v.thread = b.dataset.thread; drawList(); drawMain(); }));
+  };
+  const drawMsgs = (t, stick) => {
+    const area = mainEl.querySelector("#acMsgs"); if (!area || !t.msgs) return;
+    const near = area.scrollHeight - area.scrollTop - area.clientHeight < 80;
+    area.innerHTML = chatBubblesHtml(t.msgs, { isEvent: t.type === "event", isMine: t.mine })
+      || `<div class="tc-empty-thread">${t.type === "event" ? "No messages in this event chat yet." : "No messages with Team TOL yet. Say hello 👋"}</div>`;
+    if (stick || near) area.scrollTop = area.scrollHeight;
+  };
+  const load = async (t) => {
+    try { const got = await api(t.url); const changed = !t.msgs || got.length !== t.msgs.length; t.msgs = got; return changed; }
+    catch { if (!t.msgs) t.msgs = []; return false; }
+  };
+  const drawMain = () => {
+    const t = threads.find((x) => x.id === v.thread);
+    wrap.classList.toggle("tc-open", !!t);
+    if (artistChatTimer) { clearInterval(artistChatTimer); artistChatTimer = null; }
+    if (!t) { mainEl.innerHTML = `<div class="tc-blank"><div class="tc-blank-icon">💬</div><b>Your chats</b><p class="muted small">Talk to Team TOL, or open an event's group chat to talk to everyone on that event.</p></div>`; return; }
+    mainEl.innerHTML = `
+      <header class="tc-head">
+        <button type="button" class="tc-back" id="acBack" aria-label="Back to chats">‹</button>
+        ${tcAvatar(t.title, t.type === "event")}
+        <span class="tc-head-main"><b>${escH(t.title)}</b><span class="muted small">${t.type === "event" ? `Event group chat · ${escH(t.sub)}` : "Direct message"}</span></span>
+        <span class="tc-head-acts">
+          ${t.type === "dm" && money.ledger ? `<button type="button" class="tc-act" id="acLedger" title="Ledger">📒 <span>Ledger</span></button>` : ""}
+          ${t.type === "event" ? `<button type="button" class="tc-act" id="acEvent" title="Open event">📂 <span>Event</span></button>` : ""}
+        </span>
+      </header>
+      <div class="tc-msgs" id="acMsgs"><div class="tc-empty-thread">Loading…</div></div>
+      <form class="tc-compose" id="acForm">
+        <textarea id="acInput" rows="1" placeholder="${t.type === "event" ? "Message everyone on this event…" : "Message Team TOL…"}" aria-label="Message"></textarea>
+        <button type="submit" class="tc-send" aria-label="Send">➤</button>
+      </form>
+      <div class="tc-hint muted small">Enter to send · Shift+Enter for a new line</div>`;
+    mainEl.querySelector("#acBack").addEventListener("click", () => { v.thread = null; drawMain(); drawList(); });
+    mainEl.querySelector("#acLedger")?.addEventListener("click", () => openLedgerModal({ name: "Your ledger", today: money.today || todayYmd(), entries: money.ledger }, { mine: true }));
+    mainEl.querySelector("#acEvent")?.addEventListener("click", () => openPerformerEvent(t.leadId));
+    const input = mainEl.querySelector("#acInput");
+    wireChatCompose(mainEl.querySelector("#acForm"), input, async (body) => {
+      await api(t.send, { method: "POST", body: JSON.stringify({ body }) });
+      await load(t); drawMsgs(t, true); drawList();
+    });
+    drawMsgs(t, true);
+    load(t).then(() => { if (v.thread === t.id) drawMsgs(t, true); drawList(); });
+    artistChatTimer = setInterval(async () => {
+      if (!document.body.contains(mainEl) || v.thread !== t.id) { clearInterval(artistChatTimer); artistChatTimer = null; return; }
+      if (await load(t)) { drawMsgs(t); drawList(); }
+    }, 8000);
+    if (window.matchMedia("(min-width: 861px)").matches) input.focus();
+  };
+  box.querySelector("#acQ").addEventListener("input", (e) => { v.q = e.target.value; drawList(); });
+  drawMain();
+  drawList();
+  await Promise.all(threads.map(load));
+  if (document.body.contains(listEl)) { drawList(); const t = threads.find((x) => x.id === v.thread); if (t) drawMsgs(t, true); }
+}
+
+// One event's group chat in a window (from the event, or Chats): the same bubbles and compose box as Team Manager → Chat.
 async function openEventChat(leadId, leadName) {
   const root = document.getElementById("modalRoot");
+  const isAdmin = CURRENT_USER && CURRENT_USER.accessLevel === "admin", isMine = eventChatIsMine();
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
-      <div class="modal-card">
-        <div class="modal-head"><h3>${leadName} — chat</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-        <div class="modal-body">
-          <div id="chatMessages" class="chat-messages"></div>
-          <div style="display:flex; gap:8px; margin-top:10px;">
-            <input id="chatInput" placeholder="Message the team…" style="flex:1;" />
-            <button class="btn-primary" id="chatSendBtn">Send</button>
-          </div>
+      <div class="modal-card tc-modal">
+        <div class="modal-head"><h3>💬 ${escH(leadName || "Event")} <span class="muted small" style="font-weight:400;">· event group chat</span></h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="tc-main tc-modal-main">
+          <div class="tc-msgs" id="chatMessages"><div class="tc-empty-thread">Loading…</div></div>
+          <form class="tc-compose" id="chatForm">
+            <textarea id="chatInput" rows="1" placeholder="Message everyone on this event…" aria-label="Message"></textarea>
+            <button type="submit" class="tc-send" id="chatSendBtn" aria-label="Send">➤</button>
+          </form>
+          <div class="tc-hint muted small">Enter to send · Shift+Enter for a new line${isAdmin ? " · artists see the venue and city only" : ""}</div>
         </div>
       </div>
-    </div>
-  `;
+    </div>`;
   const close = () => {
     if (eventChatInterval) clearInterval(eventChatInterval);
     eventChatInterval = null;
@@ -17472,40 +17597,27 @@ async function openEventChat(leadId, leadName) {
   };
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
-
-  async function loadMessages() {
-    let msgs;
-    try {
-      msgs = await api(`/api/my/events/${leadId}/messages`);
-    } catch {
-      return;
-    }
-    const container = root.querySelector("#chatMessages");
-    if (!container) return;
-    container.innerHTML = msgs.length === 0
-      ? `<p class="muted small">No messages yet — say hello.</p>`
-      : msgs.map((m) => `
-          <div style="margin-bottom:8px;">
-            <div class="muted small"><strong>${escH(m.author_name)}</strong> · ${new Date(m.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
-            <div>${tcText(m.body)}</div>
-          </div>
-        `).join("");
-    container.scrollTop = container.scrollHeight;
+  let msgs = null;
+  async function loadMessages(stick) {
+    let got;
+    try { got = await api(`/api/my/events/${encodeURIComponent(leadId)}/messages`); } catch { return; }
+    const area = root.querySelector("#chatMessages");
+    if (!area) return;
+    if (msgs && got.length === msgs.length && !stick) return;
+    msgs = got;
+    const near = area.scrollHeight - area.scrollTop - area.clientHeight < 80;
+    area.innerHTML = chatBubblesHtml(msgs, { isEvent: true, isMine }) || `<div class="tc-empty-thread">No messages in this event chat yet — say hello 👋</div>`;
+    if (stick || near) area.scrollTop = area.scrollHeight;
   }
-
-  root.querySelector("#chatSendBtn").addEventListener("click", async () => {
-    const input = root.querySelector("#chatInput");
-    if (!input.value.trim()) return;
-    await api(`/api/my/events/${leadId}/messages`, { method: "POST", body: JSON.stringify({ body: input.value }) });
-    input.value = "";
-    loadMessages();
+  const input = root.querySelector("#chatInput");
+  wireChatCompose(root.querySelector("#chatForm"), input, async (body) => {
+    await api(`/api/my/events/${encodeURIComponent(leadId)}/messages`, { method: "POST", body: JSON.stringify({ body }) });
+    await loadMessages(true);
   });
-  root.querySelector("#chatInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") root.querySelector("#chatSendBtn").click();
-  });
-
-  await loadMessages();
-  eventChatInterval = setInterval(loadMessages, 5000);
+  if (eventChatInterval) clearInterval(eventChatInterval);
+  await loadMessages(true);
+  eventChatInterval = setInterval(() => { if (!root.querySelector("#chatMessages")) { clearInterval(eventChatInterval); eventChatInterval = null; return; } loadMessages(false); }, 5000);
+  if (window.matchMedia("(min-width: 861px)").matches) input.focus();
 }
 
 // ---------- Push notifications ----------

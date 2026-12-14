@@ -58,6 +58,30 @@
     .rstar { background: none; border: none; font-size: 28px; color: #D9D2C3; padding: 2px 3px; cursor: pointer; }
     .rstar.on { color: #E0A21B; }
     .rnote { width: 100%; margin-top: 6px; }
+    .lgpick { padding:6px 8px; border:1.5px solid #EAD9BE; border-radius:8px; font-family:inherit; font-size:13px; background:#fff; }
+    .lrow { display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-top:1px solid #EAD9BE; font-size:14px; }
+    .lrow.lhead { font-weight:700; background:#FBF3E8; margin:0 -18px; padding:8px 18px; }
+    .cth { display:flex; gap:10px; width:100%; text-align:left; padding:10px 16px; border:0; background:none; font-family:inherit; color:inherit; cursor:pointer; align-items:center; border-top:1px solid #F1E6D6; }
+    .cth:first-child { border-top:0; }
+    .cav { flex-shrink:0; width:40px; height:40px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:#C7401E; color:#fff; font-weight:700; font-size:12px; }
+    .cav.ev { background:#FBEFD9; font-size:19px; }
+    .cmain { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; font-size:14px; }
+    .ctop { display:flex; justify-content:space-between; gap:8px; }
+    .clast { font-size:13px; color:#5E4E42; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .cbox { padding:0; overflow:hidden; display:flex; flex-direction:column; height:min(72vh, 620px); }
+    .chead { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid #EAD9BE; background:#fff; }
+    .cback { border:0; background:none; font-size:30px; line-height:1; padding:0 4px 4px 0; cursor:pointer; color:#C7401E; }
+    .cmsgs { flex:1; overflow-y:auto; padding:10px 12px; background:#FBF6EE; }
+    .cday { text-align:center; margin:12px 0 8px; } .cday span { font-size:11.5px; color:#8A6A54; background:#fff; border:1px solid #EAD9BE; border-radius:999px; padding:2px 10px; }
+    .cmsg { display:flex; margin-top:6px; } .cmsg.mine { justify-content:flex-end; }
+    .cbub { max-width:80%; padding:7px 11px 5px; border-radius:14px; background:#fff; font-size:14.5px; line-height:1.4; overflow-wrap:anywhere; box-shadow:0 1px 1px rgba(43,36,32,.06); }
+    .cmsg.mine .cbub { background:#F6DCC6; }
+    .cby { font-size:12px; font-weight:700; color:#1C7A80; margin-bottom:1px; }
+    .cmeta { font-size:10.5px; color:#8A6A54; text-align:right; margin-top:2px; }
+    .ccomp { display:flex; gap:8px; align-items:flex-end; padding:10px; border-top:1px solid #EAD9BE; background:#fff; }
+    .ccomp textarea { flex:1; margin:0; min-height:0; resize:none; border-radius:20px; padding:10px 14px; font-size:16px; line-height:1.35; }
+    .csend { flex-shrink:0; width:42px; height:42px; border-radius:50%; border:0; background:#C7401E; color:#fff; font-size:17px; cursor:pointer; }
+    .csend:disabled { opacity:.5; }
   </style>
 </head>
 <body>
@@ -199,7 +223,7 @@
           ${e.fee != null && !e.past ? `<div class="row"><div class="ic">💰</div><div>Your fee: ${inr(e.fee)} <span class="muted">(paid after the event)</span></div></div>` : ""}</div>
         ${(e.contacts || []).length ? `<div class="sec">On-site contacts</div>${e.contacts.map((c) => { const d = String(c.phone || "").replace(/\D/g, ""); return `<div class="row"><div class="ic">📞</div><div><b>${esc(c.name || c.role)}</b>${c.name ? ` <span class="muted">${esc(c.role)}</span>` : ""}${d ? ` · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ""}</div></div>`; }).join("")}` : ""}
         ${(e.lineup || []).length ? `<div class="sec">${data.kind === "social" ? "Line-up" : "Playing with you"}</div><div>${e.lineup.map((x) => esc(x.name) + (x.confirmed ? "" : " <span class='muted'>(not confirmed yet)</span>")).join(", ")}</div>` : ""}
-        <div class="sec">Travel</div>${travel}${ackHtml}${pay}${claims}${respond}
+        <div class="sec">Travel</div>${travel}${ackHtml}${pay}${claims}${respond}${e.status === "accepted" && e.leadId ? `<button class="save" data-chat-ev="${esc(e.leadId)}">💬 Event chat</button>` : ""}
         <div class="msg" id="msg${i}"></div></div>`;
     }
     // What we owe you, what's coming, and every payment we've made (part payments shown as such).
@@ -215,6 +239,94 @@
           ${later.length ? `<div class="sec">Coming up — after the events</div>${later.map(line).join("")}` : ""}</div>
         <div class="card"><div class="sec" style="margin-top:0;">Payments you've received</div>${m.history.length ? m.history.map((h) => `<div class="claim" style="display:block;"><div style="display:flex; justify-content:space-between;"><b>${inr(h.amount)}</b><span class="muted">${esc(fmtDate(h.paidOn))}${h.mode ? " · " + esc(h.mode) : ""}</span></div><div class="muted">${h.covers.map((c) => byId[c.expenseId] ? esc(label(byId[c.expenseId])) + (c.amount < byId[c.expenseId].amount ? ` (${inr(c.amount)} of ${inr(byId[c.expenseId].amount)})` : "") : "").filter(Boolean).join("; ")}</div></div>`).join("") : `<div class="muted">No payments yet.</div>`}</div>`;
     }
+    // Ledger: the same account the team keeps for you (earned in, paid out, running balance), by period.
+    let ledgerPick = "month";
+    function ledgerHtml() {
+      const m = data.money || {}, L = m.ledger || [];
+      if (!L.length) return "";
+      const t = m.today || new Date().toISOString().slice(0, 10), y = +t.slice(0, 4), mo = +t.slice(5, 7), fy = mo >= 4 ? y : y - 1;
+      const back = (d) => new Date(Date.parse(t + "T00:00:00Z") - d * 864e5).toISOString().slice(0, 10);
+      const P = { month: ["This month", t.slice(0, 7) + "-01"], d90: ["Last 3 months", back(89)], fy: ["This financial year", `${fy}-04-01`], all: ["Everything", ""] };
+      const f = P[ledgerPick][1];
+      const before = L.filter((e) => String(e.date || "") < f), within = L.filter((e) => String(e.date || "") >= f && String(e.date || "") <= t);
+      const open = before.length ? before[before.length - 1].balance : 0, close = within.length ? within[within.length - 1].balance : open;
+      const bal = (n) => (n ? `${inr(Math.abs(n))} ${n > 0 ? "Cr" : "Dr"}` : "₹0");
+      return `<div class="card"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><div class="sec" style="margin:0;">📒 Ledger</div>
+          <select id="lgPick" class="lgpick">${Object.entries(P).map(([k, [l]]) => `<option value="${k}"${k === ledgerPick ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="lrow lhead"><span>Opening balance</span><b>${bal(open)}</b></div>
+        ${within.map((e) => `<div class="lrow"><span><span class="muted">${esc(fmtDate(e.date))}</span><br>${esc(e.what)}</span><span style="text-align:right; white-space:nowrap;">${e.credit ? `<b style="color:#1C7A80;">+${inr(e.credit)}</b>` : `<b style="color:#A6432B;">−${inr(e.debit)}</b>`}<br><span class="muted">${bal(e.balance)}</span></span></div>`).join("") || `<div class="muted" style="padding:8px 0;">No entries in this period.</div>`}
+        <div class="lrow lhead"><span>Closing balance</span><b>${bal(close)}</b></div>
+        <div class="muted" style="margin-top:6px;">+ earned (fee once the event is played, approved claims) · − paid to you. Cr = payable to you, Dr = paid to you in advance.</div></div>`;
+    }
+    // Chat: with Team TOL, and each event's group chat — the same chats as the app.
+    let chatThread = null, chatTimer = null, chatLoaded = false;
+    const chatMsgs = {};
+    function chatThreads() {
+      const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10), base = `/api/public/me/${encodeURIComponent(token)}`;
+      const evs = [...data.upcoming.filter((e) => e.status === "accepted"), ...data.past.filter((e) => e.status === "accepted" && String(e.date || "") >= since)];
+      return [{ id: "dm", title: "Team TOL", sub: "Prakriti & Ashwin", url: `${base}/messages` },
+        ...evs.map((e) => ({ id: "ev:" + e.leadId, ev: true, title: e.place || "Event", sub: fmtDate(e.date), url: `${base}/events/${encodeURIComponent(e.leadId)}/messages` }))];
+    }
+    const chatMine = (t, m) => !m.from_admin && (!t.ev || m.author_name === data.name);
+    const chatTime = (iso) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+    async function chatLoad(t) {
+      try { const r = await fetch(t.url); if (!r.ok) return false; const got = await r.json(); const ch = !chatMsgs[t.id] || got.length !== chatMsgs[t.id].length; chatMsgs[t.id] = got; return ch; }
+      catch { return false; }
+    }
+    async function drawChat() {
+      clearInterval(chatTimer); chatTimer = null;
+      const box = document.getElementById("chatBox"); if (!box) return;
+      const threads = chatThreads(), t = threads.find((x) => x.id === chatThread);
+      if (!t) {
+        const lastOf = (x) => (chatMsgs[x.id] || []).slice(-1)[0];
+        const sorted = [threads[0], ...threads.slice(1).sort((a, b) => String((lastOf(b) || {}).created_at || "").localeCompare(String((lastOf(a) || {}).created_at || "")))];
+        box.innerHTML = `<div class="card" style="padding:4px 0;">${sorted.map((x) => { const last = lastOf(x); return `<button type="button" class="cth" data-cth="${esc(x.id)}">
+            <span class="cav${x.ev ? " ev" : ""}">${x.ev ? "🎵" : "TOL"}</span>
+            <span class="cmain"><span class="ctop"><b>${esc(x.title)}</b><span class="muted">${last ? esc(fmtDate(last.created_at).replace(/^\w+, /, "")) : ""}</span></span>
+              <span class="muted">${x.ev ? "Event chat · " : ""}${esc(x.sub)}</span>
+              <span class="clast">${last ? esc(`${chatMine(x, last) ? "You: " : x.ev || last.from_admin ? String(last.author_name || "").split(" ")[0] + ": " : ""}${String(last.body || "").replace(/\s+/g, " ")}`.slice(0, 90)) : chatLoaded ? (x.ev ? "No messages yet" : "Say hello 👋") : ""}</span></span></button>`; }).join("")}</div>`;
+        box.querySelectorAll("[data-cth]").forEach((b) => b.addEventListener("click", () => { chatThread = b.dataset.cth; drawChat(); }));
+        if (!chatLoaded) { chatLoaded = true; await Promise.all(threads.map(chatLoad)); if (!chatThread && tab === "chat") drawChat(); }
+        return;
+      }
+      box.innerHTML = `<div class="card cbox"><div class="chead"><button type="button" class="cback" id="cBack" aria-label="Back to chats">‹</button><span class="cav${t.ev ? " ev" : ""}">${t.ev ? "🎵" : "TOL"}</span>
+          <div style="min-width:0;"><b>${esc(t.title)}</b><div class="muted">${t.ev ? "Event group chat · " + esc(t.sub) : "Chat with Team TOL"}</div></div></div>
+        <div class="cmsgs" id="cMsgs"></div>
+        <form class="ccomp" id="cForm"><textarea id="cIn" rows="1" placeholder="${t.ev ? "Message everyone on this event…" : "Message Team TOL…"}" aria-label="Message"></textarea><button type="submit" class="csend" aria-label="Send">➤</button></form></div>`;
+      const area = box.querySelector("#cMsgs"), input = box.querySelector("#cIn"), form = box.querySelector("#cForm");
+      const paint = () => {
+        const ms = chatMsgs[t.id]; if (!ms) { area.innerHTML = `<div class="muted" style="text-align:center; padding:30px 0;">Loading…</div>`; return; }
+        let day = "", last = "", h = "";
+        ms.forEach((m) => {
+          const d = fmtDate(m.created_at), me = chatMine(t, m), who = m.author_name || "";
+          if (d !== day) { h += `<div class="cday"><span>${esc(d)}</span></div>`; day = d; last = ""; }
+          h += `<div class="cmsg${me ? " mine" : ""}"><div class="cbub">${t.ev && who !== last ? `<div class="cby">${esc(me ? "You" : who)}</div>` : ""}${esc(m.body).replace(/\n/g, "<br>")}<div class="cmeta">${esc(chatTime(m.created_at))}${me ? " ✓" : ""}</div></div></div>`;
+          last = who;
+        });
+        area.innerHTML = h || `<div class="muted" style="text-align:center; padding:30px 0;">${t.ev ? "No messages in this event chat yet." : "No messages yet. Say hello 👋"}</div>`;
+        area.scrollTop = area.scrollHeight;
+      };
+      paint();
+      box.querySelector("#cBack").addEventListener("click", () => { chatThread = null; drawChat(); });
+      const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 130) + "px"; };
+      input.addEventListener("input", grow);
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(min-width: 700px)").matches) { e.preventDefault(); form.requestSubmit(); } });
+      let sending = false;
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const body = input.value.trim(); if (!body || sending) return;
+        sending = true; form.querySelector("button").disabled = true;
+        try {
+          const r = await fetch(t.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || "Couldn't send");
+          input.value = ""; grow(); await chatLoad(t); paint();
+        } catch (err) { alert(err.message); }
+        finally { sending = false; form.querySelector("button").disabled = false; }
+      });
+      if (await chatLoad(t)) paint();
+      chatTimer = setInterval(async () => { if (!document.getElementById("cMsgs") || chatThread !== t.id) { clearInterval(chatTimer); chatTimer = null; return; } if (await chatLoad(t)) paint(); }, 8000);
+    }
     function render() {
       const list = tab === "upcoming" ? data.upcoming : data.past;
       const cis = data.checkinsNow || [];
@@ -225,10 +337,13 @@
           <div class="muted">${esc(MODE[c.mode] || "Travel")} ${esc(c.from || "")} → ${esc(c.to || "")} · photo of yourself at the station/airport ${c.state === "overdue" ? "was due" : "due"} by <b>${esc(istWhen(c.dueAt))}</b>${c.state === "upcoming" ? " · opens " + esc(istWhen(c.opensAt)) : ""}</div>
           ${c.state === "upcoming" ? "" : `<button class="save" data-ci="${esc(c.legId)}" style="background:#6B4488; color:#fff;">📸 Check in</button>`}</div>`).join("")}
         ${locked ? ratingLockHtml() : `${data.hasLogin ? `<div class="card" style="padding:12px 16px;"><div class="muted">You also have a login for the full app${data.username ? ` (username: <b>${esc(data.username)}</b>)` : ""}.</div><a href="/login" style="display:inline-block; margin-top:8px; padding:10px 16px; border-radius:10px; background:#C7401E; color:#fff; font-weight:700; text-decoration:none;">Log in to the app</a></div>` : ""}
-        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button><button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button></div>
-        ${tab === "money" ? (mr && mr.shown ? `<div class="card"><div class="muted">How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + moneyHtml() : list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`}`}`;
+        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button><button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button></div>
+        ${tab === "chat" ? `<div id="chatBox"></div>` : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
       if (locked) wireRatingLock();
-      app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; openClaim = null; render(); }));
+      app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; openClaim = null; if (tab === "chat") chatThread = null; render(); }));
+      app.querySelectorAll("[data-chat-ev]").forEach((b) => b.addEventListener("click", () => { tab = "chat"; chatThread = "ev:" + b.dataset.chatEv; render(); window.scrollTo(0, 0); }));
+      app.querySelector("#lgPick")?.addEventListener("change", (e) => { ledgerPick = e.target.value; render(); });
+      if (tab === "chat" && !locked) drawChat();
       app.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => checkinUpload(b.dataset.ci)));
       app.querySelectorAll("[data-claim-open]").forEach((b) => b.addEventListener("click", () => { openClaim = +b.dataset.claimOpen; render(); app.querySelector('[data-claim-form] input[name="amount"]')?.focus(); }));
       app.querySelectorAll("[data-claim-cancel]").forEach((b) => b.addEventListener("click", () => { openClaim = null; render(); }));

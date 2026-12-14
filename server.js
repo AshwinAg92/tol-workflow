@@ -7953,6 +7953,50 @@ app.post("/api/my/ratings", requireAuth, async (req, res) => {
   if (r.error) return res.status(r.status).json({ error: r.error });
   res.status(201).json(r);
 });
+// Chat from the personal link page (no login): the same two chats the app has — with Team TOL, and each event's group chat.
+async function tokenMember(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  const p = await loadArtistPortal(req.params.token);
+  if (!p) { res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." }); return null; }
+  return p.member;
+}
+app.get("/api/public/me/:token/messages", async (req, res) => {
+  const m = await tokenMember(req, res); if (!m) return;
+  const rows = (await pool.query("SELECT id, from_admin, author_name, body, created_at FROM team_messages WHERE team_id = $1 ORDER BY created_at ASC", [m.id])).rows;
+  res.json(rows.slice(-200));
+});
+app.post("/api/public/me/:token/messages", async (req, res) => {
+  const m = await tokenMember(req, res); if (!m) return;
+  const body = String((req.body || {}).body || "").trim().slice(0, 4000);
+  if (!body) return res.status(400).json({ error: "Message can't be empty" });
+  const now = new Date().toISOString(), id = uuid();
+  await pool.query("INSERT INTO team_messages (id, team_id, user_id, from_admin, author_name, body, created_at) VALUES ($1,$2,NULL,false,$3,$4,$5)", [id, m.id, m.name, body, now]);
+  await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+    [uuid(), `💬 ${escHtml(m.name)}: "${escHtml(body)}" · Reply in Team Manager → Chat.`, now]);
+  res.status(201).json({ id, from_admin: false, author_name: m.name, body, created_at: now });
+});
+async function tokenOnEvent(m, leadId) {
+  return !!(await pool.query("SELECT 1 FROM event_assignments WHERE lead_id = $1 AND team_id = $2", [leadId, m.id])).rows[0];
+}
+app.get("/api/public/me/:token/events/:leadId/messages", async (req, res) => {
+  const m = await tokenMember(req, res); if (!m) return;
+  if (!(await tokenOnEvent(m, req.params.leadId))) return res.status(403).json({ error: "Not part of this event" });
+  res.json((await pool.query("SELECT id, author_name, body, created_at, from_admin FROM event_messages WHERE lead_id = $1 ORDER BY created_at ASC", [req.params.leadId])).rows);
+});
+app.post("/api/public/me/:token/events/:leadId/messages", async (req, res) => {
+  const m = await tokenMember(req, res); if (!m) return;
+  if (!(await tokenOnEvent(m, req.params.leadId))) return res.status(403).json({ error: "Not part of this event" });
+  const body = String((req.body || {}).body || "").trim().slice(0, 4000);
+  if (!body) return res.status(400).json({ error: "Message can't be empty" });
+  const id = uuid(), now = new Date().toISOString();
+  await pool.query("INSERT INTO event_messages (id, lead_id, author_name, body, created_at, from_admin) VALUES ($1,$2,$3,$4,$5,false)", [id, req.params.leadId, m.name, body, now]);
+  const lead = (await pool.query("SELECT name FROM leads WHERE id = $1", [req.params.leadId])).rows[0];
+  const snippet = body.length > 60 ? `${body.slice(0, 60)}…` : body;
+  await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, created_at) VALUES ($1,$2,NULL,$3)",
+    [uuid(), `${escHtml(m.name)} messaged in ${escHtml(lead?.name || "an event")}: "${escHtml(snippet)}" · Reply in Team Manager → Chat.`, now]);
+  res.status(201).json({ id, author_name: m.name, body, created_at: now, from_admin: false });
+});
+
 app.post("/api/public/me/:token/ratings", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const p = await loadArtistPortal(req.params.token);

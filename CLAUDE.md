@@ -47,3 +47,9 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Website contact numbers are editable in CRM → Website → Contact numbers (stored in `site_content`); the website's WhatsApp buttons use them.
 - Reels on the website come from Windsor.ai (cached 6 h). Instagram reports reels as `VIDEO` with a `/reel/` link.
 - Wedding Dates (nav: panchang): Hindu vivah muhurat calendar. Seed data + no-wedding periods live in `panchang-data.js` (loaded once into table `panchang_dates`, then admin-editable in the CRM). Covers Nov 2026 – 14 Dec 2027; extend by adding rows in the CRM or updating the seed for new years (sources noted in the file).
+
+## Portals stay in line with the admin CRM
+- Chat everywhere uses the Team Manager → Chat look (`tc-*` classes): `chatBubblesHtml`, `wireChatCompose`, `drawArtistChat` (artist app Messages tab, and the "Chat" tab in a manager's My Events), and `openEventChat` (event group chat window for admin and artists). The link page (public/me.html) has its own copy of the same layout, using `/api/public/me/:token/messages` and `/api/public/me/:token/events/:leadId/messages`.
+- Ledgers: the artist app (Money tab + 📒 in the Team TOL chat), the link page (Money → 📒 Ledger) and admin all use `artistLedger()` on the server.
+- "How the team rates you" sits in Events → Played (app) and Past (link page), never with money.
+- When an admin feature changes, make the same change in the artist app, me.html and the manager's My Events view.
