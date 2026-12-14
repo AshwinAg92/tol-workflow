@@ -8190,7 +8190,7 @@ app.post("/api/public/me/:token/ratings", async (req, res) => {
 // Admin: every artist's averages, their recent events and anonymous notes, and who still has to rate.
 app.get("/api/ratings", requireAuth, requireAdmin, async (req, res) => {
   const founders = await founderTeamIds();
-  const rows = (await pool.query(`SELECT r.ratee_team_id, r.lead_id, r.performance, r.punctuality, r.attitude, r.note, l.date, l.venue, l.city, t.name, t.role
+  const rows = (await pool.query(`SELECT r.rater_team_id, r.ratee_team_id, r.lead_id, r.performance, r.punctuality, r.attitude, r.note, l.date, l.venue, l.city, t.name, t.role
     FROM artist_ratings r JOIN leads l ON l.id = r.lead_id JOIN team t ON t.id = r.ratee_team_id ORDER BY l.date DESC`)).rows;
   const f = (x) => Math.round(x * 10) / 10;
   const avg = (list, k) => list.reduce((s, r) => s + Number(r[k]), 0) / list.length;
@@ -8203,7 +8203,8 @@ app.get("/api/ratings", requireAuth, requireAdmin, async (req, res) => {
     return { teamId, name: list[0].name, role: list[0].role || "", count: list.length, ...sc(list),
       events: [...events.values()].map((l) => ({ date: l[0].date, place: placeOf(l[0]), n: l.length, ...sc(l) })),
       // notes never carry the rater
-      notes: list.filter((r) => r.note).map((r) => ({ date: r.date, place: placeOf(r), note: r.note })) };
+      notes: list.filter((r) => r.note).map((r) => ({ date: r.date, place: placeOf(r), note: r.note, fromTeamTol: founders.has(r.rater_team_id) })),
+      byTeamTol: list.filter((r) => founders.has(r.rater_team_id)).length };
   }).sort((a, b) => b.overall - a.overall || b.count - a.count);
   const pending = [];
   const today = todayIST(), launch = await ratingsLaunch();
@@ -8211,7 +8212,51 @@ app.get("/api/ratings", requireAuth, requireAdmin, async (req, res) => {
     WHERE ea.status = 'accepted' AND l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 AND l.date < $2`, [launch, today])).rows;
   for (const t of raters) for (const d of await ratingsDueFor(t.id, founders)) pending.push({ teamId: t.id, name: t.name, place: d.place, date: d.date, lastDate: d.lastDate });
   pending.sort((a, b) => String(a.lastDate).localeCompare(String(b.lastDate)));
-  res.json({ artists, pending, launch, minToShow: RATING_MIN_TO_SHOW });
+  const me = req.user.team_id || null;
+  res.json({ artists, pending, launch, minToShow: RATING_MIN_TO_SHOW, canRate: !!me, adminDue: me ? await adminRatingsDue(me, founders) : [] });
+});
+// Team TOL (an admin) rates the line-up of any event played in the last 120 days. Optional — rate who you like, skip the rest.
+async function adminRatingsDue(raterTeamId, founders) {
+  founders = founders || await founderTeamIds();
+  const today = todayIST(), since = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+  const evs = (await pool.query(`SELECT id, date, combo_group_id FROM leads WHERE stage IN ('Confirmed', 'Completed') AND date >= $1 AND date < $2 ORDER BY date DESC`, [since, today])).rows;
+  const seen = new Set(), out = [];
+  for (const e of evs) {
+    const g = e.combo_group_id || e.id; if (seen.has(g)) continue; seen.add(g);
+    const dates = e.combo_group_id
+      ? (await pool.query("SELECT id, date, name, venue, city FROM leads WHERE combo_group_id = $1 AND stage IN ('Confirmed', 'Completed') ORDER BY date ASC, id ASC", [e.combo_group_id])).rows
+      : (await pool.query("SELECT id, date, name, venue, city FROM leads WHERE id = $1", [e.id])).rows;
+    if (!dates.length || dates[dates.length - 1].date >= today) continue;
+    const key = dates[0].id;
+    if ((await pool.query("SELECT 1 FROM artist_ratings WHERE lead_id = $1 AND rater_team_id = $2 LIMIT 1", [key, raterTeamId])).rows.length) continue;
+    const people = (await pool.query(`SELECT DISTINCT t.id, t.name, t.role FROM event_assignments ea JOIN team t ON t.id = ea.team_id
+      WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND ea.team_id <> $2 ORDER BY t.name`, [dates.map((d) => d.id), raterTeamId])).rows
+      .filter((p) => !founders.has(p.id)).map((p) => ({ teamId: p.id, name: p.name, role: p.role || "" }));
+    if (!people.length) continue;
+    out.push({ leadId: key, place: placeOf(dates[0]), client: dates[0].name || "", date: dates[0].date, lastDate: dates[dates.length - 1].date, people });
+  }
+  return out;
+}
+app.post("/api/ratings/admin", requireAuth, requireAdmin, async (req, res) => {
+  if (!req.user.team_id) return res.status(400).json({ error: "Your login isn't linked to a team member, so it can't rate." });
+  const ev = (await adminRatingsDue(req.user.team_id)).find((d) => d.leadId === String((req.body || {}).leadId || ""));
+  if (!ev) return res.status(404).json({ error: "Nothing to rate for that event — it may already be done." });
+  const list = Array.isArray(req.body.ratings) ? req.body.ratings : [];
+  const star = (v) => { const n = Math.round(Number(v)); return n >= 1 && n <= 5 ? n : null; };
+  const rows = [];
+  for (const p of ev.people) {
+    const r = list.find((x) => x && x.teamId === p.teamId); if (!r) continue;
+    const s = [star(r.performance), star(r.punctuality), star(r.attitude)];
+    if (s.every((x) => !x)) continue;
+    if (!s.every(Boolean)) return res.status(400).json({ error: `Give ${p.name} all three, or leave all three empty to skip.` });
+    rows.push([p.teamId, ...s, cleanText(r.note, 500) || null]);
+  }
+  if (!rows.length) return res.status(400).json({ error: "Rate at least one person." });
+  const now = new Date().toISOString();
+  for (const [ratee, pf, pu, at, note] of rows)
+    await pool.query(`INSERT INTO artist_ratings (id, lead_id, rater_team_id, ratee_team_id, performance, punctuality, attitude, note, created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (lead_id, rater_team_id, ratee_team_id) DO NOTHING`, [uuid(), ev.leadId, req.user.team_id, ratee, pf, pu, at, note, now]);
+  res.status(201).json({ ok: true, rated: rows.length });
 });
 // For the event's Travel plan: every journey that needs a check-in, each traveller's photo and any penalty.
 app.get("/api/leads/:id/checkins", requireAuth, requireCapability("assign_team"), async (req, res) => {

@@ -55,4 +55,5 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Note for Admin (staff dashboard) has replies (`admin_note_replies`); the admin replies under each note in "Notes from the team".
 - Ledgers: the artist app (Money tab + 📒 in the Team TOL chat), the link page (Money → 📒 Ledger) and admin all use `artistLedger()` on the server.
 - "How the team rates you" sits in Events → Played (app) and Past (link page), never with money.
+- Ratings: everyone on the line-up except founders and anyone who declined gets rated. Admins see everything on the Artist ratings page (nav `ratings`, also ⭐ under their name in the sidebar; `drawRatings`) and can rate any event of the last 120 days themselves (`adminRatingsDue`, `/api/ratings/admin`, optional per person; counted in averages, comments marked Team TOL). Artists never see comments.
 - When an admin feature changes, make the same change in the artist app, me.html and the manager's My Events view.

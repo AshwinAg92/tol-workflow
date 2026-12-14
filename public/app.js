@@ -520,6 +520,7 @@ const NAV = [
   { id: "documents", label: "Documents" },
   { id: "b2b", label: "B2B Contacts" },
   { id: "team", label: "Team" },
+  { id: "ratings", label: "Artist ratings" },
   { id: "website", label: "Website" },
   { id: "settings", label: "Settings" },
 ];
@@ -545,6 +546,7 @@ const NAV_GROUPS = {
   documents: "Operations",
   b2b: "Operations",
   team: "Operations",
+  ratings: "Admin",
   website: "Admin",
   settings: "Admin",
 };
@@ -1890,7 +1892,7 @@ function renderNav() {
   const perms = CURRENT_USER?.accessLevel === "staff" ? CURRENT_USER.permissions : null;
   let visibleNav = NAV.filter((n) => {
     if (n.id === "today") return hasLeadsAccess() || canAssignTeam();
-    if (n.id === "settings" || n.id === "website") return CURRENT_USER?.accessLevel === "admin";
+    if (n.id === "settings" || n.id === "website" || n.id === "ratings") return CURRENT_USER?.accessLevel === "admin";
     if (n.id === "travelcal" || n.id === "traveldesk") return canAssignTeam();
     if (n.id === "panchang") return hasLeadsAccess();
     if (n.id === "tasks") return true; // Chats: everyone can talk to Team TOL and the team
@@ -1966,8 +1968,10 @@ function renderNav() {
   });
   document.getElementById("sidebarFoot").innerHTML = `
     <div>${CURRENT_USER ? `${CURRENT_USER.name || CURRENT_USER.username} <span class="muted">(${CURRENT_USER.accessLevel})</span>` : ""}</div>
+    ${CURRENT_USER?.accessLevel === "admin" ? `<a href="#" id="myRatingsLink" style="color:#C1602B; display:block; margin:2px 0;">⭐ Artist ratings</a>` : ""}
     <a href="#" id="logoutLink" style="color:#C1602B;">Log out</a>
   `;
+  document.getElementById("myRatingsLink")?.addEventListener("click", (e) => { e.preventDefault(); currentTab = "ratings"; renderNav(); renderMain(); window.scrollTo(0, 0); });
   const logoutLink = document.getElementById("logoutLink");
   if (logoutLink) logoutLink.addEventListener("click", (e) => { e.preventDefault(); handleLogout(); });
 }
@@ -16455,6 +16459,7 @@ function renderMain() {
   else if (currentTab === "leads") renderLeadsLog(main);
   else if (currentTab === "quotation") renderQuotation(main);
   else if (currentTab === "tasks") renderTasks(main);
+  else if (currentTab === "ratings") renderRatingsPage(main);
   else if (currentTab === "documents") renderDocuments(main);
   else if (currentTab === "b2b") renderB2bContacts(main);
   else if (currentTab === "calendar") renderCalendar(main);
@@ -17157,42 +17162,102 @@ async function perfRespond(assignmentId, value) {
 // Everything about one event, in one sheet: answer, details, contacts, who's playing, travel and tickets,
 // pay, reimbursements, chat.
 // ---------- Team ratings (admin) ----------
-// Every artist's averages from their teammates, how each recent event went, the anonymous notes, and who still has to rate.
+// Every artist's averages (from teammates and Team TOL), how each event went, the notes, who still has to rate —
+// and the events Team TOL can rate itself. Shown on the Artist ratings page and in a window from the Team page.
 async function openRatingsModal(focusTeamId) {
   const root = document.getElementById("modalRoot");
-  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:680px; max-width:96vw;">
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:720px; max-width:96vw;">
     <div class="modal-head"><h3>⭐ Artist ratings</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
     <div class="modal-body" id="ratingsBody"><p class="muted">Loading…</p></div></div></div>`;
   const close = () => { root.innerHTML = ""; };
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  drawRatings(root.querySelector("#ratingsBody"), focusTeamId);
+}
+async function renderRatingsPage(main) {
+  main.innerHTML = `<div class="view-head"><div><h2>⭐ Artist ratings</h2><p class="muted">Each artist's overall and event-by-event ratings, and every comment about them. Rate the line-ups yourself too.</p></div></div>
+    <div class="card" id="ratingsPageBody"><p class="muted">Loading…</p></div>`;
+  drawRatings(main.querySelector("#ratingsPageBody"));
+}
+async function drawRatings(body, focusTeamId) {
   let data;
-  try { data = await api("/api/ratings"); } catch (err) { root.querySelector("#ratingsBody").innerHTML = `<p class="muted">${escH(err.message)}</p>`; return; }
-  let open = focusTeamId || null;
-  const body = root.querySelector("#ratingsBody");
+  try { data = await api("/api/ratings"); } catch (err) { body.innerHTML = `<p class="muted">${escH(err.message)}</p>`; return; }
+  let open = focusTeamId || null, showAllDue = false, q = "";
   const sc = (v) => `<span class="stars-ro">★</span> ${Number(v).toFixed(1)}`;
+  const due = data.adminDue || [];
   const render = () => {
     const focusMissing = focusTeamId && !data.artists.some((a) => a.teamId === focusTeamId);
+    const dueShown = showAllDue ? due : due.slice(0, 4);
+    const list = data.artists.filter((a) => !q || `${a.name} ${a.role}`.toLowerCase().includes(q));
     body.innerHTML = `
-      <p class="muted small" style="margin-top:0;">After every event (from ${fmtDate(data.launch)}), each artist rates the others on the line-up — performance, punctuality, attitude. Anonymous: no screen shows who gave a rating. Artists see their own averages after ${data.minToShow} ratings.</p>
-      ${data.pending.length ? `<div class="section-label">Still to rate (${data.pending.length})</div><div class="card" style="margin-bottom:12px;">${data.pending.map((p) => `<div class="small" style="padding:3px 0;"><b>${escH(p.name)}</b> · ${escH(p.place)}, ${fmtDate(p.date)} <span class="muted">· app locked, reminded daily</span></div>`).join("")}</div>` : ""}
+      ${data.canRate && due.length ? `<div class="section-label" style="margin-top:0;">Your turn to rate (${due.length})</div>
+        <div class="card" style="margin-bottom:14px; border-color:#C1602B;">
+          ${dueShown.map((d, i) => `<div class="perf-need">
+            <div><b>${escH(d.place)}</b> <span class="muted small">· ${fmtDate(d.date)}${d.lastDate && d.lastDate !== d.date ? ` – ${fmtDate(d.lastDate)}` : ""}${d.client ? ` · ${escH(d.client)}` : ""}</span>
+              <div class="muted small">Line-up: ${d.people.map((p) => escH(p.name)).join(", ")}</div></div>
+            <div class="perf-need-btns"><button class="btn-primary" data-admin-rate="${i}">Rate</button></div>
+          </div>`).join("")}
+          ${due.length > 4 && !showAllDue ? `<button class="link small" id="rtMoreDue" style="margin-top:6px;">Show all ${due.length}</button>` : ""}
+          <div class="muted small" style="margin-top:6px;">Optional — rate who you like and skip the rest. Your ratings count in the averages; your comments are marked Team TOL.</div>
+        </div>` : ""}
+      ${data.pending.length ? `<div class="section-label">Artists still to rate (${data.pending.length})</div><div class="card" style="margin-bottom:14px;">${data.pending.map((p) => `<div class="small" style="padding:3px 0;"><b>${escH(p.name)}</b> · ${escH(p.place)}, ${fmtDate(p.date)} <span class="muted">· app locked, reminded daily</span></div>`).join("")}</div>` : ""}
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div class="section-label" style="margin:0;">Every artist — tap one for events and comments</div>
+        <input type="search" id="rtQ" placeholder="Find an artist" value="${escH(q)}" style="max-width:220px;" />
+      </div>
       ${focusMissing ? `<p class="muted small">No ratings for this artist yet.</p>` : ""}
-      <div class="section-label">Averages</div>
-      ${data.artists.length ? data.artists.map((a) => `<div class="card rate-artist${open === a.teamId ? " open" : ""}" data-artist="${a.teamId}" style="margin-bottom:8px; padding:10px 12px;">
+      <div style="margin-top:8px;">${list.length ? list.map((a) => `<div class="card rate-artist${open === a.teamId ? " open" : ""}" data-artist="${a.teamId}" style="margin-bottom:8px; padding:10px 12px;">
         <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; cursor:pointer;" data-toggle>
-          <span><b>${escH(a.name)}</b> <span class="muted small">${escH(a.role)}</span></span>
-          <span class="small"><b>${sc(a.overall)}</b> <span class="muted">· Perf ${a.performance.toFixed(1)} · Punct ${a.punctuality.toFixed(1)} · Att ${a.attitude.toFixed(1)} · ${a.count} rating${a.count === 1 ? "" : "s"}</span></span>
+          <span><b>${escH(a.name)}</b> <span class="muted small">${escH(a.role)}</span>${a.notes.length ? ` <span class="muted small">· 💬 ${a.notes.length}</span>` : ""}</span>
+          <span class="small"><b>${sc(a.overall)}</b> <span class="muted">· Performance ${a.performance.toFixed(1)} · Punctuality ${a.punctuality.toFixed(1)} · Attitude ${a.attitude.toFixed(1)} · ${a.count} rating${a.count === 1 ? "" : "s"}${a.byTeamTol ? ` (${a.byTeamTol} from Team TOL)` : ""}</span></span>
         </div>
         ${open === a.teamId ? `<div style="margin-top:8px;">
           <div class="small" style="font-weight:600;">By event</div>
-          ${a.events.map((e) => `<div class="small" style="display:flex; justify-content:space-between; gap:8px; padding:2px 0; border-top:1px solid #EEE7DA;"><span>${fmtDate(e.date)} · ${escH(e.place)}</span><span>${sc(e.overall)} <span class="muted">(P ${e.performance.toFixed(1)} · Pu ${e.punctuality.toFixed(1)} · A ${e.attitude.toFixed(1)} · ${e.n})</span></span></div>`).join("")}
-          ${a.notes.length ? `<div class="small" style="font-weight:600; margin-top:8px;">Notes (anonymous)</div>${a.notes.map((n) => `<div class="small" style="padding:4px 0; border-top:1px solid #EEE7DA;">“${escH(n.note)}” <span class="muted">— ${escH(n.place)}, ${fmtDate(n.date)}</span></div>`).join("")}` : ""}
+          ${a.events.map((e) => `<div class="small" style="display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-top:1px solid #EEE7DA;"><span>${fmtDate(e.date)} · ${escH(e.place)}</span><span>${sc(e.overall)} <span class="muted">(Perf ${e.performance.toFixed(1)} · Punct ${e.punctuality.toFixed(1)} · Att ${e.attitude.toFixed(1)} · ${e.n} rating${e.n === 1 ? "" : "s"})</span></span></div>`).join("")}
+          <div class="small" style="font-weight:600; margin-top:8px;">Comments</div>
+          ${a.notes.length ? a.notes.map((n) => `<div class="small" style="padding:4px 0; border-top:1px solid #EEE7DA;">“${escH(n.note)}” <span class="muted">— ${n.fromTeamTol ? "Team TOL" : "a teammate"} · ${escH(n.place)}, ${fmtDate(n.date)}</span></div>`).join("") : `<div class="muted small">No comments yet.</div>`}
         </div>` : ""}
-      </div>`).join("") : `<p class="muted small">No ratings yet — they come in the morning after each event.</p>`}`;
+      </div>`).join("") : `<p class="muted small">${data.artists.length ? "No one by that name." : "No ratings yet — they come in the morning after each event."}</p>`}</div>
+      <p class="muted small" style="margin-top:10px;">After every event (from ${fmtDate(data.launch)}), each artist rates the others on the line-up — performance, punctuality, attitude. Teammates' ratings are anonymous. Artists see their own averages after ${data.minToShow} ratings, never the comments.</p>`;
     body.querySelectorAll("[data-toggle]").forEach((t) => t.addEventListener("click", () => { const id = t.closest("[data-artist]").dataset.artist; open = open === id ? null : id; render(); }));
+    body.querySelector("#rtMoreDue")?.addEventListener("click", () => { showAllDue = true; render(); });
+    const qi = body.querySelector("#rtQ");
+    qi.addEventListener("input", () => { q = qi.value.trim().toLowerCase(); const pos = qi.selectionStart; render(); const n = body.querySelector("#rtQ"); n.focus(); n.setSelectionRange(pos, pos); });
+    body.querySelectorAll("[data-admin-rate]").forEach((b) => b.addEventListener("click", () => openAdminRatingModal(due[Number(b.dataset.adminRate)], () => drawRatings(body, focusTeamId))));
   };
   render();
   if (focusTeamId) body.querySelector(`[data-artist="${focusTeamId}"]`)?.scrollIntoView({ block: "center" });
+}
+// Team TOL rates one event's line-up: anyone can be skipped (leave their stars empty).
+function openAdminRatingModal(ev, onDone) {
+  const root = document.getElementById("modalRoot");
+  const prev = root.innerHTML ? root.firstElementChild : null; // the ratings window, when rating from there
+  const layer = document.createElement("div");
+  layer.innerHTML = `<div class="modal-overlay" style="z-index:70;"><div class="modal-card perf-sheet" style="width:560px; max-width:96vw;">
+    <div class="modal-head"><h3>⭐ Rate the team — ${escH(ev.place)}</h3><button class="icon-btn" aria-label="Close" data-close>${ICON_X}</button></div>
+    <div class="modal-body"><p class="muted small" style="margin-top:0;">${fmtDate(ev.date)}${ev.client ? ` · ${escH(ev.client)}` : ""} · rate who you like — leave someone's stars empty to skip them.</p>
+      ${ratingFormHtml(ev)}<button class="btn-primary" data-send>Save ratings</button><div class="small" data-msg style="margin-top:6px; color:#A6432B;"></div></div></div></div>`;
+  document.body.appendChild(layer);
+  const close = () => layer.remove();
+  layer.querySelector("[data-close]").addEventListener("click", close);
+  wireRatingForm(layer);
+  layer.querySelector("[data-send]").addEventListener("click", async (evt) => {
+    let bad = false;
+    const ratings = [...layer.querySelectorAll("[data-rate-person]")].map((card) => {
+      const rows = [...card.querySelectorAll(".rate-row")], set = rows.filter((r) => r.dataset.v);
+      if (set.length && set.length < rows.length) { bad = true; rows.filter((r) => !r.dataset.v).forEach((r) => r.classList.add("missing")); }
+      const r = { teamId: card.dataset.ratePerson, note: card.querySelector(".rate-note").value.trim() };
+      rows.forEach((row) => { r[row.dataset.k] = Number(row.dataset.v || 0); });
+      return r;
+    });
+    const msg = layer.querySelector("[data-msg]");
+    if (bad) { msg.textContent = "Give all three for anyone you rate, or leave all three empty to skip them."; return; }
+    if (!ratings.some((r) => r.performance)) { msg.textContent = "Rate at least one person."; return; }
+    evt.currentTarget.disabled = true;
+    try { await api("/api/ratings/admin", { method: "POST", body: JSON.stringify({ leadId: ev.leadId, ratings }) }); close(); if (onDone) onDone(); }
+    catch (err) { msg.textContent = err.message; evt.currentTarget.disabled = false; }
+  });
+  void prev;
 }
 
 // ---------- Team ratings (artist side) ----------
@@ -17482,8 +17547,8 @@ function perfNeedsHtml(portal) {
     </div>`),
     // Ratings: one line however many gigs are waiting — each Rate opens the oldest one left.
     ...(toRate.length ? [`<div class="perf-need">
-      <div>⭐ <b>Rate your team</b> <span class="muted small">· ${toRate.length === 1 ? `${perfEsc(toRate[0].place)}, ${fmtDate(toRate[0].date)}` : `${toRate.length} gigs waiting — next: ${perfEsc(toRate[0].place)}, ${fmtDate(toRate[0].date)}`}</span>
-        <div class="muted small">Anonymous, 30 seconds — it helps us put the right line-ups together.</div></div>
+      <div>⭐ <b>Rate your team — ${perfEsc(toRate[0].place)}, ${fmtDate(toRate[0].date)}${toRate[0].lastDate && toRate[0].lastDate !== toRate[0].date ? ` – ${fmtDate(toRate[0].lastDate)}` : ""}</b>
+        <div class="muted small">Line-up: ${toRate[0].people.map((p) => perfEsc(p.name)).join(", ")}${toRate.length > 1 ? ` · then ${toRate.length - 1} more gig${toRate.length > 2 ? "s" : ""} (${toRate.slice(1, 4).map((r) => `${perfEsc(r.place)} ${fmtDate(r.date)}`).join(", ")}${toRate.length > 4 ? "…" : ""})` : ""} · anonymous, 30 seconds</div></div>
       <div class="perf-need-btns"><button class="btn-primary" data-rate-open="0">Rate</button></div>
     </div>`] : []),
   ].join("");
