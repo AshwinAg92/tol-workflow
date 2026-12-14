@@ -9965,6 +9965,7 @@ async function openLedgersModal(selectedId = null, inline = null) {
 }
 
 let ACCT_TAB = "events";
+let ACCT_PAY_FILTER = "all"; // all | due | overdue | paid — kept while you move around
 // ---------- Expense register (Tally-style): every cost we paid or owe — event costs and general / trip costs ----------
 // Artist fees, salaries and claims are in Team Manager, so they're not repeated here.
 const EXP_TYPE_LABELS = { travel: "🚆 Travel", local: "🚕 Local transport", stay: "🏨 Stay", food: "🍽 Food", equipment: "🎛 Sound & equipment", other: "📦 Other" };
@@ -10194,6 +10195,8 @@ async function renderAccounts(main) {
 
     <div data-acct-pane="events">
 
+    <div id="acctCollect"></div>
+
     <div class="card" style="margin-bottom:14px; padding:10px 12px;">
       <div class="acct-filter-grid" id="acctFilterGrid">
         <input type="text" id="acctSearch" class="acct-filter-search" placeholder="🔍 Name or phone…" />
@@ -10209,6 +10212,12 @@ async function renderAccounts(main) {
             <input type="date" id="acctDateTo" />
           </div>
         </div>
+        <select id="acctPayFilter" title="Payment status">
+          <option value="all">All payments</option>
+          <option value="due">💰 Balance due</option>
+          <option value="overdue">⏰ Overdue</option>
+          <option value="paid">✅ Fully paid</option>
+        </select>
         <select id="acctStageFilter">
           <option value="all">All events</option>
           <option value="Confirmed">Upcoming</option>
@@ -10271,7 +10280,49 @@ async function renderAccounts(main) {
 
   // ---- Events: searchable, tap-to-manage cards ----
   const acctCards = main.querySelector("#acctCards");
-  const acctFilters = { search: "", city: "", dateFrom: "", dateTo: "", stage: "all" };
+  const acctFilters = { search: "", city: "", dateFrom: "", dateTo: "", stage: "all", pay: ACCT_PAY_FILTER };
+  // What the client still owes, and whether it's late: due by the balance due date, or the event date.
+  const today0 = todayYmd();
+  const payInfo = (l) => {
+    const total = l.final_amount || l.quote_amount || 0;
+    const balance = total - (l.received || 0) + (l.reimbursement_due || 0);
+    const due = l.balance_due_date || l.date;
+    const overdue = balance > 0 && due && due < today0;
+    const days = overdue ? Math.round((new Date(today0) - new Date(due)) / 864e5) : 0;
+    return { total, balance, due, overdue, days };
+  };
+  const chasedText = (at) => {
+    if (!at) return "Not chased yet";
+    const d = Math.round((new Date(today0) - new Date(at.slice(0, 10))) / 864e5);
+    return `Last chased ${d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`}`;
+  };
+  // The To collect card: always on top so nothing owed slips by.
+  function drawCollect() {
+    const box = main.querySelector("#acctCollect");
+    const owing = sortedBookings.map((l) => ({ l, p: payInfo(l) })).filter((x) => x.p.balance > 0);
+    if (!owing.length) { box.innerHTML = `<div class="card" style="margin-bottom:14px; border-left:4px solid #1C7A80;">✅ <b>Every client is paid up.</b></div>`; return; }
+    const late = owing.filter((x) => x.p.overdue), upcoming = owing.filter((x) => !x.p.overdue);
+    const sum = (a) => a.reduce((t, x) => t + x.p.balance, 0);
+    const notChased = late.filter((x) => !x.l.payment_chased_at || (new Date(today0) - new Date(x.l.payment_chased_at.slice(0, 10))) / 864e5 >= 7).length;
+    box.innerHTML = `<div class="card" style="margin-bottom:14px; border-left:4px solid #A6432B;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+        <div>
+          <div class="section-label" style="margin-top:0;">💰 To collect from clients</div>
+          <div style="font-size:15px;"><b style="color:#A6432B;">${inr(sum(late))}</b> overdue from <b>${late.length}</b> client${late.length === 1 ? "" : "s"}${upcoming.length ? ` <span class="muted">· ${inr(sum(upcoming))} still to come from ${upcoming.length} upcoming</span>` : ""}</div>
+          ${notChased ? `<div class="small" style="color:#A6432B; margin-top:2px;">⚠ ${notChased} overdue client${notChased === 1 ? " hasn't" : "s haven't"} been chased in the last 7 days</div>` : late.length ? `<div class="muted small" style="margin-top:2px;">Every overdue client was chased this week.</div>` : ""}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          ${late.length ? `<button class="btn-primary" data-pay-show="overdue">⏰ Show overdue (${late.length})</button>` : ""}
+          <button class="btn-ghost" data-pay-show="due">All due (${owing.length})</button>
+        </div>
+      </div></div>`;
+    box.querySelectorAll("[data-pay-show]").forEach((b) => b.addEventListener("click", () => {
+      acctFilters.pay = ACCT_PAY_FILTER = b.dataset.payShow;
+      main.querySelector("#acctPayFilter").value = acctFilters.pay;
+      renderAcctCards();
+      main.querySelector("#acctCards").scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+  }
   let acctShown = ACCT_PHONE_BATCH;
   let acctShownKey = "";
   function computeFilteredTotals(filtered) {
@@ -10295,37 +10346,41 @@ async function renderAccounts(main) {
       .filter((l) => !cityQ || (l.city || "").toLowerCase().includes(cityQ))
       .filter((l) => !acctFilters.dateFrom || (l.date && l.date >= acctFilters.dateFrom))
       .filter((l) => !acctFilters.dateTo || (l.date && l.date <= acctFilters.dateTo))
-      .filter((l) => acctFilters.stage === "all" || l.stage === acctFilters.stage);
+      .filter((l) => acctFilters.stage === "all" || l.stage === acctFilters.stage)
+      .filter((l) => { const p = payInfo(l); return acctFilters.pay === "all" || (acctFilters.pay === "due" ? p.balance > 0 : acctFilters.pay === "overdue" ? p.overdue : p.balance <= 0); });
+    // Following up: the longest-waiting first.
+    if (acctFilters.pay === "overdue" || acctFilters.pay === "due") filtered.sort((a, b) => String(payInfo(a).due).localeCompare(String(payInfo(b).due)));
+    drawCollect();
 
-    const anyFilterActive = q || cityQ || acctFilters.dateFrom || acctFilters.dateTo || acctFilters.stage !== "all";
+    const anyFilterActive = q || cityQ || acctFilters.dateFrom || acctFilters.dateTo || acctFilters.stage !== "all" || acctFilters.pay !== "all";
     const filteredTotals = computeFilteredTotals(filtered);
     main.querySelector("#acctSumConfirmed").textContent = inr(filteredTotals.quoted);
     main.querySelector("#acctSumReceived").textContent = inr(filteredTotals.received);
     main.querySelector("#acctSumOutstanding").textContent = inr(filteredTotals.quoted - filteredTotals.received + filteredTotals.reimbursementDue);
     main.querySelector("#acctSumProfit").textContent = inr(filteredTotals.profit);
     main.querySelector("#acctSumFilterNote").textContent = anyFilterActive ? `Showing totals for ${filtered.length} matching event${filtered.length === 1 ? "" : "s"} — clear filters for the full picture.` : "";
-    const panelFilters = [cityQ, acctFilters.dateFrom, acctFilters.dateTo, acctFilters.stage !== "all"].filter(Boolean).length;
+    const panelFilters = [cityQ, acctFilters.dateFrom, acctFilters.dateTo, acctFilters.stage !== "all", acctFilters.pay !== "all"].filter(Boolean).length;
     main.querySelector("#acctFiltersToggle").textContent = `⚙ Filters${panelFilters ? ` (${panelFilters})` : ""}`;
     const filterKey = JSON.stringify(acctFilters);
     if (filterKey !== acctShownKey) { acctShownKey = filterKey; acctShown = ACCT_PHONE_BATCH; }
 
     if (filtered.length === 0) {
-      acctCards.innerHTML = `<div class="board-empty">${sortedBookings.length === 0 ? "No confirmed or completed bookings yet" : "No events match those filters"}</div>`;
+      acctCards.innerHTML = `<div class="board-empty">${sortedBookings.length === 0 ? "No confirmed or completed bookings yet" : acctFilters.pay === "overdue" ? "Nothing overdue 🎉" : "No events match those filters"}</div>`;
       return;
     }
     acctCards.innerHTML = "";
     const shownBookings = filtered.slice(0, acctShown);
     shownBookings.forEach((l) => {
-      const total = l.final_amount || l.quote_amount || 0;
-      const balance = total - l.received + (l.reimbursement_due || 0);
+      const p = payInfo(l), total = p.total, balance = p.balance;
+      const phoneNo = l.whatsapp_number || l.phone;
       const card = el(`
-        <div class="card lead-card" style="margin-bottom:10px; cursor:pointer;">
+        <div class="card lead-card" style="margin-bottom:10px; cursor:pointer;${p.overdue ? " border-left:4px solid #A6432B;" : balance > 0 ? " border-left:4px solid #D9A441;" : ""}">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
             <div>
               <div class="lead-name">${l.name}${l.comboEvents && l.comboEvents.length > 1 ? ` <span class="muted small" style="color:#8A5FA8;">🔗 ${l.comboEvents.length} events</span>` : ""}</div>
               <div class="muted small">${fmtDate(l.date)}${l.city ? ` · ${l.city}` : ""}${l.phone ? ` · ${l.phone}` : ""}</div>
             </div>
-            <span class="tag" style="color:${STAGE_COLOR[l.stage]}; flex-shrink:0;">${l.stage}</span>
+            <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">${p.overdue ? `<span class="tag" style="color:#A6432B;">⏰ Overdue ${p.days} day${p.days === 1 ? "" : "s"}</span>` : balance > 0 ? `<span class="tag" style="color:#B6752C;">Due ${fmtDate(p.due)}</span>` : total ? `<span class="tag" style="color:#1C7A80;">✅ Paid</span>` : ""}<span class="tag" style="color:${STAGE_COLOR[l.stage]};">${l.stage}</span></span>
           </div>
           <div class="lead-card-financials acct-financials" style="${l.reimbursement_due ? "grid-template-columns:repeat(3,1fr);" : ""}">
             <div><span class="muted small">Final</span><div class="mono">${total ? inr(total) : "—"}</div></div>
@@ -10335,8 +10390,20 @@ async function renderAccounts(main) {
             <div><span class="muted small">Expenses</span><div class="mono">${l.expenses ? inr(l.expenses) : "—"}</div></div>
             <div><span class="muted small">Profit</span><div class="mono" style="color:${l.profit == null ? "inherit" : l.profit >= 0 ? "#1C7A80" : "#A6432B"};">${l.profit == null ? "See combo" : inr(l.profit)}</div></div>
           </div>
+          ${balance > 0 ? `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <span class="small" style="color:${p.overdue && !l.payment_chased_at ? "#A6432B" : "inherit"};" data-chased-text>${chasedText(l.payment_chased_at)}</span>
+            <span style="display:flex; gap:6px;">
+              ${phoneNo ? `<button class="btn-ghost" data-acct-remind style="font-size:12px; padding:4px 10px;">💬 Remind on WhatsApp</button>` : ""}
+              <button class="btn-ghost" data-acct-chased style="font-size:12px; padding:4px 10px;" title="Called or messaged them another way">✓ Followed up today</button>
+            </span></div>` : ""}
         </div>
       `);
+      const markChased = async () => {
+        try { const r = await api(`/api/leads/${l.id}/chased`, { method: "POST" }); l.payment_chased_at = r.at; card.querySelector("[data-chased-text]").textContent = chasedText(r.at); card.querySelector("[data-chased-text]").style.color = "inherit"; drawCollect(); }
+        catch (err) { alert(err.message); }
+      };
+      card.querySelector("[data-acct-remind]")?.addEventListener("click", (e) => { e.stopPropagation(); sendBalanceReminder(l, balance); markChased(); });
+      card.querySelector("[data-acct-chased]")?.addEventListener("click", (e) => { e.stopPropagation(); markChased(); });
       // A booking opens its event on the Money tab — payments, expenses, team payments all in one place.
       card.addEventListener("click", () => (isBookedEvent(l) && canAssignTeam() ? openEvent(l.id, "money") : openLeadPaymentsModal(l.id)));
       acctCards.appendChild(card);
@@ -10352,6 +10419,8 @@ async function renderAccounts(main) {
   main.querySelector("#acctOpenTeamPay")?.addEventListener("click", () => openTeamPayFor(null));
   main.querySelector("#acctFiltersToggle").addEventListener("click", () => main.querySelector("#acctFilterGrid").classList.toggle("acct-filters-open"));
   main.querySelector("#acctSearch").addEventListener("input", (e) => { acctFilters.search = e.target.value; renderAcctCards(); });
+  main.querySelector("#acctPayFilter").value = acctFilters.pay;
+  main.querySelector("#acctPayFilter").addEventListener("change", (e) => { acctFilters.pay = ACCT_PAY_FILTER = e.target.value; renderAcctCards(); });
   main.querySelector("#acctCityFilter").addEventListener("input", (e) => { acctFilters.city = e.target.value; renderAcctCards(); });
   // Use "blur" not "change" — iOS Safari fires "change" on an empty date
   // input the instant the picker opens (defaulting to today), before the
@@ -10360,7 +10429,7 @@ async function renderAccounts(main) {
   main.querySelector("#acctDateTo").addEventListener("blur", (e) => { acctFilters.dateTo = e.target.value; renderAcctCards(); });
   main.querySelector("#acctStageFilter").addEventListener("change", (e) => { acctFilters.stage = e.target.value; renderAcctCards(); });
   main.querySelector("#acctClearFilters").addEventListener("click", () => {
-    acctFilters.search = ""; acctFilters.city = ""; acctFilters.dateFrom = ""; acctFilters.dateTo = ""; acctFilters.stage = "all";
+    acctFilters.search = ""; acctFilters.city = ""; acctFilters.dateFrom = ""; acctFilters.dateTo = ""; acctFilters.stage = "all"; acctFilters.pay = ACCT_PAY_FILTER = "all"; main.querySelector("#acctPayFilter").value = "all";
     main.querySelector("#acctSearch").value = "";
     main.querySelector("#acctCityFilter").value = "";
     main.querySelector("#acctDateFrom").value = "";

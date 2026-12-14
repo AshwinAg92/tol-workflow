@@ -4729,6 +4729,15 @@ app.get("/api/leads/:id/profit", requireAuth, requireSection("accounts"), async 
     dates: live.length, over: live.every((l) => l.date < todayIST()),
   });
 });
+// Record that a client was chased for their balance today (Accounts → Events → To collect).
+app.post("/api/leads/:id/chased", requireAuth, requireSection("accounts"), async (req, res) => {
+  const lead = (await pool.query("SELECT id, name FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Event not found" });
+  const at = new Date().toISOString();
+  await pool.query("UPDATE leads SET payment_chased_at = $1 WHERE id = $2", [at, lead.id]);
+  logActivity(req, `Payment follow-up with ${lead.name}`, lead.id);
+  res.json({ ok: true, at });
+});
 app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, res) => {
   const rows = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed')")).rows;
   // Fee payments only — see the matching comment in /api/leads. Reimbursement

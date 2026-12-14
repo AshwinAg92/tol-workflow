@@ -1707,6 +1707,7 @@ Warmly,
   await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS exp_type TEXT");
   // How much of the final quote was set aside for what it includes (travel, stay, food, local transfers).
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS travel_budget INTEGER");
+  await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS payment_chased_at TEXT"); // last time the client was reminded about the balance
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS profile_updated_at TEXT");
   await pool.query(`CREATE TABLE IF NOT EXISTS salary_plans (
     id TEXT PRIMARY KEY, team_id TEXT NOT NULL, model TEXT NOT NULL DEFAULT 'fixed', monthly INTEGER NOT NULL DEFAULT 0,
