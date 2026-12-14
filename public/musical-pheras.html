@@ -438,7 +438,7 @@
   ];
   var DEV = ["१", "२", "३", "४", "५", "६", "७"];
   var R = 150, CX = 200, CY = 200, CIRC = 2 * Math.PI * R;
-  var angleOf = function (i) { return -90 + (i + 0.5) * 360 / 7; }; // degrees, clockwise from the top
+  var angleOf = function (i) { return -90 + (i + 1) * 360 / 7; }; // degrees, clockwise from the top; the 7th diya sits at the top, where the thread began, so the 7th step closes the circle
   var pt = function (deg, r) { var a = deg * Math.PI / 180; return [CX + (r || R) * Math.cos(a), CY + (r || R) * Math.sin(a)]; };
   var svgNS = "http://www.w3.org/2000/svg";
   var diyasG = document.getElementById("diyas");
@@ -502,7 +502,7 @@
     diyas.forEach(function (d, k) { d.classList.toggle("on", k <= i); d.classList.toggle("active", k === i); });
     // The thread is drawn up to this step; walking backwards simply rewinds it.
     var target = angleOf(i);
-    moveTo(target, (i + 0.5) / 7);
+    moveTo(target, (i + 1) / 7);
     sakha.classList.remove("show");
     body.classList.add("fade");
     setTimeout(function () { render(i); body.classList.remove("fade"); }, reduce ? 0 : 220);
@@ -512,7 +512,7 @@
   }
   function complete() {
     stopWalk();
-    moveTo(angleOf(6) + 360 / 14, 1);
+    moveTo(angleOf(6), 1);
     diyas.forEach(function (d) { d.classList.add("on"); d.classList.remove("active"); });
     setTimeout(function () { sakha.classList.add("show"); }, reduce ? 0 : 900);
     bell(7); petals();
