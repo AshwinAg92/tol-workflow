@@ -6206,7 +6206,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
   const trav = guestRows.length ? await loadTravellers(combo, guestRows.map((t) => "g:" + t.id)) : { guests: [] };
   res.json({
     team: [
-      ...assigned.rows.map((r) => ({
+      ...prakritiFirst(assigned.rows).map((r) => ({
         teamId: r.team_id, name: r.name, role: r.role, phone: r.phone, status: r.status,
         uploadBase: "team", uploadId: r.team_id,
         idDocs: ids.rows.filter((d) => d.team_id === r.team_id).map((d) => ({ ...d, url: `/api/team-id-docs/${d.id}/file` })),
@@ -7898,18 +7898,22 @@ const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:fl
 const MEAL_NAMES = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner" };
 const mealsText = (m) => { const l = String(m || "").split(",").filter((x) => MEAL_NAMES[x]).map((x) => MEAL_NAMES[x]); return l.length ? l.join(", ") : ""; };
 const nightsOf = (a, b) => { const x = Date.parse(String(a || "").slice(0, 10)), y = Date.parse(String(b || "").slice(0, 10)); return x && y && y > x ? Math.round((y - x) / 864e5) : 0; };
-function stayPlanHtml(stays, namesOf) {
+function stayPlanHtml(stays, namesOf, ownRoomOf) {
   return stays.map((l) => {
     const n = nightsOf(l.departure_at, l.arrival_at), names = namesOf ? namesOf(l) : null, people = names ? names.length : l.people;
-    const rooms = l.rooms || (people ? Math.ceil(people / 2) : 0), done = ["booked", "self_arranged"].includes(l.status);
+    const own = ownRoomOf ? ownRoomOf(l) : []; // people who get a room of their own
+    const rooms = l.rooms || (people ? own.length + Math.ceil((people - own.length) / 2) : 0), done = ["booked", "self_arranged"].includes(l.status);
     return `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>🏨 ${escHtml(l.to_city || l.from_city || "Stay")}${l.preferred_service ? ` — ${escHtml(l.preferred_service)}` : ""}</b><span style="white-space:nowrap;color:${done ? "#1C7A80" : "#A6432B"}"><b>${done ? "✓ Booked" : "To be booked"}</b></span></div>
       ${l.departure_at ? `<div class="m">Check-in: ${escHtml(fmtWall(String(l.departure_at).slice(0, 10)))}${l.arrival_at ? ` · Check-out: ${escHtml(fmtWall(String(l.arrival_at).slice(0, 10)))}` : ""}${n ? ` (${n} night${n > 1 ? "s" : ""})` : ""}</div>` : `<div class="m">Dates to be confirmed</div>`}
-      ${rooms ? `<div class="m">Rooms: <b>${rooms}</b>${l.rooms ? "" : " (double sharing)"}${people ? ` for ${people} ${people === 1 ? "person" : "people"}` : ""}</div>` : ""}
+      ${rooms ? `<div class="m">Rooms: <b>${rooms}</b>${l.rooms || own.length ? "" : " (double sharing)"}${people ? ` for ${people} ${people === 1 ? "person" : "people"}` : ""}${own.length ? ` · own room: ${escHtml(own.join(", "))}` : ""}</div>` : ""}
       ${mealsText(l.meals) ? `<div class="m">Meals at the hotel: <b>${escHtml(mealsText(l.meals))}</b></div>` : ""}
       ${l.stay_note ? `<div class="m">Note: ${escHtml(l.stay_note)}</div>` : ""}
       ${names && names.length ? `<div style="margin-top:6px">Staying: ${names.map(escHtml).join(", ")}</div>` : ""}</div>`;
   }).join("");
 }
+// Product rule: Prakriti Modi's name always comes before Ashwin's (both lead every list; everyone else keeps their order).
+const nameRank = (n) => (/^Prakriti/i.test(String(n || "")) ? 0 : /^Ashwin/i.test(String(n || "")) ? 1 : 2);
+const prakritiFirst = (rows, nameOf = (r) => r.name) => rows.map((r, i) => [r, i]).sort((a, b) => nameRank(nameOf(a[0])) - nameRank(nameOf(b[0])) || a[1] - b[1]).map((x) => x[0]);
 async function tripPartsHtml(s) {
   const tok = encodeURIComponent(s.token);
   const allIds = JSON.parse(s.team_ids || "[]");
@@ -7919,9 +7923,11 @@ async function tripPartsHtml(s) {
   const ticketDocs = s.include_tickets ? (await pool.query("SELECT id, original_name, mime_type, travel_leg_id FROM documents WHERE travel_leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)) ORDER BY uploaded_at ASC", [combo])).rows : [];
   const [legs, members] = await Promise.all([
     pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
-    pool.query("SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
+    pool.query("SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name, team.own_room FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
   ]);
   legs.rows = orderLegs(legs.rows.filter((l) => l.mode !== "stay"));
+  members.rows = prakritiFirst(members.rows);
+  trav.team = prakritiFirst(trav.team || []);
   const notYours = (l) => !combo.includes(l.lead_id) || ["other", "tol", "artist"].includes(l.booked_by);
   const legCards = legs.rows.map((l) => {
     const who = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name);
@@ -7939,7 +7945,8 @@ async function tripPartsHtml(s) {
         return `<div style="margin-top:8px"><span class="m">${escHtml(d.label || d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="ID">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open / download</a></div>`;
       }).join("")}</div>`).join("");
   const stayRows = (await pool.query("SELECT * FROM travel_legs WHERE lead_id = ANY($1) AND mode = 'stay' ORDER BY departure_at ASC NULLS LAST", [combo])).rows;
-  const stayCards = stayPlanHtml(stayRows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))), (l) => members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name));
+  const stayCards = stayPlanHtml(stayRows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))), (l) => members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name),
+    (l) => members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id) && m.own_room).map((m) => String(m.name).split(" ")[0]));
   return { stayCards, idCards, legCards, people: trav.team.length + trav.guests.length, hubLegs: legs.rows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))) };
 }
 
