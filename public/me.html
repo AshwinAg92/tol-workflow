@@ -198,7 +198,7 @@
           ${e.venue || e.city ? `<div class="row"><div class="ic">📍</div><div>${esc(e.venue || e.city)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([e.venue, e.city].filter(Boolean).join(", "))}" target="_blank" rel="noopener">Open in Maps</a></div></div>` : ""}
           ${e.fee != null && !e.past ? `<div class="row"><div class="ic">💰</div><div>Your fee: ${inr(e.fee)} <span class="muted">(paid after the event)</span></div></div>` : ""}</div>
         ${(e.contacts || []).length ? `<div class="sec">On-site contacts</div>${e.contacts.map((c) => { const d = String(c.phone || "").replace(/\D/g, ""); return `<div class="row"><div class="ic">📞</div><div><b>${esc(c.name || c.role)}</b>${c.name ? ` <span class="muted">${esc(c.role)}</span>` : ""}${d ? ` · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ""}</div></div>`; }).join("")}` : ""}
-        ${(e.lineup || []).length ? `<div class="sec">Playing with you</div><div>${e.lineup.map((x) => esc(x.name) + (x.confirmed ? "" : " <span class='muted'>(not confirmed yet)</span>")).join(", ")}</div>` : ""}
+        ${(e.lineup || []).length ? `<div class="sec">${data.kind === "social" ? "Line-up" : "Playing with you"}</div><div>${e.lineup.map((x) => esc(x.name) + (x.confirmed ? "" : " <span class='muted'>(not confirmed yet)</span>")).join(", ")}</div>` : ""}
         <div class="sec">Travel</div>${travel}${ackHtml}${pay}${claims}${respond}
         <div class="msg" id="msg${i}"></div></div>`;
     }

@@ -3212,7 +3212,7 @@ async function assignmentNoteToChat(a, note, status) {
   } catch (err) { console.error("Artist note to chat failed (not fatal):", err.message); }
 }
 const TEAM_KINDS = ["core", "freelance", "social"];
-const ALREADY_ACCEPTED_MSG = "You've already accepted this gig. To make a change, please contact Team Together, Out Loud directly.";
+const ALREADY_ACCEPTED_MSG = "You've already accepted this event. To make a change, please contact Team Together, Out Loud directly.";
 app.post("/api/public/assignment/:token/respond", async (req, res) => {
   const { status, note } = req.body;
   if (!["accepted", "declined"].includes(status)) return res.status(400).json({ error: "status must be 'accepted' or 'declined'" });
@@ -6998,7 +6998,7 @@ const MODE_EMOJI = { flight: "✈️", train: "🚆", bus: "🚌", car: "🚗", 
 // The message for one artist and one event, in trip order. {LINK} is filled in by the screen with their personal page.
 async function artistPlanText(leadId, teamId) {
   const lead = (await pool.query("SELECT venue, city, date FROM leads WHERE id = $1", [leadId])).rows[0];
-  const member = (await pool.query("SELECT name FROM team WHERE id = $1", [teamId])).rows[0];
+  const member = (await pool.query("SELECT name, kind FROM team WHERE id = $1", [teamId])).rows[0];
   if (!lead || !member) return null;
   const legsRaw = (await pool.query(`SELECT tl.*, ${MY_STATUS} AS status FROM travel_legs tl JOIN travel_leg_members tm ON tm.leg_id = tl.id AND tm.team_id = $2
     WHERE ${COMBO_LEG_WHERE('tl.')}`, [leadId, teamId])).rows;
@@ -7010,7 +7010,7 @@ async function artistPlanText(leadId, teamId) {
   const day = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ""); if (!m) return ""; return new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }); };
   const comboIds = await comboLeadIds(leadId);
   const myDates = comboIds.length > 1 ? (await pool.query("SELECT l.date FROM leads l JOIN event_assignments ea ON ea.lead_id = l.id AND ea.team_id = $2 AND ea.status <> 'declined' WHERE l.id = ANY($1) ORDER BY l.date ASC", [comboIds, teamId])).rows.map((r) => r.date) : [];
-  const head = myDates.length > 1 ? `Your travel plan for ${placeOf(lead)} — you play on ${myDates.map((d) => day(d)).join(" and ")} ${String(myDates[0]).slice(0, 4)}:`
+  const head = myDates.length > 1 ? `Your travel plan for ${placeOf(lead)} — ${member.kind === "social" ? "your event days are" : "you play on"} ${myDates.map((d) => day(d)).join(" and ")} ${String(myDates[0]).slice(0, 4)}:`
     : `Your travel plan for ${placeOf(lead)} on ${day(myDates.length === 1 ? myDates[0] : lead.date)} ${String((myDates[0] || lead.date)).slice(0, 4)}:`;
   const lines = [`Hi ${String(member.name).split(" ")[0]},`, "", head, ""];
   let n = 0, inTrip = false;
@@ -7400,6 +7400,8 @@ async function ratingsLaunch() {
 async function ratingsDueFor(teamId, founders) {
   founders = founders || await founderTeamIds();
   if (founders.has(teamId)) return [];
+  // Social media cover events, they don't play them: no ratings either way.
+  if ((await pool.query("SELECT kind FROM team WHERE id = $1", [teamId])).rows[0]?.kind === "social") return [];
   const today = todayIST(), launch = await ratingsLaunch();
   const mine = (await pool.query(`SELECT l.id, l.date, l.combo_group_id FROM event_assignments ea JOIN leads l ON l.id = ea.lead_id
     WHERE ea.team_id = $1 AND ea.status = 'accepted' AND l.stage IN ('Confirmed', 'Completed') AND l.date >= $2 AND l.date < $3 ORDER BY l.date ASC`, [teamId, launch, today])).rows;
@@ -7414,7 +7416,7 @@ async function ratingsDueFor(teamId, founders) {
     const key = dates[0].id;
     if ((await pool.query("SELECT 1 FROM artist_ratings WHERE lead_id = $1 AND rater_team_id = $2 LIMIT 1", [key, teamId])).rows.length) continue;
     const people = (await pool.query(`SELECT DISTINCT t.id, t.name, t.role FROM event_assignments ea JOIN team t ON t.id = ea.team_id
-      WHERE ea.lead_id = ANY($1) AND ea.status = 'accepted' AND ea.team_id <> $2 ORDER BY t.name`, [dates.map((d) => d.id), teamId])).rows
+      WHERE ea.lead_id = ANY($1) AND ea.status = 'accepted' AND ea.team_id <> $2 AND COALESCE(t.kind, '') <> 'social' ORDER BY t.name`, [dates.map((d) => d.id), teamId])).rows
       .filter((p) => !founders.has(p.id)).map((p) => ({ teamId: p.id, name: p.name, role: p.role || "" }));
     if (!people.length) continue;
     out.push({ leadId: key, place: placeOf(dates[0]), date: dates[0].date, lastDate: dates[dates.length - 1].date, people });
@@ -7540,7 +7542,7 @@ async function sendTravelReminders() {
 const DRUM_NOTE_FOR_DRUMMER = { v_drums: "Please carry your V-drums", venue_kit: "Drum kit is provided at the venue", none: "No drums at this event" };
 async function loadArtistPortal(token) {
   if (!token || String(token).length < 16) return null;
-  const m = (await pool.query("SELECT id, name, role FROM team WHERE portal_token = $1", [String(token)])).rows[0];
+  const m = (await pool.query("SELECT id, name, role, kind FROM team WHERE portal_token = $1", [String(token)])).rows[0];
   if (!m) return null;
   return loadArtistPortalFor(m);
 }
@@ -7672,7 +7674,7 @@ async function buildArtistPortal(p) {
     seenLeg.add(l.id);
     checkinsNow.push({ legId: l.id, leadId: e.leadId, confirmToken: e.confirmToken, mode: l.mode, from: l.from, to: l.to, place: e.place, ...l.checkin });
   }
-  return { name: p.member.name, hasLogin: !!login, username: login ? login.username : null, upcoming: events.filter((e) => !e.past), past: events.filter((e) => e.past).reverse(), money: await artistMoney(p.member.id), checkinsNow,
+  return { name: p.member.name, kind: p.member.kind || "", hasLogin: !!login, username: login ? login.username : null, upcoming: events.filter((e) => !e.past), past: events.filter((e) => e.past).reverse(), money: await artistMoney(p.member.id), checkinsNow,
     ratingsDue: await ratingsDueFor(p.member.id), myRatings: await myRatingSummary(p.member.id) };
 }
 

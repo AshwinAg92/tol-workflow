@@ -16659,7 +16659,7 @@ function renderPerformerTabContent() {
       <div class="card" id="perfCalCard" style="margin-bottom:16px;">${performerCalendarMarkup(all)}</div>
       <div class="section-label">Days I'm not available</div>
       <div class="card" id="perfUnavailCard" style="margin-bottom:16px;">
-        <p class="muted small" style="margin-top:0;">Mark days you can't play — the team won't book you on them. (Or tap a free date on the calendar.)</p>
+        <p class="muted small" style="margin-top:0;">Mark days you're not available — the team won't book you on them. (Or tap a free date on the calendar.)</p>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <div style="flex:1; min-width:130px;"><label class="muted small">From</label><input type="date" id="unFrom" min="${todayYmd()}" /></div>
           <div style="flex:1; min-width:130px;"><label class="muted small">To (optional)</label><input type="date" id="unTo" min="${todayYmd()}" /></div>
@@ -17065,7 +17065,7 @@ function openPerformerEvent(leadId) {
             return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;"><span><b>${perfEsc(c.name || c.role)}</b>${c.name ? ` <span class="muted small">${perfEsc(c.role)}</span>` : ""}${c.address ? `<br><span class="muted small">${perfEsc(c.address)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">Maps</a></span>` : ""}</span>${dg ? `<span style="display:flex; gap:6px;"><a class="btn-ghost" href="tel:${perfEsc(c.phone)}" style="font-size:12px; padding:3px 9px;">📞 Call</a><a class="btn-ghost" href="https://wa.me/${wa}" target="_blank" rel="noopener" style="font-size:12px; padding:3px 9px;">💬</a></span>` : ""}</div>`;
           }).join("")}</div>` : ""}
 
-          ${e.lineup.length ? `<div class="section-label">Playing with you</div><div class="card perf-detail"><div>${e.lineup.map((p) => `${perfEsc(p.name)}${p.role && p.role !== "Admin" ? ` <span class="muted small">(${perfEsc(p.role)})</span>` : ""}${p.confirmed ? "" : ` <span class="muted small">· not confirmed yet</span>`}`).join("<br>")}</div></div>` : ""}
+          ${e.lineup.length ? `<div class="section-label">${performerData?.portal?.kind === "social" ? "Line-up" : "Playing with you"}</div><div class="card perf-detail"><div>${e.lineup.map((p) => `${perfEsc(p.name)}${p.role && p.role !== "Admin" ? ` <span class="muted small">(${perfEsc(p.role)})</span>` : ""}${p.confirmed ? "" : ` <span class="muted small">· not confirmed yet</span>`}`).join("<br>")}</div></div>` : ""}
 
           <div class="section-label">Travel</div>
           <div class="card perf-detail">
