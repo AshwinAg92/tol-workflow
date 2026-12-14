@@ -8978,6 +8978,13 @@ app.get("/api/admin/team-notes", requireAuth, requireAdmin, async (req, res) => 
   const reps = (await pool.query("SELECT user_id, id, from_admin, author_name, body, created_at FROM admin_note_replies WHERE user_id = ANY($1) ORDER BY created_at ASC", [rows.map((r) => r.user_id)])).rows;
   res.json(rows.map((r) => ({ userId: r.user_id, name: r.name || r.username, content: r.content, updatedAt: r.updated_at, replies: reps.filter((x) => x.user_id === r.user_id) })));
 });
+// Clear a note and everything under it — the team member their own, the admin anyone's.
+async function clearAdminNote(userId) {
+  await pool.query("DELETE FROM admin_note_replies WHERE user_id = $1", [userId]);
+  await pool.query("UPDATE admin_notes SET content = '', updated_at = $2 WHERE user_id = $1", [userId, new Date().toISOString()]);
+}
+app.delete("/api/my/admin-note", requireAuth, async (req, res) => { await clearAdminNote(req.user.id); res.json({ ok: true }); });
+app.delete("/api/admin/team-notes/:userId", requireAuth, requireAdmin, async (req, res) => { await clearAdminNote(req.params.userId); res.json({ ok: true }); });
 app.post("/api/admin/team-notes/:userId/reply", requireAuth, requireAdmin, async (req, res) => {
   const u = (await pool.query("SELECT id, team_id FROM users WHERE id = $1", [req.params.userId])).rows[0];
   if (!u) return res.status(404).json({ error: "Not found" });

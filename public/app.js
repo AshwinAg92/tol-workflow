@@ -12029,14 +12029,14 @@ async function renderDashboard(main) {
     <div class="card" id="adminNoteCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
       <div class="section-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
         <span>📝 Note for Admin</span>
-        <span class="muted small" id="adminNoteStatus" style="font-weight:400;"></span>
+        <span style="display:flex; align-items:center; gap:8px;"><span class="muted small" id="adminNoteStatus" style="font-weight:400;"></span><button class="btn-ghost" id="adminNoteClear" style="font-size:12px; padding:3px 10px; text-transform:none; letter-spacing:0;" title="Remove the note and its replies">🗑 Clear</button></span>
       </div>
       <textarea id="adminNoteInput" rows="3" placeholder="Something you want Admin to know — no need to call or WhatsApp. It saves as you type." style="width:100%; padding:8px 10px; border:1px solid #9CCBCB; border-radius:6px; font-family:inherit; font-size:16px; background:#F7FCFC; resize:vertical;">${(adminNote.content || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</textarea>
       <div id="adminNoteThread"></div>
     </div>` : teamNotes.length ? `
     <div class="card" id="teamNotesCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
       <div class="section-label">📝 Notes from the team</div>
-      ${teamNotes.map((n) => `<div style="padding:8px 0; border-top:1px solid #CFE5E5;"><b>${String(n.name).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b> <span class="muted small">· ${fmtDate((n.updatedAt || "").slice(0, 10))}</span><div style="white-space:pre-wrap;">${String(n.content).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div><div data-note-user="${escH(n.userId)}"></div></div>`).join("")}
+      ${teamNotes.map((n) => `<div style="padding:8px 0; border-top:1px solid #CFE5E5;"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><span><b>${String(n.name).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b> <span class="muted small">· ${fmtDate((n.updatedAt || "").slice(0, 10))}</span></span><button class="btn-ghost" data-note-clear="${escH(n.userId)}" style="font-size:12px; padding:3px 10px;" title="Remove this note and its replies">🗑 Clear</button></div><div style="white-space:pre-wrap;">${String(n.content).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div><div data-note-user="${escH(n.userId)}"></div></div>`).join("")}
     </div>` : ""}
     <div class="card" id="pushNotifBanner" style="margin-bottom:16px; display:none;"></div>
     ${!canCoordinate ? `
@@ -12234,6 +12234,17 @@ async function renderDashboard(main) {
   {
     const an = main.querySelector("#adminNoteInput"), anSt = main.querySelector("#adminNoteStatus");
     if (main.querySelector("#teamNotesCard")) wireTeamNotes(main.querySelector("#teamNotesCard"), teamNotes);
+    main.querySelectorAll("[data-note-clear]").forEach((b) => b.addEventListener("click", async () => {
+      const n = teamNotes.find((x) => x.userId === b.dataset.noteClear);
+      if (!confirm(`Clear ${n ? n.name.split(" ")[0] + "'s" : "this"} note and its replies? It disappears for both of you.`)) return;
+      b.disabled = true;
+      try { await api(`/api/admin/team-notes/${encodeURIComponent(b.dataset.noteClear)}`, { method: "DELETE" }); renderMain(); } catch (err) { alert(err.message); b.disabled = false; }
+    }));
+    main.querySelector("#adminNoteClear")?.addEventListener("click", async (e) => {
+      if (!confirm("Clear your note and the replies under it? It disappears for Admin too.")) return;
+      e.currentTarget.disabled = true;
+      try { await api("/api/my/admin-note", { method: "DELETE" }); renderMain(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    });
     const myGigs = main.querySelector("#myGigsBox");
     if (myGigs) refreshPerformerData().then(() => drawMyGigs(myGigs)).catch(() => { myGigs.innerHTML = ""; });
     if (an) {
