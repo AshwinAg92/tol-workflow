@@ -1666,6 +1666,32 @@ Warmly,
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS own_room BOOLEAN NOT NULL DEFAULT false");
   // Bank details an artist enters in their own Settings (admins with payments access see them; never managers).
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS bank JSONB");
+  // Our own bank accounts, cards and cash box — every payment can say which one it went through,
+  // so each has a ledger (and a card's monthly bill can be settled from a bank account).
+  await pool.query(`CREATE TABLE IF NOT EXISTS money_accounts (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      last4 TEXT,
+      bill_day INTEGER,
+      opening_balance INTEGER NOT NULL DEFAULT 0,
+      opening_date TEXT,
+      active BOOLEAN NOT NULL DEFAULT true,
+      created_at TEXT NOT NULL
+    )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS card_settlements (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES money_accounts(id) ON DELETE CASCADE,
+      from_account_id TEXT REFERENCES money_accounts(id) ON DELETE SET NULL,
+      amount INTEGER NOT NULL,
+      paid_on TEXT NOT NULL,
+      note TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL
+    )`);
+  await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS account_id TEXT REFERENCES money_accounts(id) ON DELETE SET NULL");
+  await pool.query("ALTER TABLE team_payouts ADD COLUMN IF NOT EXISTS account_id TEXT REFERENCES money_accounts(id) ON DELETE SET NULL");
+  await pool.query("ALTER TABLE payments ADD COLUMN IF NOT EXISTS account_id TEXT REFERENCES money_accounts(id) ON DELETE SET NULL");
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS profile_updated_at TEXT");
   await pool.query(`CREATE TABLE IF NOT EXISTS salary_plans (
     id TEXT PRIMARY KEY, team_id TEXT NOT NULL, model TEXT NOT NULL DEFAULT 'fixed', monthly INTEGER NOT NULL DEFAULT 0,

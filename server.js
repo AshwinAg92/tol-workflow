@@ -4951,6 +4951,7 @@ app.post("/api/leads/:id/payments", requireAuth, requireSection("accounts"), req
     INSERT INTO payments (id, lead_id, amount, payment_date, payment_mode, notes, type, status, created_at, expense_id)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
   `, [id, req.params.id, Number(amount), date, finalStatus === "received" ? (mode || null) : null, paidById ? `${notes || "Reimbursement"} (paid by ${paidByName})` : (notes || null), finalType, finalStatus, new Date().toISOString(), expenseId]);
+  if (finalStatus === "received") await setPayAccount("payments", id, req.body.accountId);
   res.status(201).json((await pool.query("SELECT * FROM payments WHERE id = $1", [id])).rows[0]);
   logActivity(req, `${finalType === "client_reimbursement" ? `Reimbursement ${finalStatus === "due" ? "logged as due" : "recorded"}` : "Payment recorded"} for ${lead.name}: ₹${Number(amount).toLocaleString("en-IN")}${finalStatus === "received" && mode ? ` via ${mode}` : ""}${paidByName ? ` — paid by ${paidByName}, owed to them in Team Manager` : ""}`, lead.id);
 });
@@ -5359,6 +5360,100 @@ async function unbillExpense(expenseId) {
   await pool.query("UPDATE payments SET expense_id = NULL WHERE expense_id = $1", [expenseId]);
 }
 
+// ---------- Our bank accounts, cards and cash: one ledger each ----------
+const MONEY_ACCOUNT_TYPES = ["bank", "card", "cash"];
+async function validPayAccount(id) {
+  if (!id) return null;
+  const a = (await pool.query("SELECT id FROM money_accounts WHERE id = $1", [String(id)])).rows[0];
+  return a ? a.id : null;
+}
+async function setPayAccount(table, rowId, accountId) {
+  if (accountId === undefined || !["expenses", "payments", "team_payouts"].includes(table)) return;
+  await pool.query(`UPDATE ${table} SET account_id = $1 WHERE id = $2`, [await validPayAccount(accountId), rowId]);
+}
+const moneyAccountIn = (b, old = {}) => {
+  const type = MONEY_ACCOUNT_TYPES.includes(b.type) ? b.type : old.type;
+  const day = b.billDay === undefined ? old.bill_day : (b.billDay === "" || b.billDay === null ? null : Math.round(Number(b.billDay)));
+  return {
+    name: b.name !== undefined ? cleanText(b.name, 60) : old.name, type,
+    last4: b.last4 !== undefined ? (String(b.last4 || "").replace(/\D/g, "").slice(-4) || null) : old.last4 || null,
+    billDay: type === "card" && Number.isInteger(day) && day >= 1 && day <= 31 ? day : null,
+    opening: b.openingBalance !== undefined ? Math.round(Number(b.openingBalance) || 0) : Number(old.opening_balance || 0),
+    openingDate: b.openingDate !== undefined ? (isDayString(b.openingDate) ? b.openingDate : null) : old.opening_date || null,
+    active: b.active !== undefined ? !!b.active : old.active !== false,
+  };
+};
+app.get("/api/money-accounts", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  res.json((await pool.query("SELECT * FROM money_accounts ORDER BY active DESC, CASE type WHEN 'bank' THEN 0 WHEN 'card' THEN 1 ELSE 2 END, name")).rows);
+});
+app.post("/api/money-accounts", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const a = moneyAccountIn(req.body || {});
+  if (!a.name) return res.status(400).json({ error: "Give it a name, e.g. HDFC Current or ICICI Amazon card." });
+  if (!a.type) return res.status(400).json({ error: "Choose bank, card or cash." });
+  const id = uuid();
+  await pool.query("INSERT INTO money_accounts (id, name, type, last4, bill_day, opening_balance, opening_date, active, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8)",
+    [id, a.name, a.type, a.last4, a.billDay, a.opening, a.openingDate, new Date().toISOString()]);
+  logActivity(req, `Added ${a.type} account: ${a.name}`, null);
+  res.status(201).json((await pool.query("SELECT * FROM money_accounts WHERE id = $1", [id])).rows[0]);
+});
+app.patch("/api/money-accounts/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const old = (await pool.query("SELECT * FROM money_accounts WHERE id = $1", [req.params.id])).rows[0];
+  if (!old) return res.status(404).json({ error: "Account not found" });
+  const a = moneyAccountIn(req.body || {}, old);
+  if (!a.name) return res.status(400).json({ error: "Give it a name." });
+  await pool.query("UPDATE money_accounts SET name = $1, type = $2, last4 = $3, bill_day = $4, opening_balance = $5, opening_date = $6, active = $7 WHERE id = $8",
+    [a.name, a.type, a.last4, a.billDay, a.opening, a.openingDate, a.active, old.id]);
+  res.json((await pool.query("SELECT * FROM money_accounts WHERE id = $1", [old.id])).rows[0]);
+});
+app.delete("/api/money-accounts/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const used = (await pool.query(`SELECT (SELECT COUNT(*) FROM expenses WHERE account_id = $1) + (SELECT COUNT(*) FROM payments WHERE account_id = $1)
+    + (SELECT COUNT(*) FROM team_payouts WHERE account_id = $1) + (SELECT COUNT(*) FROM card_settlements WHERE account_id = $1 OR from_account_id = $1) AS n`, [req.params.id])).rows[0];
+  if (Number(used.n) > 0) return res.status(400).json({ error: "This account already has entries — hide it instead, so its ledger stays." });
+  await pool.query("DELETE FROM money_accounts WHERE id = $1", [req.params.id]);
+  res.status(204).end();
+});
+// Everything that went through one account, oldest first: + money in, − money out.
+app.get("/api/money-accounts/:id/ledger", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const acc = (await pool.query("SELECT * FROM money_accounts WHERE id = $1", [req.params.id])).rows[0];
+  if (!acc) return res.status(404).json({ error: "Account not found" });
+  const ev = (r) => (r.lead_name ? `${r.lead_name}${r.lead_date ? " · " + new Date(r.lead_date + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : ""}` : "");
+  const rows = [];
+  (await pool.query(`SELECT e.id, e.head, e.notes, e.amount, e.paid, e.paid_amount, e.payment_mode, COALESCE(e.payment_date, LEFT(e.created_at, 10)) AS date, e.lead_id, l.name AS lead_name, l.date AS lead_date
+    FROM expenses e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.account_id = $1 AND e.payout_id IS NULL AND (e.paid = 1 OR e.paid_amount > 0)`, [acc.id])).rows
+    .forEach((r) => rows.push({ id: r.id, type: "expense", date: r.date, what: r.head, note: r.notes || "", mode: r.payment_mode || "", event: ev(r), leadId: r.lead_id, amount: -(Number(r.paid) ? Number(r.amount) : Number(r.paid_amount)) }));
+  (await pool.query(`SELECT p.id, p.amount, p.paid_on, p.mode, p.reference, p.note, t.name FROM team_payouts p JOIN team t ON t.id = p.team_id WHERE p.account_id = $1`, [acc.id])).rows
+    .forEach((r) => rows.push({ id: r.id, type: "payout", date: r.paid_on, what: `Paid to ${r.name}`, note: [r.reference, r.note].filter(Boolean).join(" · "), mode: r.mode || "", event: "", amount: -Number(r.amount) }));
+  (await pool.query(`SELECT p.id, p.amount, p.payment_date, p.payment_mode, p.notes, p.type, p.lead_id, l.name AS lead_name, l.date AS lead_date FROM payments p LEFT JOIN leads l ON l.id = p.lead_id
+    WHERE p.account_id = $1 AND p.status = 'received'`, [acc.id])).rows
+    .forEach((r) => rows.push({ id: r.id, type: "receipt", date: r.payment_date, what: r.type === "client_reimbursement" ? "Reimbursement received" : "Payment received", note: r.notes || "", mode: r.payment_mode || "", event: ev(r), leadId: r.lead_id, amount: Number(r.amount) }));
+  (await pool.query(`SELECT s.*, a.name AS card_name, f.name AS from_name FROM card_settlements s JOIN money_accounts a ON a.id = s.account_id LEFT JOIN money_accounts f ON f.id = s.from_account_id
+    WHERE s.account_id = $1 OR s.from_account_id = $1`, [acc.id])).rows.forEach((r) => {
+    if (r.account_id === acc.id) rows.push({ id: r.id, type: "settle", date: r.paid_on, what: `Bill paid${r.from_name ? " from " + r.from_name : ""}`, note: r.note || "", mode: "", event: "", amount: Number(r.amount) });
+    else rows.push({ id: r.id, type: "settle", date: r.paid_on, what: `${r.card_name} card bill`, note: r.note || "", mode: "", event: "", amount: -Number(r.amount) });
+  });
+  rows.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.id).localeCompare(String(b.id)));
+  res.json({ account: acc, rows });
+});
+// Pay a card's bill (usually from a bank account): the card's due goes down, the bank's balance too.
+app.post("/api/money-accounts/:id/settle", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const card = (await pool.query("SELECT * FROM money_accounts WHERE id = $1 AND type = 'card'", [req.params.id])).rows[0];
+  if (!card) return res.status(404).json({ error: "Card not found" });
+  const amount = Math.round(Number(req.body.amount)), paidOn = String(req.body.paidOn || todayIST());
+  if (!(amount > 0)) return res.status(400).json({ error: "Enter the amount paid." });
+  if (!isDayString(paidOn) || paidOn > todayIST()) return res.status(400).json({ error: "Pick the date it was paid (today or earlier)." });
+  const from = await validPayAccount(req.body.fromAccountId);
+  if (from === card.id) return res.status(400).json({ error: "Pay the bill from a bank account or cash." });
+  const id = uuid();
+  await pool.query("INSERT INTO card_settlements (id, account_id, from_account_id, amount, paid_on, note, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    [id, card.id, from, amount, paidOn, cleanText(req.body.note, 200), await actorName(req.user), new Date().toISOString()]);
+  logActivity(req, `Card bill paid: ${card.name} ₹${amount.toLocaleString("en-IN")}`, null);
+  res.status(201).json({ id });
+});
+app.delete("/api/card-settlements/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  await pool.query("DELETE FROM card_settlements WHERE id = $1", [req.params.id]);
+  res.status(204).end();
+});
+
 app.post("/api/expenses", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const { leadId, teamId, head, amount, paid, notes, paymentDate, paymentMode, paidByTeamId, billToClient } = req.body;
   if (!head || amount === undefined) return res.status(400).json({ error: "head and amount are required" });
@@ -5389,6 +5484,7 @@ app.post("/api/expenses", requireAuth, requireSection("accounts"), requireAdmin,
     paid ? (paymentDate || todayIST()) : (paymentDate || null),
     paymentMode || null, category, paid ? Number(amount) : 0,
   ]);
+  await setPayAccount("expenses", id, req.body.accountId);
   if (billToClient && leadId && category === "expense") await billExpenseToClient(id);
   res.status(201).json((await pool.query("SELECT * FROM expenses WHERE id = $1", [id])).rows[0]);
 });
@@ -5429,6 +5525,7 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
     exp.id,
     newPaidAmount,
   ]);
+  if (req.body.accountId !== undefined) await setPayAccount("expenses", exp.id, req.body.accountId);
   // A billed cost keeps the client's reimbursement in step (while it's still due).
   if (amount !== undefined) await pool.query("UPDATE payments SET amount = $1 WHERE expense_id = $2 AND status = 'due'", [newAmount, exp.id]);
   if (billToClient === true) await billExpenseToClient(exp.id);
@@ -5875,6 +5972,7 @@ app.post("/api/team-pay/bonus", requireAuth, requireSection("accounts"), require
       const payoutId = uuid();
       await client.query("INSERT INTO team_payouts (id, team_id, amount, paid_on, mode, reference, note, created_by, created_at, extra, extra_total) VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,0,0)",
         [payoutId, m.id, amount, paidOn, mode, "Bonus", by, now]);
+      await client.query("UPDATE team_payouts SET account_id = $1 WHERE id = $2", [await validPayAccount(req.body.accountId), payoutId]);
       await client.query("INSERT INTO team_payout_items (payout_id, expense_id, amount) VALUES ($1,$2,$3)", [payoutId, id, amount]);
       await client.query("UPDATE expenses SET paid = 1, paid_amount = $1, payout_id = $2, payment_date = $3, payment_mode = $4 WHERE id = $5", [amount, payoutId, paidOn, mode, id]);
     }
@@ -5951,6 +6049,7 @@ app.post("/api/team-pay/payouts", requireAuth, requireSection("accounts"), requi
     payoutId = uuid();
     await client.query("INSERT INTO team_payouts (id, team_id, amount, paid_on, mode, reference, note, created_by, created_at, extra, extra_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)",
       [payoutId, teamId, total, paidOn, mode, reference, note, await actorName(req.user), new Date().toISOString(), extra]);
+    await client.query("UPDATE team_payouts SET account_id = $1 WHERE id = $2", [await validPayAccount(req.body.accountId), payoutId]);
     let rest = want;
     const covered = [];
     for (const e of items) {

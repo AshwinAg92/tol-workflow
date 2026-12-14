@@ -1778,7 +1778,38 @@ async function loadAll() {
 
 async function refreshLeads() {
   LEADS = await api("/api/leads");
+  if (CURRENT_USER && CURRENT_USER.accessLevel === "admin" && hasAccountsAccess()) await loadMoneyAccounts(true);
 }
+
+// ---------- Our bank accounts, cards and cash (for "Paid from" and the ledgers) ----------
+let MONEY_ACCOUNTS = [];
+async function loadMoneyAccounts(force) {
+  if (force || !MONEY_ACCOUNTS.length) MONEY_ACCOUNTS = await api("/api/money-accounts").catch(() => MONEY_ACCOUNTS || []);
+  return MONEY_ACCOUNTS;
+}
+const ACC_ICON = { bank: "🏦", card: "💳", cash: "💵" };
+const accById = (id) => MONEY_ACCOUNTS.find((a) => a.id === id);
+const accName = (a) => (a ? `${a.name}${a.last4 ? " ··" + a.last4 : ""}` : "");
+// "UPI · HDFC Current" for a row that knows its account.
+const modeWithAccount = (mode, accountId) => [mode, accName(accById(accountId))].filter(Boolean).join(" · ");
+// One dropdown for how + from which account: values are "mode|accountId". Cash and card pick their account,
+// UPI / bank transfer / NEFT pick the bank. Modes with no account of their kind stay plain ("UPI|").
+function payFromOptions(mode, accountId, { modes = ["UPI", "Bank transfer", "Cash", "Card"], prefix = "" } = {}) {
+  const list = MONEY_ACCOUNTS.filter((a) => a.active || a.id === accountId);
+  const kindOf = (m) => (m === "Cash" ? "cash" : m === "Card" ? "card" : ["UPI", "Bank transfer", "NEFT"].includes(m) ? "bank" : null);
+  const cur = `${mode || ""}|${accountId || ""}`;
+  const opts = [];
+  for (const m of modes) {
+    const kind = kindOf(m), accs = kind ? list.filter((a) => a.type === kind) : [];
+    if (!accs.length) { opts.push([`${m}|`, prefix + m]); continue; }
+    accs.forEach((a) => opts.push([`${m}|${a.id}`, prefix + (kind === "bank" ? `${m} · ${ACC_ICON.bank} ${accName(a)}` : `${ACC_ICON[kind]} ${kind === "cash" && accs.length === 1 ? m : accName(a)}`)]));
+    // An older entry that never said which account keeps its plain value.
+    if (cur === `${m}|`) opts.push([`${m}|`, prefix + m + " (account not noted)"]);
+  }
+  if (mode && !opts.some(([v]) => v === cur)) opts.push([cur, prefix + modeWithAccount(mode, accountId)]);
+  return opts.map(([v, l]) => `<option value="${escH(v)}" ${v === cur ? "selected" : ""}>${escH(l)}</option>`).join("");
+}
+const splitPayFrom = (v) => { const [mode, acc] = String(v || "").split("|"); return { mode: mode || null, accountId: acc || null }; };
 
 async function refreshTasks() {
   TASKS = await api("/api/tasks");
@@ -6378,11 +6409,9 @@ async function openLeadPaymentsModal(leadId) {
           <option value="fee_adjustment">Adjusted against fee (client paid a cost for us)</option>
         </select>
         <select id="lpMode">
-          <option value="">Mode —</option>
-          <option value="Cash">Cash</option>
-          <option value="UPI">UPI</option>
-          <option value="NEFT">NEFT</option>
-          <option value="TDS">TDS deducted by client</option>
+          <option value="">Received in —</option>
+          ${payFromOptions("", "", { modes: ["UPI", "NEFT", "Cash"] })}
+          <option value="TDS|">TDS deducted by client</option>
         </select>
       </div>
       <input id="lpNotes" placeholder="Bank account it was received from (e.g. HDFC - Gopi Gogoi)" style="margin-top:8px;" />
@@ -6419,7 +6448,7 @@ async function openLeadPaymentsModal(leadId) {
       const isAdjust = typeSelect.value === "fee_adjustment";
       notesInput.placeholder = isAdjust ? "What did the client pay for? (e.g. Photographer)"
         : isReimbursement ? "What's this reimbursement for? (e.g. Train and Cab)"
-        : modeSelect.value === "TDS" ? "TDS details (e.g. 194J, Form 16A awaited)"
+        : modeSelect.value.startsWith("TDS") ? "TDS details (e.g. 194J, Form 16A awaited)"
         : "Bank account it was received from (e.g. HDFC - Gopi Gogoi)";
       modeSelect.style.display = isReimbursement || isAdjust ? "none" : "";
       let hint = body.querySelector("#lpAdjustHint");
@@ -6507,7 +6536,8 @@ async function openLeadPaymentsModal(leadId) {
       // A reimbursement is simply a charge added to the client's total (kept as "due" internally);
       // a payment is money received. No splitting between the two — the balance is one number.
       const status = type === "client_reimbursement" ? "due" : "received";
-      const mode = type === "client_reimbursement" || type === "fee_adjustment" ? null : (body.querySelector("#lpMode").value || null);
+      const lpPf = splitPayFrom(body.querySelector("#lpMode").value);
+      const mode = type === "client_reimbursement" || type === "fee_adjustment" ? null : lpPf.mode;
       if (type === "fee_adjustment" && !body.querySelector("#lpNotes").value.trim()) return alert("Say what the client paid for — e.g. Photographer.");
       const btn = body.querySelector("#lpAddBtn");
       btn.disabled = true;
@@ -6515,7 +6545,7 @@ async function openLeadPaymentsModal(leadId) {
         await api(`/api/leads/${leadId}/payments`, {
           method: "POST",
           body: JSON.stringify({
-            amount: Number(amount), date, mode,
+            amount: Number(amount), date, mode, accountId: mode ? lpPf.accountId : null,
             type, status,
             notes: body.querySelector("#lpNotes").value.trim() || null,
             paidByTeamId: type === "client_reimbursement" ? (body.querySelector("#lpPaidBy").value || null) : null,
@@ -6884,7 +6914,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const member = e.category === "reimbursement" ? (TEAM.find((m) => m.id === e.team_id)?.name || e.head.replace(/^Reimbursement — /, "")) : "";
     const pay = member
       ? `${/^Amount owed/.test(e.head || "") ? "Owed to" : /^Bonus/.test(e.head || "") ? "Bonus to" : "Paid by"} <b>${escH(member)}</b> · ${e.paid ? `<span style="color:var(--success);">${/^Bonus/.test(e.head || "") ? `given${e.payment_mode ? ` by ${e.payment_mode}` : ""}` : "paid back"}${e.payment_date ? ` ${fmtDate(e.payment_date)}` : ""}</span>` : Number(e.paid_amount) > 0 ? `${inr(e.paid_amount)} of ${inr(e.amount)} paid back` : `<span style="color:#B6752C;">owed to them in Team Manager</span>`}`
-      : `${e.paid ? `Paid${e.payment_mode ? ` · ${e.payment_mode}` : ""}` : "Pending"}`;
+      : `${e.paid ? `Paid${e.payment_mode ? ` · ${escH(modeWithAccount(e.payment_mode, e.account_id))}` : ""}` : "Pending"}`;
     const bill = e.billed_status ? ` · 🔁 Client pays back · ${e.billed_status === "due" ? `<span style="color:#B6752C;">due</span>` : `<span style="color:var(--success);">received ✓</span>`}` : "";
     return pay + bill;
   };
@@ -6932,16 +6962,14 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
         ` : ""}
         <div class="row-2">
           <select class="epf-mode" data-expense-id="${e.id}">
-            <option value="">Payment mode —</option>
-            <option value="Cash" ${e.payment_mode === "Cash" ? "selected" : ""}>Cash</option>
-            <option value="UPI" ${e.payment_mode === "UPI" ? "selected" : ""}>UPI</option>
-            <option value="Card" ${e.payment_mode === "Card" ? "selected" : ""}>Card</option>
+            <option value="">Paid from —</option>
+            ${payFromOptions(e.payment_mode, e.account_id)}
           </select>
           <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
             <input type="checkbox" class="epf-paid" data-expense-id="${e.id}" ${e.paid ? "checked" : ""} /> Paid
           </label>
         </div>
-        <input class="epf-notes" data-expense-id="${e.id}" value="${(e.notes || "").replace(/"/g, "&quot;")}" placeholder="Notes — e.g. paid from HDFC card" style="margin-top:8px;" />
+        <input class="epf-notes" data-expense-id="${e.id}" value="${(e.notes || "").replace(/"/g, "&quot;")}" placeholder="Notes — e.g. booking ref, who it was paid to" style="margin-top:8px;" />
         <div style="display:flex; gap:8px; margin-top:8px;">
           <button class="btn-primary epf-save-btn" data-expense-id="${e.id}" style="font-size:12px; padding:5px 12px;">Save</button>
           <button class="btn-ghost epf-cancel-btn" data-expense-id="${e.id}" style="font-size:12px; padding:5px 12px;">Cancel</button>
@@ -7189,11 +7217,11 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 </div>
                 <label for="otherExpenseMode">Paid?</label>
                 <select id="otherExpenseMode">
-                  <option value="UPI">We paid · UPI</option>
-                  <option value="Cash">We paid · Cash</option>
-                  <option value="Card">We paid · Card</option>
+                  ${payFromOptions("UPI", (MONEY_ACCOUNTS.find((a) => a.active && a.type === "bank") || {}).id, { prefix: "We paid · " })}
                   <option value="">We'll pay · not paid yet</option>
                 </select>
+                <label for="otherExpenseNotes">Notes (optional)</label>
+                <input id="otherExpenseNotes" maxlength="300" placeholder="e.g. 2 tickets, booking ref ABC123" />
                 <button class="btn-primary" id="addOtherExpenseBtn" style="margin-top:10px;">Add expense</button>
                 <p class="muted small" style="margin:8px 0 0;">Something an artist paid that the client pays back? Add it in 💰 Payments &amp; receipts → Add a reimbursement → Who paid.</p>
               </details>
@@ -7374,9 +7402,10 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
         const mode = root.querySelector("#otherExpenseMode")?.value || "";
         const billToClient = !!root.querySelector("#otherExpenseBill")?.checked;
         const member = mode.startsWith("member:") ? mode.slice(7) : null;
+        const pf = splitPayFrom(mode), notes = root.querySelector("#otherExpenseNotes")?.value.trim() || null;
         const created = await api("/api/expenses", { method: "POST", body: JSON.stringify(member
           ? { leadId, head, amount, paidByTeamId: member, billToClient }
-          : { leadId, head, amount, paid: !!mode, paymentMode: mode || null, billToClient }) });
+          : { leadId, head, amount, notes, paid: !!mode, paymentMode: pf.mode, accountId: pf.accountId, billToClient }) });
         const slip = root.querySelector("#otherExpenseSlip")?.files?.[0];
         if (member && slip && created?.id) {
           const fd = new FormData(); fd.append("file", slip);
@@ -7431,7 +7460,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       const amountInput = form.querySelector(".epf-amount");
       const payload = {
         paid: form.querySelector(".epf-paid").checked,
-        paymentMode: form.querySelector(".epf-mode").value || null,
+        paymentMode: splitPayFrom(form.querySelector(".epf-mode").value).mode,
+        accountId: splitPayFrom(form.querySelector(".epf-mode").value).accountId,
         notes: form.querySelector(".epf-notes").value.trim() || null,
       };
       if (headInput) payload.head = headInput.value.trim();
@@ -9743,17 +9773,167 @@ const isTeamPayRow = (e) => !!e.team_id && (e.category === "artist_fee" || e.cat
 const ACCT_PHONE_BATCH = 15;
 const ACCT_PHONE_TXNS = 10;
 
+// ---------- Ledgers: one per bank account, card and cash ----------
+// Bank/cash: opening balance + money in − money out. Card: spends grouped by bill (statement day), and "Pay bill"
+// records the settlement — it lowers what's due on the card and shows as money out of the bank it was paid from.
+async function openLedgersModal(selectedId = null) {
+  const root = document.getElementById("modalRoot");
+  await loadMoneyAccounts(true);
+  let sel = selectedId || (MONEY_ACCOUNTS.find((a) => a.active) || {}).id || null, monthFilter = "";
+  const close = () => { root.innerHTML = ""; };
+  root.innerHTML = `<div class="modal-overlay" id="lgOverlay"><div class="modal-card" style="width:860px; max-width:97vw;">
+    <div class="modal-head"><h3>🏦 Bank, card &amp; cash ledgers</h3><button class="icon-btn" aria-label="Close" id="lgClose">${ICON_X}</button></div>
+    <div class="modal-body" id="lgBody"></div></div></div>`;
+  root.querySelector("#lgClose").addEventListener("click", close);
+  root.querySelector("#lgOverlay").addEventListener("click", (e) => { if (e.target.id === "lgOverlay") close(); });
+  const body = root.querySelector("#lgBody");
+  const fmtM = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }); };
+  // The bill a card spend falls in: the statement on the next bill day (on or after the spend).
+  const billOf = (date, day) => {
+    const [y, m, d] = date.split("-").map(Number);
+    let by = y, bm = m;
+    const last = (yy, mm) => new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    if (d > Math.min(day, last(y, m))) { bm += 1; if (bm > 12) { bm = 1; by += 1; } }
+    const end = `${by}-${String(bm).padStart(2, "0")}-${String(Math.min(day, last(by, bm))).padStart(2, "0")}`;
+    return end;
+  };
+  async function draw() {
+    const accs = MONEY_ACCOUNTS;
+    const tabs = accs.length ? accs.map((a) => `<button class="btn-ghost lg-acc ${a.id === sel ? "on" : ""}" data-id="${escH(a.id)}" style="${a.id === sel ? "background:#C1602B; color:#fff; border-color:#C1602B;" : ""}${a.active ? "" : " opacity:.6;"}">${ACC_ICON[a.type]} ${escH(accName(a))}</button>`).join("") : "";
+    let html = `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">${tabs}<button class="btn-ghost" id="lgAdd">+ Add account</button></div><div id="lgAddForm"></div>`;
+    if (!accs.length) {
+      body.innerHTML = html + `<p class="muted">Add your bank accounts, cards and cash box first. Then pick them under "Paid from" when you add an expense, pay an artist or record a client payment — each gets its own ledger here.</p>`;
+      wire(); return;
+    }
+    const acc = accById(sel) || accs[0]; sel = acc.id;
+    let data;
+    try { data = await api(`/api/money-accounts/${acc.id}/ledger`); } catch (err) { body.innerHTML = html + `<p class="muted">${escH(err.message)}</p>`; wire(); return; }
+    const rows = data.rows;
+    const months = [...new Set(rows.map((r) => String(r.date || "").slice(0, 7)).filter(Boolean))].sort().reverse();
+    const edit = `<button class="btn-ghost" id="lgEdit" style="font-size:12px; padding:3px 9px;">Edit</button>`;
+    const rowHtml = (r, bal) => `<tr>
+      <td style="white-space:nowrap;">${r.date ? fmtDate(r.date) : "—"}</td>
+      <td>${escH(r.what)}${r.event ? ` <span class="muted small">· ${escH(r.event)}</span>` : ""}${r.note ? `<div class="muted small">📝 ${escH(r.note)}</div>` : ""}${r.mode && acc.type === "bank" ? ` <span class="muted small">(${escH(r.mode)})</span>` : ""}</td>
+      <td class="mono" style="text-align:right; color:#1C7A80;">${r.amount > 0 ? inr(r.amount) : ""}</td>
+      <td class="mono" style="text-align:right; color:#A6432B;">${r.amount < 0 ? inr(-r.amount) : ""}</td>
+      ${bal === undefined ? "" : `<td class="mono" style="text-align:right;">${inr(bal)}</td>`}
+      ${r.type === "settle" && acc.type === "card" ? `<td><button class="icon-btn lg-undo" data-id="${escH(r.id)}" aria-label="Undo bill payment" title="Undo this bill payment">${ICON_X}</button></td>` : acc.type === "card" ? "<td></td>" : ""}
+    </tr>`;
+    const shown = monthFilter ? rows.filter((r) => String(r.date || "").startsWith(monthFilter)) : rows;
+    const monthSel = `<select id="lgMonth" style="width:auto;"><option value="">All months</option>${months.map((m) => `<option value="${m}" ${m === monthFilter ? "selected" : ""}>${fmtM(m)}</option>`).join("")}</select>`;
+    if (acc.type === "card") {
+      const spent = rows.filter((r) => r.amount < 0).reduce((t, r) => t - r.amount, 0), paid = rows.filter((r) => r.amount > 0).reduce((t, r) => t + r.amount, 0);
+      const due = spent - paid;
+      // Bills: spends grouped by statement (or calendar month if no bill day is set).
+      const bills = {};
+      rows.filter((r) => r.amount < 0 && r.date).forEach((r) => { const k = acc.bill_day ? billOf(r.date, acc.bill_day) : r.date.slice(0, 7); (bills[k] ||= []).push(r); });
+      const billKeys = Object.keys(bills).sort().reverse();
+      html += `<div class="card" style="margin-bottom:10px; display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+          <div><div class="muted small">Spent on this card</div><b class="mono">${inr(spent)}</b></div>
+          <div><div class="muted small">Bills paid</div><b class="mono" style="color:#1C7A80;">${inr(paid)}</b></div>
+          <div><div class="muted small">Still to pay</div><b class="mono" style="font-size:20px; color:${due > 0 ? "#A6432B" : "#1C7A80"};">${inr(due)}</b></div>
+          <div style="margin-left:auto; display:flex; gap:6px;">${edit}<button class="btn-primary" id="lgPayBill" ${due > 0 ? "" : "disabled"}>Pay bill</button></div>
+        </div>
+        <div id="lgPayForm"></div>
+        <p class="muted small" style="margin:0 0 8px;">${acc.bill_day ? `Bill made on the ${acc.bill_day}${[, "st", "nd", "rd"][acc.bill_day % 10 > 3 || [11, 12, 13].includes(acc.bill_day) ? 0 : acc.bill_day % 10] || "th"} of every month.` : "No bill day set — spends are grouped by calendar month. Set it with Edit."}</p>
+        ${billKeys.length ? `<div class="section-label">Bills</div>${billKeys.map((k) => { const t = bills[k].reduce((x, r) => x - r.amount, 0); return `<div class="dash-list-item" style="display:flex; justify-content:space-between;"><span>${acc.bill_day ? `Bill of ${fmtDate(k)}` : fmtM(k)} <span class="muted small">· ${bills[k].length} spend${bills[k].length === 1 ? "" : "s"}</span></span><b class="mono">${inr(t)}</b></div>`; }).join("")}` : ""}
+        <div style="display:flex; justify-content:space-between; align-items:center; margin:14px 0 6px;"><div class="section-label" style="margin:0;">Every entry</div>${monthSel}</div>
+        ${shown.length ? `<div style="overflow-x:auto;"><table class="lg-table"><thead><tr><th>Date</th><th>What</th><th style="text-align:right;">Bill paid</th><th style="text-align:right;">Spent</th><th></th></tr></thead><tbody>${shown.slice().reverse().map((r) => rowHtml(r)).join("")}</tbody></table></div>` : `<p class="muted small">Nothing on this card yet.</p>`}`;
+    } else {
+      const opening = Number(acc.opening_balance || 0);
+      let bal = opening; const withBal = rows.map((r) => { bal += r.amount; return [r, bal]; });
+      const inT = shown.filter((r) => r.amount > 0).reduce((t, r) => t + r.amount, 0), outT = shown.filter((r) => r.amount < 0).reduce((t, r) => t - r.amount, 0);
+      const list = withBal.filter(([r]) => !monthFilter || String(r.date || "").startsWith(monthFilter)).reverse();
+      html += `<div class="card" style="margin-bottom:10px; display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+          <div><div class="muted small">Money in${monthFilter ? " (" + fmtM(monthFilter) + ")" : ""}</div><b class="mono" style="color:#1C7A80;">${inr(inT)}</b></div>
+          <div><div class="muted small">Money out${monthFilter ? " (" + fmtM(monthFilter) + ")" : ""}</div><b class="mono" style="color:#A6432B;">${inr(outT)}</b></div>
+          <div><div class="muted small">Balance as per CRM</div><b class="mono" style="font-size:20px;">${inr(bal)}</b></div>
+          <div style="margin-left:auto;">${edit}</div>
+        </div>
+        <p class="muted small" style="margin:0 0 8px;">Opening balance ${inr(opening)}${acc.opening_date ? " on " + fmtDate(acc.opening_date) : ""}. Only what's recorded in the CRM shows here — tally it with your ${acc.type === "cash" ? "cash box" : "bank statement"}.</p>
+        <div style="display:flex; justify-content:flex-end; margin:0 0 6px;">${monthSel}</div>
+        ${list.length ? `<div style="overflow-x:auto;"><table class="lg-table"><thead><tr><th>Date</th><th>What</th><th style="text-align:right;">In</th><th style="text-align:right;">Out</th><th style="text-align:right;">Balance</th></tr></thead><tbody>${list.map(([r, b]) => rowHtml(r, b)).join("")}</tbody></table></div>` : `<p class="muted small">No entries yet. Pick this account under "Paid from" / "Received in" when you record money.</p>`}`;
+    }
+    body.innerHTML = html;
+    wire(acc);
+  }
+  function accForm(a = {}) {
+    return `<div class="card" style="margin-bottom:10px;">
+      <div class="row-2"><div><label>Name</label><input id="lgName" maxlength="60" value="${escH(a.name || "")}" placeholder="e.g. HDFC Current, ICICI Amazon card" /></div>
+        <div><label>Type</label><select id="lgType">${[["bank", "🏦 Bank account"], ["card", "💳 Credit card"], ["cash", "💵 Cash"]].map(([v, l]) => `<option value="${v}" ${a.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+      <div class="row-2"><div><label>Last 4 digits (optional)</label><input id="lgLast4" maxlength="4" inputmode="numeric" value="${escH(a.last4 || "")}" /></div>
+        <div id="lgBillWrap"><label>Bill day (card statement date)</label><input id="lgBillDay" type="number" min="1" max="31" value="${a.bill_day || ""}" placeholder="e.g. 15" /></div></div>
+      <div class="row-2" id="lgOpenWrap"><div><label>Opening balance ₹</label><input id="lgOpen" type="number" value="${a.opening_balance || ""}" placeholder="0" /></div>
+        <div><label>As on</label><input id="lgOpenDate" type="date" value="${escH(a.opening_date || "")}" /></div></div>
+      <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;"><button class="btn-primary" id="lgSave">Save</button><button class="btn-ghost" id="lgCancel">Cancel</button>
+        ${a.id ? `<button class="btn-ghost" id="lgHide" style="margin-left:auto;">${a.active ? "Hide account" : "Show again"}</button><button class="btn-ghost" id="lgDel" style="color:#A6432B;">Delete</button>` : ""}</div>
+    </div>`;
+  }
+  function wireForm(a) {
+    const box = body.querySelector("#lgAddForm");
+    box.innerHTML = accForm(a || {});
+    const typeSync = () => { const t = box.querySelector("#lgType").value; box.querySelector("#lgBillWrap").style.visibility = t === "card" ? "visible" : "hidden"; box.querySelector("#lgOpenWrap").style.display = t === "card" ? "none" : ""; };
+    box.querySelector("#lgType").addEventListener("change", typeSync); typeSync();
+    box.querySelector("#lgCancel").addEventListener("click", () => { box.innerHTML = ""; });
+    box.querySelector("#lgSave").addEventListener("click", async (e) => {
+      const v = (id) => box.querySelector("#" + id).value;
+      const payload = { name: v("lgName").trim(), type: v("lgType"), last4: v("lgLast4"), billDay: v("lgBillDay"), openingBalance: v("lgOpen") || 0, openingDate: v("lgOpenDate") || null };
+      e.currentTarget.disabled = true;
+      try {
+        const saved = await api(a ? `/api/money-accounts/${a.id}` : "/api/money-accounts", { method: a ? "PATCH" : "POST", body: JSON.stringify(payload) });
+        sel = saved.id; await loadMoneyAccounts(true); draw();
+      } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    });
+    box.querySelector("#lgHide")?.addEventListener("click", async () => { await api(`/api/money-accounts/${a.id}`, { method: "PATCH", body: JSON.stringify({ active: !a.active }) }); await loadMoneyAccounts(true); draw(); });
+    box.querySelector("#lgDel")?.addEventListener("click", async () => {
+      if (!confirm(`Delete ${a.name}? This can't be undone.`)) return;
+      try { await api(`/api/money-accounts/${a.id}`, { method: "DELETE" }); sel = null; await loadMoneyAccounts(true); draw(); } catch (err) { alert(err.message); }
+    });
+  }
+  function wire(acc) {
+    body.querySelectorAll(".lg-acc").forEach((b) => b.addEventListener("click", () => { sel = b.dataset.id; monthFilter = ""; draw(); }));
+    body.querySelector("#lgAdd").addEventListener("click", () => wireForm(null));
+    body.querySelector("#lgEdit")?.addEventListener("click", () => wireForm(acc));
+    body.querySelector("#lgMonth")?.addEventListener("change", (e) => { monthFilter = e.target.value; draw(); });
+    body.querySelectorAll(".lg-undo").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm("Undo this bill payment? It comes off the bank ledger too.")) return;
+      await api(`/api/card-settlements/${b.dataset.id}`, { method: "DELETE" }); draw();
+    }));
+    body.querySelector("#lgPayBill")?.addEventListener("click", () => {
+      const box = body.querySelector("#lgPayForm");
+      const due = body.querySelector("#lgPayBill").closest(".card").querySelectorAll("b.mono")[2].textContent.replace(/[^\d]/g, "");
+      const banks = MONEY_ACCOUNTS.filter((a) => a.active && a.type !== "card");
+      box.innerHTML = `<div class="card" style="margin-bottom:10px;">
+        <div class="row-2"><div><label>Amount paid ₹</label><input id="lgPayAmt" type="number" min="1" value="${due}" /></div><div><label>Paid on</label><input id="lgPayDate" type="date" value="${todayYmd()}" max="${todayYmd()}" /></div></div>
+        <label>Paid from</label><select id="lgPayFrom">${banks.map((a) => `<option value="${escH(a.id)}">${ACC_ICON[a.type]} ${escH(accName(a))}</option>`).join("")}<option value="">Somewhere else (not tracked)</option></select>
+        <label>Note (optional)</label><input id="lgPayNote" maxlength="200" placeholder="e.g. Nov statement" />
+        <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn-primary" id="lgPaySave">Record bill payment</button><button class="btn-ghost" id="lgPayCancel">Cancel</button></div></div>`;
+      box.querySelector("#lgPayCancel").addEventListener("click", () => { box.innerHTML = ""; });
+      box.querySelector("#lgPaySave").addEventListener("click", async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          await api(`/api/money-accounts/${acc.id}/settle`, { method: "POST", body: JSON.stringify({ amount: box.querySelector("#lgPayAmt").value, paidOn: box.querySelector("#lgPayDate").value, fromAccountId: box.querySelector("#lgPayFrom").value || null, note: box.querySelector("#lgPayNote").value }) });
+          draw();
+        } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+      });
+    });
+  }
+  draw();
+}
+
 async function renderAccounts(main) {
   const [{ bookings, totals }, expenses] = await Promise.all([
     api("/api/accounts"),
     api("/api/expenses"),
+    loadMoneyAccounts(true),
   ]);
   const sortedBookings = bookings.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+  setTimeout(() => document.getElementById("ledgersBtn")?.addEventListener("click", () => openLedgersModal()), 0);
 
   main.innerHTML = `
     <div class="view-head">
       <div><h2>Accounts</h2><p class="muted">Confirmed events, what's owed, and what's outstanding.</p></div>
-      <button class="btn-ghost" id="exportExcelBtn">⬇ Export to Excel</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn-ghost" id="ledgersBtn">🏦 Bank, card &amp; cash ledgers</button><button class="btn-ghost" id="exportExcelBtn">⬇ Export to Excel</button></div>
     </div>
 
     <div class="accounts-summary">
@@ -9981,10 +10161,9 @@ async function renderAccounts(main) {
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px;">
             <input type="date" class="exp-date" data-exp-id="${e.id}" value="${e.payment_date || ""}" max="${todayYmd()}" style="flex:1; min-width:130px;" />
-            <select class="exp-mode" data-exp-id="${e.id}" style="width:100px;">
-              <option value="">Mode —</option>
-              <option value="Cash" ${e.payment_mode === "Cash" ? "selected" : ""}>Cash</option>
-              <option value="UPI" ${e.payment_mode === "UPI" ? "selected" : ""}>UPI</option>
+            <select class="exp-mode" data-exp-id="${e.id}" style="width:auto; max-width:220px;">
+              <option value="">Paid from —</option>
+              ${payFromOptions(e.payment_mode, e.account_id)}
             </select>
             <label class="muted small" style="display:flex; align-items:center; gap:4px; white-space:nowrap;"><input type="checkbox" class="exp-paid" data-exp-id="${e.id}" ${e.paid ? "checked" : ""} /> Paid</label>
             <button class="btn-ghost exp-save-btn" data-exp-id="${e.id}" style="padding:5px 10px; font-size:12.5px;">Done</button>
@@ -10001,7 +10180,7 @@ async function renderAccounts(main) {
         const mode = expRows.querySelector(`.exp-mode[data-exp-id="${id}"]`).value;
         if (paid && !date) return alert("Enter the payment date before marking this paid.");
         try {
-          await api(`/api/expenses/${id}`, { method: "PATCH", body: JSON.stringify({ paid, paymentDate: date || null, paymentMode: mode || null }) });
+          await api(`/api/expenses/${id}`, { method: "PATCH", body: JSON.stringify({ paid, paymentDate: date || null, paymentMode: splitPayFrom(mode).mode, accountId: splitPayFrom(mode).accountId }) });
           renderMain();
         } catch (err) {
           alert(err.message);
@@ -11077,7 +11256,7 @@ function openBonusModal(data, opts = {}) {
         <label class="muted small" for="bnNote" style="display:block; margin-top:8px;">Note (optional)</label><input id="bnNote" maxlength="200" placeholder="e.g. for the extra hour" />
         <div class="row-2" style="margin-top:10px;">
           <div><label class="muted small" for="bnDate">Given on</label><input type="date" id="bnDate" value="${today}" max="${today}" data-no-clear /></div>
-          <div><label class="muted small" for="bnMode">Paid by</label><select id="bnMode">${modes.map((m) => `<option value="${m}" ${m === "Cash" ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+          <div><label class="muted small" for="bnMode">Paid by</label><select id="bnMode">${payFromOptions("Cash", (MONEY_ACCOUNTS.find((a) => a.active && a.type === "cash") || {}).id, { modes })}</select></div>
         </div>
         <p class="muted small" id="bnHint" style="margin:8px 0 0;"></p>
         <button class="btn-primary full" id="bnSave" disabled style="margin-top:10px;">Save bonus</button>
@@ -11110,7 +11289,7 @@ function openBonusModal(data, opts = {}) {
     if (!$("#bnDate").value) return alert("Pick the date it was given.");
     btn.disabled = true; btn.textContent = "Saving…";
     try {
-      await api("/api/team-pay/bonus", { method: "POST", body: JSON.stringify({ teamId: $("#bnWho").value, leadId: lead ? lead.id : $("#bnEvent").value, amount: Math.round(Number($("#bnAmt").value)), note: $("#bnNote").value, paidNow, paidOn: $("#bnDate").value, mode: $("#bnMode").value }) });
+      await api("/api/team-pay/bonus", { method: "POST", body: JSON.stringify({ teamId: $("#bnWho").value, leadId: lead ? lead.id : $("#bnEvent").value, amount: Math.round(Number($("#bnAmt").value)), note: $("#bnNote").value, paidNow, paidOn: $("#bnDate").value, mode: splitPayFrom($("#bnMode").value).mode, accountId: splitPayFrom($("#bnMode").value).accountId }) });
       root.innerHTML = "";
       if (opts.onDone) opts.onDone(); else renderMain();
     } catch (err) { alert(err.message); draw(); }
@@ -11515,7 +11694,7 @@ function openArtistPayModal(artist, data, opts = {}) {
               <div class="small" id="tpLeftNote" style="margin:4px 0 8px; color:#9A5E12;"></div>
               <div class="row-2">
                 <div><label class="muted small" for="tpDate">Paid on</label><input type="date" id="tpDate" value="${data.today}" max="${data.today}" data-no-clear /></div>
-                <div><label class="muted small" for="tpMode">Paid by</label><select id="tpMode">${data.modes.map((m) => `<option value="${m}">${m}</option>`).join("")}</select></div>
+                <div><label class="muted small" for="tpMode">Paid by</label><select id="tpMode">${payFromOptions(data.modes[0], (MONEY_ACCOUNTS.find((a) => a.active && a.type === "bank") || {}).id, { modes: data.modes })}</select></div>
               </div>
               <label class="muted small" for="tpRef" style="display:block; margin-top:8px;">Reference (UPI or bank ref, optional)</label>
               <input id="tpRef" maxlength="80" placeholder="e.g. UPI ref 4123 5678 9012" />
@@ -11580,7 +11759,7 @@ function openArtistPayModal(artist, data, opts = {}) {
     const items = [...selected].map((id) => byId[id]);
     const over = Math.round(Number(q("#tpAmountNow").value)) - Math.max(0, selectedTotal() - (artist.advance || 0));
     if (over > 0 && !confirm(`You're paying ${inr(over)} more than what's ticked. Record the extra to ${firstName}?`)) return;
-    const body = { allowExtra: over > 0, teamId: artist.id, expenseIds: items.map((i) => i.id), amount: Math.round(Number(q("#tpAmountNow").value)), paidOn: q("#tpDate").value, mode: q("#tpMode").value, reference: q("#tpRef").value, note: q("#tpNote").value };
+    const body = { allowExtra: over > 0, teamId: artist.id, expenseIds: items.map((i) => i.id), amount: Math.round(Number(q("#tpAmountNow").value)), paidOn: q("#tpDate").value, mode: splitPayFrom(q("#tpMode").value).mode, accountId: splitPayFrom(q("#tpMode").value).accountId, reference: q("#tpRef").value, note: q("#tpNote").value };
     btn.disabled = true;
     btn.textContent = "Saving…";
     try {
@@ -12894,10 +13073,9 @@ function openConfirmEventModal(lead, rateHint) {
             <input id="ceAdvanceDate" type="date" value="${todayYmd()}" max="${todayYmd()}" />
           </div>
           <select id="ceAdvanceMode" style="margin-top:8px;">
-            <option value="">Mode —</option>
-            <option value="Cash">Cash</option>
-            <option value="UPI">UPI</option>
-            <option value="TDS">TDS deducted by client</option>
+            <option value="">Received in —</option>
+            ${payFromOptions("", "", { modes: ["UPI", "NEFT", "Cash"] })}
+            <option value="TDS|">TDS deducted by client</option>
           </select>
           <label style="margin-top:10px;" for="ceBalanceDue">Balance due by</label>
           <input id="ceBalanceDue" type="date" value="${lead.balance_due_date || lead.date || ""}" data-no-clear />
@@ -12942,7 +13120,7 @@ function openConfirmEventModal(lead, rateHint) {
         try {
           await api(`/api/leads/${lead.id}/payments`, {
             method: "POST",
-            body: JSON.stringify({ amount: Number(advanceAmount), date: root.querySelector("#ceAdvanceDate").value, mode: root.querySelector("#ceAdvanceMode").value || null }),
+            body: JSON.stringify({ amount: Number(advanceAmount), date: root.querySelector("#ceAdvanceDate").value, ...((pf) => ({ mode: pf.mode, accountId: pf.accountId }))(splitPayFrom(root.querySelector("#ceAdvanceMode").value)) }),
           });
         } catch (err) {
           alert(`Event confirmed, but the advance couldn't be recorded: ${err.message}. You can add it from Accounts instead.`);
