@@ -1708,6 +1708,11 @@ Warmly,
     author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`);
   await pool.query("CREATE INDEX IF NOT EXISTS team_messages_team_idx ON team_messages (team_id, created_at)");
   await pool.query("CREATE TABLE IF NOT EXISTS chat_reads (thread TEXT PRIMARY KEY, read_at TEXT NOT NULL)");
+  // Direct chats between teammates (any two non-admin logins), what each reader has seen, and replies under a Note for Admin.
+  await pool.query(`CREATE TABLE IF NOT EXISTS peer_messages (id TEXT PRIMARY KEY, from_user TEXT NOT NULL, to_user TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`);
+  await pool.query("CREATE INDEX IF NOT EXISTS peer_messages_pair_idx ON peer_messages (from_user, to_user, created_at)");
+  await pool.query("CREATE TABLE IF NOT EXISTS chat_reads_user (reader TEXT NOT NULL, thread TEXT NOT NULL, read_at TEXT NOT NULL, PRIMARY KEY (reader, thread))");
+  await pool.query(`CREATE TABLE IF NOT EXISTS admin_note_replies (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, from_admin BOOLEAN NOT NULL DEFAULT false, author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`);
   await pool.query("ALTER TABLE event_messages ADD COLUMN IF NOT EXISTS from_admin BOOLEAN NOT NULL DEFAULT false");
   if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'team_chat_v1'")).rows.length) {
     await pool.query(`UPDATE event_messages SET from_admin = true WHERE author_name IN (

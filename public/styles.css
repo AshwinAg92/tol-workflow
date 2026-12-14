@@ -858,6 +858,20 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tc-modal { width:640px; max-width:96vw; display:flex; flex-direction:column; overflow:hidden; }
 .tc-modal-main { height:min(66vh, 560px); }
 .tc-artist { height:min(70vh, 640px); }
+/* Note for Admin: the replies under it */
+.an-thread { flex:none; max-height:260px; margin-top:8px; padding:6px 10px 8px; background:#F7FCFC; border:1px solid #CFE5E5; border-radius:10px; }
+.an-compose { padding:8px 0 0; background:transparent; border-top:0; }
+/* Dashboard → My gigs */
+.mg-sub { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin-bottom:2px; }
+.mg-needs { margin-bottom:12px; }
+.mg-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
+.mg-tile { display:flex; flex-direction:column; gap:3px; text-align:left; background:var(--paper, #FBF7EF); border:1px solid var(--hairline, #E8E2D4); border-radius:12px; padding:12px; font:inherit; color:inherit; cursor:pointer; min-width:0; }
+.mg-tile:hover { border-color:#C1602B; }
+.mg-tile b { font-size:16px; overflow:hidden; text-overflow:ellipsis; }
+.mg-tile-empty { cursor:default; }
+.mg-tile-empty:hover { border-color:var(--hairline, #E8E2D4); }
+.mg-k { font-size:12px; color:var(--muted); }
+@media (max-width: 760px) { .mg-grid { grid-template-columns:1fr; } }
 @media (max-width: 860px) {
   /* minmax(0,1fr): long previews must not push the column wider than the phone */
   .tc-wrap { grid-template-columns:minmax(0, 1fr); height:calc(100vh - 170px); min-height:420px; width:100%; max-width:100%; box-sizing:border-box; }

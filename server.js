@@ -7997,6 +7997,137 @@ app.post("/api/public/me/:token/events/:leadId/messages", async (req, res) => {
   res.status(201).json({ id, author_name: m.name, body, created_at: now, from_admin: false });
 });
 
+// ---------- Chats for every team login (and the link page): Team TOL, people, and event group chats ----------
+// "team" = the person's chat with Team TOL (team_messages); "pm:<userId>" = a direct chat with a teammate who has a
+// CRM login (peer_messages); "ev:<leadId>" = an event's group chat. Admins use Team Manager → Chat instead.
+// who = { user (users row or null), teamId, name }
+async function chatWho(user) {
+  let name = user.username;
+  if (user.team_id) { const t = (await pool.query("SELECT name FROM team WHERE id = $1", [user.team_id])).rows[0]; if (t) name = t.name; }
+  return { user, teamId: user.team_id || null, name };
+}
+const chatReader = (who) => (who.user ? "u:" + who.user.id : "t:" + who.teamId);
+async function myChatThreads(who) {
+  const reader = chatReader(who), me = who.user ? who.user.id : null;
+  const reads = Object.fromEntries((await pool.query("SELECT thread, read_at FROM chat_reads_user WHERE reader = $1", [reader])).rows.map((r) => [r.thread, r.read_at]));
+  const fresh = new Date(Date.now() - 3 * 864e5).toISOString(); // before this, nothing counts as unread
+  const readAt = (t) => reads[t] || fresh;
+  const threads = [];
+  // Team TOL
+  const tm = (await pool.query(`SELECT from_admin, author_name, body, created_at FROM team_messages
+    WHERE ($1::text IS NOT NULL AND team_id = $1) OR ($2::text IS NOT NULL AND user_id = $2) ORDER BY created_at ASC`, [who.teamId, me])).rows;
+  const tl = tm[tm.length - 1];
+  threads.push({ id: "team", type: "team", title: "Team TOL", sub: "Prakriti & Ashwin",
+    last: tl ? { body: tl.body, at: tl.created_at, mine: !tl.from_admin, by: tl.author_name } : null,
+    unread: tm.filter((m) => m.from_admin && m.created_at > readAt("team")).length });
+  // People: anyone else with a CRM login (admins are reached through Team TOL)
+  let people = [];
+  if (me) {
+    const us = (await pool.query(`SELECT u.id, u.username, u.access_level, t.name, t.role, t.instruments, t.kind FROM users u LEFT JOIN team t ON t.id = u.team_id
+      WHERE u.access_level <> 'admin' AND u.id <> $1`, [me])).rows;
+    people = us.map((u) => ({ id: u.id, name: u.name || u.username, sub: u.instruments || u.role || (u.kind === "social" ? "Social media" : u.access_level === "staff" ? "Team" : "Artist") }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const pm = (await pool.query("SELECT from_user, to_user, body, created_at FROM peer_messages WHERE from_user = $1 OR to_user = $1 ORDER BY created_at ASC", [me])).rows;
+    const byOther = {};
+    for (const m of pm) { const o = m.from_user === me ? m.to_user : m.from_user; (byOther[o] ||= []).push(m); }
+    for (const [o, list] of Object.entries(byOther)) {
+      const p = people.find((x) => x.id === o); if (!p) continue;
+      const l = list[list.length - 1];
+      threads.push({ id: "pm:" + o, type: "pm", key: o, title: p.name, sub: p.sub, last: { body: l.body, at: l.created_at, mine: l.from_user === me, by: l.from_user === me ? who.name : p.name },
+        unread: list.filter((m) => m.to_user === me && m.created_at > readAt("pm:" + o)).length });
+    }
+  }
+  // Events: the ones they're on (accepted), plus — for staff who run events — every confirmed one. Upcoming and the last 45 days.
+  const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
+  const u = who.user;
+  const broad = u && u.access_level === "staff" && !isScopedManager(u) && (userHasSection(u, "leads") || userHasSection(u, "assign_team"));
+  const showClient = u && u.access_level === "staff" && (userHasSection(u, "leads") || userHasSection(u, "assign_team")); // managers, never artists
+  const evRows = (await pool.query(`SELECT DISTINCT l.id, l.name, l.venue, l.city, l.date, l.event_type FROM leads l
+    LEFT JOIN event_assignments ea ON ea.lead_id = l.id AND ea.team_id = $1 AND ea.status = 'accepted'
+    WHERE COALESCE(l.date, '') >= $2 AND (ea.id IS NOT NULL OR ($3 AND l.stage IN ('Confirmed','Completed')))`, [who.teamId, since, !!broad])).rows;
+  if (evRows.length) {
+    const em = (await pool.query("SELECT lead_id, from_admin, author_name, body, created_at FROM event_messages WHERE lead_id = ANY($1) ORDER BY created_at ASC", [evRows.map((r) => r.id)])).rows;
+    for (const l of evRows) {
+      const list = em.filter((m) => m.lead_id === l.id), last = list[list.length - 1];
+      const mine = (m) => !m.from_admin && m.author_name === who.name;
+      threads.push({ id: "ev:" + l.id, type: "event", key: l.id, title: showClient ? (l.name || placeOf(l)) : placeOf(l), place: placeOf(l), date: l.date, eventType: l.event_type,
+        last: last ? { body: last.body, at: last.created_at, mine: mine(last), by: last.author_name } : null,
+        unread: list.filter((m) => !mine(m) && m.created_at > readAt("ev:" + l.id)).length });
+    }
+  }
+  return { me: who.name, threads, people };
+}
+async function markChatRead(who, thread) {
+  if (!/^(team|pm:[\w-]+|ev:[\w-]+)$/.test(String(thread || ""))) return false;
+  await pool.query(`INSERT INTO chat_reads_user (reader, thread, read_at) VALUES ($1,$2,$3)
+    ON CONFLICT (reader, thread) DO UPDATE SET read_at = EXCLUDED.read_at`, [chatReader(who), thread, new Date().toISOString()]);
+  return true;
+}
+async function peerThread(meId, otherId) {
+  return (await pool.query(`SELECT id, from_user, body, created_at FROM peer_messages
+    WHERE (from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1) ORDER BY created_at ASC`, [meId, otherId])).rows;
+}
+async function peerSend(who, otherId, body) {
+  const other = (await pool.query("SELECT id, team_id, access_level FROM users WHERE id = $1", [otherId])).rows[0];
+  if (!other || other.access_level === "admin" || other.id === who.user.id) return { status: 404, error: "Can't message this person" };
+  const text = String(body || "").trim().slice(0, 4000);
+  if (!text) return { status: 400, error: "Message can't be empty" };
+  const id = uuid(), now = new Date().toISOString();
+  await pool.query("INSERT INTO peer_messages (id, from_user, to_user, body, created_at) VALUES ($1,$2,$3,$4,$5)", [id, who.user.id, other.id, text, now]);
+  await markChatRead(who, "pm:" + other.id);
+  if (other.team_id) addTeamNotification(other.team_id, `💬 ${who.name}: "${text.length > 120 ? text.slice(0, 120) + "…" : text}" · Reply in Chats.`, now).catch(() => {});
+  return { row: { id, mine: true, author_name: who.name, body: text, created_at: now } };
+}
+const peerRows = (rows, meId, meName, otherName) => rows.map((m) => ({ id: m.id, mine: m.from_user === meId, author_name: m.from_user === meId ? meName : otherName, body: m.body, created_at: m.created_at }));
+async function peerName(id) {
+  const r = (await pool.query("SELECT u.username, t.name FROM users u LEFT JOIN team t ON t.id = u.team_id WHERE u.id = $1", [id])).rows[0];
+  return r ? r.name || r.username : "";
+}
+app.get("/api/my/chat", requireAuth, async (req, res) => {
+  if (req.user.access_level === "admin") return res.json({ me: "", threads: [], people: [] });
+  res.json(await myChatThreads(await chatWho(req.user)));
+});
+app.post("/api/my/chat/read", requireAuth, async (req, res) => {
+  const ok = await markChatRead(await chatWho(req.user), (req.body || {}).thread);
+  res.status(ok ? 200 : 400).json({ ok });
+});
+app.get("/api/my/dm/:userId", requireAuth, async (req, res) => {
+  const who = await chatWho(req.user);
+  res.json(peerRows(await peerThread(req.user.id, req.params.userId), req.user.id, who.name, await peerName(req.params.userId)));
+});
+app.post("/api/my/dm/:userId", requireAuth, async (req, res) => {
+  const r = await peerSend(await chatWho(req.user), req.params.userId, (req.body || {}).body);
+  if (r.error) return res.status(r.status).json({ error: r.error });
+  res.status(201).json(r.row);
+});
+// The same from the personal link page: they chat as their own login when they have one.
+async function tokenWho(req, res) {
+  const m = await tokenMember(req, res); if (!m) return null;
+  const user = (await pool.query("SELECT * FROM users WHERE team_id = $1 AND access_level <> 'admin' ORDER BY created_at ASC LIMIT 1", [m.id])).rows[0] || null;
+  return { user, teamId: m.id, name: m.name };
+}
+app.get("/api/public/me/:token/chat", async (req, res) => {
+  const who = await tokenWho(req, res); if (!who) return;
+  res.json(await myChatThreads(who));
+});
+app.post("/api/public/me/:token/chat/read", async (req, res) => {
+  const who = await tokenWho(req, res); if (!who) return;
+  const ok = await markChatRead(who, (req.body || {}).thread);
+  res.status(ok ? 200 : 400).json({ ok });
+});
+app.get("/api/public/me/:token/dm/:userId", async (req, res) => {
+  const who = await tokenWho(req, res); if (!who) return;
+  if (!who.user) return res.json([]);
+  res.json(peerRows(await peerThread(who.user.id, req.params.userId), who.user.id, who.name, await peerName(req.params.userId)));
+});
+app.post("/api/public/me/:token/dm/:userId", async (req, res) => {
+  const who = await tokenWho(req, res); if (!who) return;
+  if (!who.user) return res.status(400).json({ error: "Direct chats need a TOL login — ask Team TOL." });
+  const r = await peerSend(who, req.params.userId, (req.body || {}).body);
+  if (r.error) return res.status(r.status).json({ error: r.error });
+  res.status(201).json(r.row);
+});
+
 app.post("/api/public/me/:token/ratings", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const p = await loadArtistPortal(req.params.token);
@@ -8716,10 +8847,13 @@ app.get("/rider/:token", async (req, res) => {
   res.send(riderLib.renderRiderPage({ lead: lead || {}, data: riderLib.sanitize(JSON.parse(row.data)) }));
 });
 
-// ---------- Note for Admin — a living note on a team member's dashboard, readable by admin ----------
+// ---------- Note for Admin — a living note on a team member's dashboard; the admin can reply under it ----------
+async function noteReplies(userId) {
+  return (await pool.query("SELECT id, from_admin, author_name, body, created_at FROM admin_note_replies WHERE user_id = $1 ORDER BY created_at ASC", [userId])).rows;
+}
 app.get("/api/my/admin-note", requireAuth, async (req, res) => {
   const row = (await pool.query("SELECT content, updated_at FROM admin_notes WHERE user_id = $1", [req.user.id])).rows[0];
-  res.json({ content: row?.content || "", updatedAt: row?.updated_at || null });
+  res.json({ content: row?.content || "", updatedAt: row?.updated_at || null, replies: await noteReplies(req.user.id) });
 });
 app.put("/api/my/admin-note", requireAuth, async (req, res) => {
   const content = String((req.body || {}).content || "").slice(0, 5000);
@@ -8727,12 +8861,35 @@ app.put("/api/my/admin-note", requireAuth, async (req, res) => {
     ON CONFLICT (user_id) DO UPDATE SET content = $2, updated_at = $3`, [req.user.id, content, new Date().toISOString()]);
   res.json({ ok: true });
 });
+// A reply under the note — from the team member (here) or from the admin (below).
+app.post("/api/my/admin-note/replies", requireAuth, async (req, res) => {
+  if (req.user.access_level === "admin") return res.status(400).json({ error: "Reply from the admin dashboard." });
+  const body = String((req.body || {}).body || "").trim().slice(0, 2000);
+  if (!body) return res.status(400).json({ error: "Reply can't be empty" });
+  const who = await actorName(req.user), now = new Date().toISOString();
+  await pool.query("INSERT INTO admin_note_replies (id, user_id, from_admin, author_name, body, created_at) VALUES ($1,$2,false,$3,$4,$5)", [uuid(), req.user.id, who, body, now]);
+  await pool.query("UPDATE admin_notes SET updated_at = $2 WHERE user_id = $1", [req.user.id, now]);
+  await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+    [uuid(), `📝 ${escHtml(who)} replied on their note: "${escHtml(body.length > 100 ? body.slice(0, 100) + "…" : body)}"`, now]);
+  res.status(201).json({ replies: await noteReplies(req.user.id) });
+});
 app.get("/api/admin/team-notes", requireAuth, requireAdmin, async (req, res) => {
   const rows = (await pool.query(`
     SELECT n.user_id, n.content, n.updated_at, u.username, t.name
     FROM admin_notes n JOIN users u ON u.id = n.user_id LEFT JOIN team t ON t.id = u.team_id
     WHERE TRIM(COALESCE(n.content, '')) <> '' ORDER BY n.updated_at DESC`)).rows;
-  res.json(rows.map((r) => ({ userId: r.user_id, name: r.name || r.username, content: r.content, updatedAt: r.updated_at })));
+  const reps = (await pool.query("SELECT user_id, id, from_admin, author_name, body, created_at FROM admin_note_replies WHERE user_id = ANY($1) ORDER BY created_at ASC", [rows.map((r) => r.user_id)])).rows;
+  res.json(rows.map((r) => ({ userId: r.user_id, name: r.name || r.username, content: r.content, updatedAt: r.updated_at, replies: reps.filter((x) => x.user_id === r.user_id) })));
+});
+app.post("/api/admin/team-notes/:userId/reply", requireAuth, requireAdmin, async (req, res) => {
+  const u = (await pool.query("SELECT id, team_id FROM users WHERE id = $1", [req.params.userId])).rows[0];
+  if (!u) return res.status(404).json({ error: "Not found" });
+  const body = String((req.body || {}).body || "").trim().slice(0, 2000);
+  if (!body) return res.status(400).json({ error: "Reply can't be empty" });
+  const who = await actorName(req.user), now = new Date().toISOString();
+  await pool.query("INSERT INTO admin_note_replies (id, user_id, from_admin, author_name, body, created_at) VALUES ($1,$2,true,$3,$4,$5)", [uuid(), u.id, who, body, now]);
+  if (u.team_id) addTeamNotification(u.team_id, `📝 ${who} replied to your note: "${body.length > 120 ? body.slice(0, 120) + "…" : body}"`, now).catch(() => {});
+  res.status(201).json({ replies: await noteReplies(u.id) });
 });
 
 // ---------- My revenue — a team member's OWN fees only, past and upcoming ----------

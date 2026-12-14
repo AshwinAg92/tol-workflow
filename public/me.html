@@ -67,6 +67,7 @@
     .cav.ev { background:#FBEFD9; font-size:19px; }
     .cmain { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; font-size:14px; }
     .ctop { display:flex; justify-content:space-between; gap:8px; }
+    .cbadge { display:inline-block; min-width:18px; padding:0 6px; border-radius:9px; background:#C7401E; color:#fff; font-size:11px; text-align:center; margin-left:4px; }
     .clast { font-size:13px; color:#5E4E42; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .cbox { padding:0; overflow:hidden; display:flex; flex-direction:column; height:min(72vh, 620px); }
     .chead { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid #EAD9BE; background:#fff; }
@@ -258,41 +259,58 @@
         <div class="lrow lhead"><span>Closing balance</span><b>${bal(close)}</b></div>
         <div class="muted" style="margin-top:6px;">+ earned (fee once the event is played, approved claims) · − paid to you. Cr = payable to you, Dr = paid to you in advance.</div></div>`;
     }
-    // Chat: with Team TOL, and each event's group chat — the same chats as the app.
-    let chatThread = null, chatTimer = null, chatLoaded = false;
+    // Chat: Team TOL, anyone in the team (when they have a TOL login), and each event's group chat — the same chats as the app.
+    let chatThread = null, chatTimer = null, chatData = null, chatNew = false;
     const chatMsgs = {};
-    function chatThreads() {
-      const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10), base = `/api/public/me/${encodeURIComponent(token)}`;
-      const evs = [...data.upcoming.filter((e) => e.status === "accepted"), ...data.past.filter((e) => e.status === "accepted" && String(e.date || "") >= since)];
-      return [{ id: "dm", title: "Team TOL", sub: "Prakriti & Ashwin", url: `${base}/messages` },
-        ...evs.map((e) => ({ id: "ev:" + e.leadId, ev: true, title: e.place || "Event", sub: fmtDate(e.date), url: `${base}/events/${encodeURIComponent(e.leadId)}/messages` }))];
+    const chatBase = () => `/api/public/me/${encodeURIComponent(token)}`;
+    async function chatFetchList() {
+      try { const r = await fetch(`${chatBase()}/chat`); if (r.ok) chatData = await r.json(); } catch { /* keep what we have */ }
     }
-    const chatMine = (t, m) => !m.from_admin && (!t.ev || m.author_name === data.name);
+    function chatThreads() {
+      const base = chatBase(), d = chatData || { threads: [{ id: "team", type: "team", title: "Team TOL", sub: "Prakriti & Ashwin" }], people: [] };
+      const list = d.threads.map((x) => ({ ...x, ev: x.type === "event", pm: x.type === "pm",
+        sub: x.type === "event" ? fmtDate(x.date) : x.sub || "",
+        url: x.type === "team" ? `${base}/messages` : x.type === "pm" ? `${base}/dm/${encodeURIComponent(x.key)}` : `${base}/events/${encodeURIComponent(x.key)}/messages` }));
+      if (chatThread && chatThread.startsWith("pm:") && !list.some((x) => x.id === chatThread)) {
+        const p = (d.people || []).find((x) => x.id === chatThread.slice(3));
+        if (p) list.push({ id: chatThread, type: "pm", pm: true, key: p.id, title: p.name, sub: p.sub || "", url: `${base}/dm/${encodeURIComponent(p.id)}` });
+      }
+      return list;
+    }
+    const chatMine = (t, m) => (t.pm ? !!m.mine : !m.from_admin && (!t.ev || m.author_name === data.name));
     const chatTime = (iso) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+    const chatIni = (t) => (t.ev ? "🎵" : t.pm ? String(t.title || "?").split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() : "TOL");
     async function chatLoad(t) {
       try { const r = await fetch(t.url); if (!r.ok) return false; const got = await r.json(); const ch = !chatMsgs[t.id] || got.length !== chatMsgs[t.id].length; chatMsgs[t.id] = got; return ch; }
       catch { return false; }
     }
+    const chatRead = (t) => fetch(`${chatBase()}/chat/read`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread: t.id }) }).catch(() => {});
     async function drawChat() {
       clearInterval(chatTimer); chatTimer = null;
       const box = document.getElementById("chatBox"); if (!box) return;
+      if (!chatData) { box.innerHTML = `<div class="muted" style="padding:20px 0; text-align:center;">Loading chats…</div>`; await chatFetchList(); if (tab !== "chat") return; }
       const threads = chatThreads(), t = threads.find((x) => x.id === chatThread);
       if (!t) {
-        const lastOf = (x) => (chatMsgs[x.id] || []).slice(-1)[0];
-        const sorted = [threads[0], ...threads.slice(1).sort((a, b) => String((lastOf(b) || {}).created_at || "").localeCompare(String((lastOf(a) || {}).created_at || "")))];
-        box.innerHTML = `<div class="card" style="padding:4px 0;">${sorted.map((x) => { const last = lastOf(x); return `<button type="button" class="cth" data-cth="${esc(x.id)}">
-            <span class="cav${x.ev ? " ev" : ""}">${x.ev ? "🎵" : "TOL"}</span>
-            <span class="cmain"><span class="ctop"><b>${esc(x.title)}</b><span class="muted">${last ? esc(fmtDate(last.created_at).replace(/^\w+, /, "")) : ""}</span></span>
+        const people = (chatData && chatData.people) || [];
+        const at = (x) => String((x.last && x.last.at) || "");
+        const sorted = threads.slice().sort((a, b) => (a.type === "team" ? -1 : b.type === "team" ? 1 : at(b).localeCompare(at(a)) || String(a.date || "").localeCompare(String(b.date || ""))));
+        box.innerHTML = `${people.length ? `<div style="display:flex; justify-content:flex-end; margin-bottom:8px;"><button type="button" class="act" id="cNew" style="flex:none; padding:7px 14px; background:#FBEFD9; color:#C7401E;">✏️ New message</button></div>` : ""}
+          ${chatNew ? `<div class="card" style="padding:4px 0; margin-bottom:10px;"><div class="muted" style="padding:8px 16px 4px;">Who do you want to message?</div>${people.map((p) => `<button type="button" class="cth" data-cpm="${esc(p.id)}"><span class="cav">${esc(chatIni({ pm: true, title: p.name }))}</span><span class="cmain"><b>${esc(p.name)}</b><span class="muted">${esc(p.sub || "")}</span></span></button>`).join("")}</div>` : ""}
+          <div class="card" style="padding:4px 0;">${sorted.map((x) => `<button type="button" class="cth" data-cth="${esc(x.id)}">
+            <span class="cav${x.ev ? " ev" : ""}">${esc(chatIni(x))}</span>
+            <span class="cmain"><span class="ctop"><b>${esc(x.title)}</b><span class="muted">${x.last ? esc(fmtDate(x.last.at).replace(/^\w+, /, "")) : ""}</span></span>
               <span class="muted">${x.ev ? "Event chat · " : ""}${esc(x.sub)}</span>
-              <span class="clast">${last ? esc(`${chatMine(x, last) ? "You: " : x.ev || last.from_admin ? String(last.author_name || "").split(" ")[0] + ": " : ""}${String(last.body || "").replace(/\s+/g, " ")}`.slice(0, 90)) : chatLoaded ? (x.ev ? "No messages yet" : "Say hello 👋") : ""}</span></span></button>`; }).join("")}</div>`;
-        box.querySelectorAll("[data-cth]").forEach((b) => b.addEventListener("click", () => { chatThread = b.dataset.cth; drawChat(); }));
-        if (!chatLoaded) { chatLoaded = true; await Promise.all(threads.map(chatLoad)); if (!chatThread && tab === "chat") drawChat(); }
+              <span class="clast">${x.last ? esc(`${x.last.mine ? "You: " : x.ev ? String(x.last.by || "").split(" ")[0] + ": " : ""}${String(x.last.body || "").replace(/\s+/g, " ")}`.slice(0, 90)) : x.ev ? "No messages yet" : "Say hello 👋"}${x.unread ? ` <b class="cbadge">${x.unread}</b>` : ""}</span></span></button>`).join("")}</div>`;
+        box.querySelectorAll("[data-cth]").forEach((b) => b.addEventListener("click", () => { chatThread = b.dataset.cth; chatNew = false; drawChat(); }));
+        box.querySelectorAll("[data-cpm]").forEach((b) => b.addEventListener("click", () => { chatThread = "pm:" + b.dataset.cpm; chatNew = false; drawChat(); }));
+        box.querySelector("#cNew")?.addEventListener("click", () => { chatNew = !chatNew; drawChat(); });
+        chatTimer = setInterval(async () => { if (!document.getElementById("chatBox") || chatThread || tab !== "chat") { clearInterval(chatTimer); chatTimer = null; return; } await chatFetchList(); if (!chatThread && tab === "chat" && !chatNew) drawChat(); }, 20000);
         return;
       }
-      box.innerHTML = `<div class="card cbox"><div class="chead"><button type="button" class="cback" id="cBack" aria-label="Back to chats">‹</button><span class="cav${t.ev ? " ev" : ""}">${t.ev ? "🎵" : "TOL"}</span>
-          <div style="min-width:0;"><b>${esc(t.title)}</b><div class="muted">${t.ev ? "Event group chat · " + esc(t.sub) : "Chat with Team TOL"}</div></div></div>
+      box.innerHTML = `<div class="card cbox"><div class="chead"><button type="button" class="cback" id="cBack" aria-label="Back to chats">‹</button><span class="cav${t.ev ? " ev" : ""}">${esc(chatIni(t))}</span>
+          <div style="min-width:0;"><b>${esc(t.title)}</b><div class="muted">${t.ev ? "Event group chat · " + esc(t.sub) : t.pm ? esc(t.sub || "Direct message") : "Chat with Team TOL"}</div></div></div>
         <div class="cmsgs" id="cMsgs"></div>
-        <form class="ccomp" id="cForm"><textarea id="cIn" rows="1" placeholder="${t.ev ? "Message everyone on this event…" : "Message Team TOL…"}" aria-label="Message"></textarea><button type="submit" class="csend" aria-label="Send">➤</button></form></div>`;
+        <form class="ccomp" id="cForm"><textarea id="cIn" rows="1" placeholder="${t.ev ? "Message everyone on this event…" : t.pm ? `Message ${esc(String(t.title).split(" ")[0])}…` : "Message Team TOL…"}" aria-label="Message"></textarea><button type="submit" class="csend" aria-label="Send">➤</button></form></div>`;
       const area = box.querySelector("#cMsgs"), input = box.querySelector("#cIn"), form = box.querySelector("#cForm");
       const paint = () => {
         const ms = chatMsgs[t.id]; if (!ms) { area.innerHTML = `<div class="muted" style="text-align:center; padding:30px 0;">Loading…</div>`; return; }
@@ -307,7 +325,8 @@
         area.scrollTop = area.scrollHeight;
       };
       paint();
-      box.querySelector("#cBack").addEventListener("click", () => { chatThread = null; drawChat(); });
+      chatRead(t); t.unread = 0;
+      box.querySelector("#cBack").addEventListener("click", () => { chatThread = null; chatData = null; drawChat(); });
       const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 130) + "px"; };
       input.addEventListener("input", grow);
       input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(min-width: 700px)").matches) { e.preventDefault(); form.requestSubmit(); } });
@@ -325,7 +344,7 @@
         finally { sending = false; form.querySelector("button").disabled = false; }
       });
       if (await chatLoad(t)) paint();
-      chatTimer = setInterval(async () => { if (!document.getElementById("cMsgs") || chatThread !== t.id) { clearInterval(chatTimer); chatTimer = null; return; } if (await chatLoad(t)) paint(); }, 8000);
+      chatTimer = setInterval(async () => { if (!document.getElementById("cMsgs") || chatThread !== t.id) { clearInterval(chatTimer); chatTimer = null; return; } if (await chatLoad(t)) { paint(); chatRead(t); } }, 8000);
     }
     function render() {
       const list = tab === "upcoming" ? data.upcoming : data.past;

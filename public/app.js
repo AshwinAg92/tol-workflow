@@ -1893,6 +1893,7 @@ function renderNav() {
     if (n.id === "settings" || n.id === "website") return CURRENT_USER?.accessLevel === "admin";
     if (n.id === "travelcal" || n.id === "traveldesk") return canAssignTeam();
     if (n.id === "panchang") return hasLeadsAccess();
+    if (n.id === "tasks") return true; // Chats: everyone can talk to Team TOL and the team
     if (n.id === "quotation") return hasAccountsAccess() && (!Array.isArray(perms) || perms.includes("quotation"));
     // Team tab (and the Musicians pool inside it) is admin-only for now — a manager
     // shouldn't be able to browse the wider musician pool. Re-open later by relaxing this.
@@ -11958,6 +11959,7 @@ async function renderDashboard(main) {
     </div>
     <div id="gcalSyncNote" class="small" style="display:none; margin:-6px 0 12px; padding:8px 12px; border-radius:8px;"></div>
     ${travelDeskSummary && travelDeskSummary.needsAction > 0 ? `<div class="card" id="travelDeskCard" style="margin-bottom:16px; cursor:pointer; border-color:#C1602B; display:flex; justify-content:space-between; align-items:center; gap:10px;"><div><b>✈ ${travelDeskSummary.needsAction} event${travelDeskSummary.needsAction > 1 ? "s" : ""} need travel action</b><div class="muted small">${escH(travelDeskSummary.events.filter((e) => !e.done).slice(0, 2).map((e) => `${e.name}: ${e.next}`).join(" · "))}</div></div><span class="btn-ghost" style="font-size:12px; padding:3px 10px;">Open Travel Desk →</span></div>` : ""}
+    ${CURRENT_USER?.isPerformer && CURRENT_USER.accessLevel !== "performer" && CURRENT_USER.teamId ? `<div id="myGigsBox"></div>` : ""}
     <div class="card" id="dashCalCard" style="margin-bottom:16px;">
       <div class="section-label">Calendar</div>
       ${calendarGridMarkup()}
@@ -11976,10 +11978,11 @@ async function renderDashboard(main) {
         <span class="muted small" id="adminNoteStatus" style="font-weight:400;"></span>
       </div>
       <textarea id="adminNoteInput" rows="3" placeholder="Something you want Admin to know — no need to call or WhatsApp. It saves as you type." style="width:100%; padding:8px 10px; border:1px solid #9CCBCB; border-radius:6px; font-family:inherit; font-size:16px; background:#F7FCFC; resize:vertical;">${(adminNote.content || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</textarea>
+      <div id="adminNoteThread"></div>
     </div>` : teamNotes.length ? `
     <div class="card" id="teamNotesCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
       <div class="section-label">📝 Notes from the team</div>
-      ${teamNotes.map((n) => `<div style="padding:6px 0; border-top:1px solid #CFE5E5;"><b>${String(n.name).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b> <span class="muted small">· ${fmtDate((n.updatedAt || "").slice(0, 10))}</span><div style="white-space:pre-wrap;">${String(n.content).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div></div>`).join("")}
+      ${teamNotes.map((n) => `<div style="padding:8px 0; border-top:1px solid #CFE5E5;"><b>${String(n.name).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b> <span class="muted small">· ${fmtDate((n.updatedAt || "").slice(0, 10))}</span><div style="white-space:pre-wrap;">${String(n.content).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div><div data-note-user="${escH(n.userId)}"></div></div>`).join("")}
     </div>` : ""}
     <div class="card" id="pushNotifBanner" style="margin-bottom:16px; display:none;"></div>
     ${!canCoordinate ? `
@@ -12176,7 +12179,11 @@ async function renderDashboard(main) {
   main.querySelector("#showAllAlerts")?.addEventListener("click", (e) => { window.__allAlerts = true; main.querySelectorAll("#teamNotifCard > .dash-list-item").forEach((x) => { x.style.display = "flex"; }); e.currentTarget.remove(); });
   {
     const an = main.querySelector("#adminNoteInput"), anSt = main.querySelector("#adminNoteStatus");
+    if (main.querySelector("#teamNotesCard")) wireTeamNotes(main.querySelector("#teamNotesCard"), teamNotes);
+    const myGigs = main.querySelector("#myGigsBox");
+    if (myGigs) refreshPerformerData().then(() => drawMyGigs(myGigs)).catch(() => { myGigs.innerHTML = ""; });
     if (an) {
+      wireMyNoteThread(main.querySelector("#adminNoteCard"), adminNote.replies || []);
       let t = null;
       const save = async () => {
         anSt.textContent = "Saving…";
@@ -12415,27 +12422,13 @@ async function renderDashboard(main) {
 
 // ---------- Tasks ----------
 async function renderTasks(main) {
-  main.innerHTML = `<div class="view-head"><div><h2>Chats</h2></div></div><p class="muted">Loading…</p>`;
-  await refreshLeads();
-  const chatEvents = LEADS.filter((l) => l.stage === "Confirmed").sort((a, b) => new Date(a.date) - new Date(b.date));
-  main.innerHTML = `
-    <div class="view-head"><div><h2>Chats</h2><p class="muted">The team chat for each confirmed event. Each event's chat also opens from its Event window.</p></div></div>
-    <div class="card" style="margin-bottom:20px;">
-      ${chatEvents.length === 0 ? `<p class="muted small">No confirmed events yet — chats appear here once an event is Confirmed.</p>` : chatEvents.map((l) => `
-        <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <div>
-            <div>${escH(l.name)}</div>
-            <div class="muted small">${packageName(l.event_type)} · ${fmtDate(l.date)} · ${escH(l.city || "")}</div>
-          </div>
-          <button class="btn-ghost open-event-chat-btn" data-lead-id="${l.id}">💬 Open chat</button>
-        </div>
-      `).join("")}
-    </div>
-  `;
-  main.querySelectorAll(".open-event-chat-btn").forEach((btn) => {
-    const lead = LEADS.find((l) => l.id === btn.dataset.leadId);
-    btn.addEventListener("click", () => openEventChat(lead.id, lead.name));
-  });
+  const isAdmin = CURRENT_USER?.accessLevel === "admin";
+  main.innerHTML = `<div class="view-head"><div><h2>Chats</h2><p class="muted">${isAdmin ? "Every chat with the team, and each event's group chat — the same as Team Manager → Chat." : "Team TOL, anyone in the team, and the group chat of each event."}</p></div></div><div id="chatsPageBox"><p class="muted">Loading…</p></div>`;
+  const box = main.querySelector("#chatsPageBox");
+  if (isAdmin) { refreshLeads().catch(() => {}); return drawTeamChat(box); }
+  if (CURRENT_USER?.isPerformer && CURRENT_USER.teamId) { performerEmbedded = true; await refreshPerformerData().catch(() => {}); }
+  refreshLeads().catch(() => {});
+  return drawArtistChat(box);
 }
 
 // ---------- Documents ----------
@@ -16601,11 +16594,11 @@ async function renderMyCash(main) {
 
 // My Events / My Revenue for a manager or staff login who also plays: the same screens as the artist app
 // (Overview with calendar, Events, Money), inside the main CRM.
-async function renderMyEvents(main, startTab = "home") {
+async function renderMyEvents(main, startTab = "upcoming") {
   performerEmbedded = true;
   const title = startTab === "money" ? "My Revenue" : "My Events";
   main.innerHTML = `
-    <div class="view-head"><div><h2>${title}</h2><p class="muted">Your own gigs — answer invitations, travel and tickets, pay and reimbursements.</p></div>
+    <div class="view-head"><div><h2>${title}</h2><p class="muted">${startTab === "money" ? "Your fees, payments and ledger." : "Your own gigs — open one for travel, tickets and the line-up. What needs you is on the Dashboard."}</p></div>
       <div class="dash-head-actions"><button class="btn-ghost dash-head-btn" id="myevRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div></div>
     <div class="performer-embedded"><div class="performer-tabs" id="performerTabs"></div><div class="performer-body" id="performerBody"><p class="muted">Loading your events…</p></div></div>`;
   main.querySelector("#myevRefresh").addEventListener("click", () => reloadPerformer());
@@ -16867,6 +16860,7 @@ async function refreshPerformerData() {
 }
 async function reloadPerformer() {
   await refreshPerformerData();
+  const gigs = document.getElementById("myGigsBox"); if (gigs) drawMyGigs(gigs);
   renderPerformerTabBar();
   renderPerformerTabContent();
 }
@@ -16878,10 +16872,9 @@ function renderPerformerTabBar() {
   if (!performerEmbedded && (portal.ratingsDue || []).length) { tabsEl.innerHTML = ""; return; }
   const pending = portal.upcoming.filter((e) => e.status === "pending").length;
   const tabs = performerEmbedded ? [
-    { id: "home", label: "Overview" },
-    { id: "events", label: "Events", badge: pending },
+    { id: "upcoming", label: `Upcoming (${portal.upcoming.length})`, badge: pending },
+    { id: "played", label: `Played (${portal.past.length})` },
     { id: "money", label: "Money" },
-    ...(CURRENT_USER?.accessLevel !== "admin" ? [{ id: "messages", label: "Chat" }] : []),
   ] : [
     { id: "home", label: "Home" },
     { id: "events", label: portal.kind === "social" ? "My events" : "Events", badge: pending },
@@ -16890,7 +16883,7 @@ function renderPerformerTabBar() {
     { id: "messages", label: "Messages", badge: notifications.length + announcements.length },
     ...(tasks.length ? [{ id: "tasks", label: "Tasks", badge: tasks.filter((t) => !t.done).length }] : []),
   ];
-  if (!tabs.some((t) => t.id === performerTab) && performerTab !== "settings") performerTab = "home";
+  if (!tabs.some((t) => t.id === performerTab) && performerTab !== "settings") performerTab = tabs[0].id;
   tabsEl.innerHTML = tabs.map((t) => `<button class="performer-tab${performerTab === t.id ? " active" : ""}" data-performer-tab="${t.id}">${t.label}${t.badge > 0 ? `<span class="tab-dot"></span>` : ""}</button>`).join("");
   tabsEl.querySelectorAll("[data-performer-tab]").forEach((btn) => btn.addEventListener("click", () => { performerTab = btn.dataset.performerTab; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
 }
@@ -16913,27 +16906,7 @@ function renderPerformerTabContent() {
     const checkins = portal.checkinsNow || [];
     const toRate = portal.ratingsDue || [];
     body.innerHTML = `
-      ${pending.length || travelToSee.length || checkins.length || toRate.length ? `
-        <div class="section-label">Needs you</div>
-        <div class="card" style="margin-bottom:16px; border-color:#C1602B;">
-          ${toRate.map((r, i) => `<div class="perf-need">
-            <div>⭐ <b>Rate your team</b> <span class="muted small">· ${perfEsc(r.place)}, ${fmtDate(r.date)}</span></div>
-            <div class="perf-need-btns"><button class="btn-primary" data-rate-open="${i}">Rate</button></div>
-          </div>`).join("")}
-          ${checkins.map((c) => `<div class="perf-need">
-            <div>📸 <b>${c.state === "upcoming" ? "Check in today" : c.state === "overdue" ? "Check-in overdue" : "Check in now"}</b> <span class="muted small">· ${perfEsc(TRAVEL_MODE_LABELS[c.mode] || "Travel")} ${perfEsc(c.from || "")} → ${perfEsc(c.to || "")}</span>
-              <div class="muted small">${c.state === "upcoming" ? `Photo at the station/airport by ${istWhen(c.dueAt)} · opens ${istWhen(c.opensAt)}` : `Photo at the station/airport ${c.state === "overdue" ? "was due" : "due"} by ${istWhen(c.dueAt)}`}</div></div>
-            <div class="perf-need-btns">${c.state === "upcoming" ? "" : `<button class="btn-primary" data-home-checkin="${perfEsc(c.legId)}">📸 Check in</button>`}</div>
-          </div>`).join("")}
-          ${pending.map((e) => `<div class="perf-need">
-            <div><b>${perfEsc(e.place)}</b> <span class="muted small">· ${fmtDate(e.date)} · ${perfEsc(e.experience)}</span>${e.fee != null ? `<div class="muted small">Your fee: ${inr(e.fee)}</div>` : ""}</div>
-            <div class="perf-need-btns"><button class="btn-primary" data-quick-respond="${e.assignmentId}" data-v="accepted">Accept</button><button class="btn-ghost" data-quick-respond="${e.assignmentId}" data-v="declined">Decline</button><button class="btn-ghost" data-open-event="${perfEsc(e.leadId)}">Details</button></div>
-          </div>`).join("")}
-          ${travelToSee.map((e) => `<div class="perf-need">
-            <div>🧳 <b>Travel ${e.travelAck.state === "changed" ? "changed" : "added"}</b> <span class="muted small">· ${perfEsc(e.place)}, ${fmtDate(e.date)}</span></div>
-            <div class="perf-need-btns"><button class="btn-ghost" data-open-event="${perfEsc(e.leadId)}">See it</button></div>
-          </div>`).join("")}
-        </div>` : ""}
+      ${perfNeedsHtml(portal) ? `<div class="section-label">Needs you</div><div class="card" style="margin-bottom:16px; border-color:#C1602B;">${perfNeedsHtml(portal)}</div>` : ""}
       ${(() => {
         const recentN = (notifications || []).filter((n) => n.created_at >= new Date(Date.now() - 30 * 86400000).toISOString());
         const tidyN = (m) => String(m || "").replace(/(\d{4}-\d{2}-\d{2})/g, (d) => fmtDate(d)).replace(/\s*— check My Events\.?/i, ".");
@@ -16960,50 +16933,13 @@ function renderPerformerTabContent() {
       <div class="section-label" style="margin-top:16px;">Calendar</div>
       <div class="card" id="perfCalCard" style="margin-bottom:16px;">${performerCalendarMarkup(all)}</div>
       <div class="section-label">Days I'm not available</div>
-      <div class="card" id="perfUnavailCard" style="margin-bottom:16px;">
-        <p class="muted small" style="margin-top:0;">Mark days you're not available — the team won't book you on them. (Or tap a free date on the calendar.)</p>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <div style="flex:1; min-width:130px;"><label class="muted small">From</label><input type="date" id="unFrom" min="${todayYmd()}" /></div>
-          <div style="flex:1; min-width:130px;"><label class="muted small">To (optional)</label><input type="date" id="unTo" min="${todayYmd()}" /></div>
-        </div>
-        <input type="text" id="unNote" placeholder="Reason (optional) — e.g. family function" maxlength="140" style="margin-top:8px;" />
-        <div style="display:flex; align-items:center; gap:8px; margin-top:8px;"><button class="btn-primary" id="unAddBtn">Mark unavailable</button><span class="muted small" id="unMsg"></span></div>
-        <div id="unList" style="margin-top:10px;"></div>
-      </div>
+      <div class="card" id="perfUnavailCard" style="margin-bottom:16px;">${perfUnavailHtml()}</div>
       <div class="card" id="pushNotifBanner" style="margin-bottom:16px; display:none;"></div>`;
-    // unavailable days: collapse consecutive days with the same reason
-    const groups = [];
-    (performerData.unavailable || []).filter((r) => r.date >= todayYmd()).forEach((r) => {
-      const last = groups[groups.length - 1];
-      const nextDay = last && new Date(new Date(last.to + "T00:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
-      if (last && nextDay === r.date && (last.note || "") === (r.note || "")) { last.to = r.date; last.ids.push(r.id); }
-      else groups.push({ from: r.date, to: r.date, note: r.note, ids: [r.id] });
-    });
-    body.querySelector("#unList").innerHTML = groups.length === 0 ? `<p class="muted small" style="margin:0;">No days marked.</p>` : groups.map((g) => `
-      <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <div><b>${g.from === g.to ? fmtDate(g.from) : `${fmtDate(g.from)} → ${fmtDate(g.to)}`}</b>${g.note ? `<div class="muted small">${perfEsc(g.note)}</div>` : ""}</div>
-        <button class="icon-btn" data-un-remove="${g.ids.join(",")}" title="Remove">${ICON_X}</button>
-      </div>`).join("");
-    body.querySelectorAll("[data-un-remove]").forEach((b) => b.addEventListener("click", async () => {
-      for (const id of b.dataset.unRemove.split(",")) await api(`/api/my/unavailable/${id}`, { method: "DELETE" });
-      reloadPerformer();
-    }));
-    body.querySelector("#unAddBtn").addEventListener("click", async () => {
-      const from = body.querySelector("#unFrom").value, to = body.querySelector("#unTo").value, note = body.querySelector("#unNote").value, msg = body.querySelector("#unMsg");
-      if (!from) { msg.textContent = "Pick the first day."; return; }
-      msg.textContent = "Saving…";
-      try {
-        const r = await api("/api/my/unavailable", { method: "POST", body: JSON.stringify({ from, to: to || from, note }) });
-        if (r.conflicts && r.conflicts.length) alert(`You're already assigned on ${r.conflicts.map(fmtDate).join(", ")}. The team has been told — please also message them.`);
-        reloadPerformer();
-      } catch (e) { msg.textContent = e.message || "Couldn't save"; }
-    });
+    wirePerfUnavail(body.querySelector("#perfUnavailCard"));
     body.querySelector("#homeMoney").addEventListener("click", () => perfGoTab("money"));
-    body.querySelectorAll("[data-quick-respond]").forEach((b) => b.addEventListener("click", () => perfRespond(b.dataset.quickRespond, b.dataset.v)));
+    wirePerfNeeds(body, portal);
     wireCalendarGridPerformer(document.getElementById("perfCalCard"), all);
     if (!performerEmbedded) wirePushNotifBanner(body.querySelector("#pushNotifBanner"));
-    body.querySelectorAll("[data-home-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.homeCheckin, null, () => reloadPerformer())));
-    body.querySelectorAll("[data-rate-open]").forEach((b) => b.addEventListener("click", () => openPerformerRatingModal(toRate[Number(b.dataset.rateOpen)])));
     ["#perfAllUpdates", "#perfMoreUpdates"].forEach((sel) => body.querySelector(sel)?.addEventListener("click", () => { performerTab = "messages"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
     body.querySelectorAll("[data-home-dismiss]").forEach((btn) => btn.addEventListener("click", async () => {
       btn.disabled = true;
@@ -17021,10 +16957,11 @@ function renderPerformerTabContent() {
     return;
   }
 
-  if (performerTab === "events") {
+  if (performerTab === "upcoming" || performerTab === "played") perfEventsView = performerTab === "played" ? "past" : "upcoming";
+  if (performerTab === "events" || performerTab === "upcoming" || performerTab === "played") {
     const list = perfEventsView === "past" ? portal.past : portal.upcoming;
     body.innerHTML = `
-      <div class="perf-seg"><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">${portal.kind === "social" ? "Covered" : "Played"} (${portal.past.length})</button></div>
+      <div class="perf-seg"${performerTab !== "events" ? " hidden" : ""}><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">${portal.kind === "social" ? "Covered" : "Played"} (${portal.past.length})</button></div>
       ${perfEventsView === "past" && portal.myRatings && portal.myRatings.count ? `<div class="section-label" style="margin-top:4px;">⭐ How the team rates you</div>
       <div class="card perf-detail" style="margin-bottom:16px;">${portal.myRatings.shown ? `
         <div style="font-size:17px;"><b>${starsText(portal.myRatings.overall)}</b> <span class="muted small">overall · ${portal.myRatings.count} ratings</span></div>
@@ -17473,103 +17410,328 @@ function wireChatCompose(form, input, onSend) {
   });
 }
 
-// ---------- Artist app → Messages: the same chat as Team Manager → Chat, from the artist's side ----------
-// One chat with Team TOL, plus the group chat of each event they're on (upcoming, and the last few weeks).
-let artistChatView = { thread: null, q: "" };
+// ---------- What needs an artist: answers, check-ins, travel to see, ratings (artist Home and the dashboard's My gigs) ----------
+function perfNeedsHtml(portal) {
+  const pending = portal.upcoming.filter((e) => e.status === "pending");
+  const travelToSee = portal.upcoming.filter((e) => e.status === "accepted" && ["unseen", "changed"].includes(e.travelAck?.state));
+  const checkins = portal.checkinsNow || [];
+  const toRate = portal.ratingsDue || [];
+  return [
+    ...checkins.map((c) => `<div class="perf-need">
+      <div>📸 <b>${c.state === "upcoming" ? "Check in today" : c.state === "overdue" ? "Check-in overdue" : "Check in now"}</b> <span class="muted small">· ${perfEsc(TRAVEL_MODE_LABELS[c.mode] || "Travel")} ${perfEsc(c.from || "")} → ${perfEsc(c.to || "")}</span>
+        <div class="muted small">${c.state === "upcoming" ? `Photo at the station/airport by ${istWhen(c.dueAt)} · opens ${istWhen(c.opensAt)}` : `Photo at the station/airport ${c.state === "overdue" ? "was due" : "due"} by ${istWhen(c.dueAt)}`}</div></div>
+      <div class="perf-need-btns">${c.state === "upcoming" ? "" : `<button class="btn-primary" data-home-checkin="${perfEsc(c.legId)}">📸 Check in</button>`}</div>
+    </div>`),
+    ...pending.map((e) => `<div class="perf-need">
+      <div><b>${perfEsc(e.place)}</b> <span class="muted small">· ${fmtDate(e.date)} · ${perfEsc(e.experience)}</span>${e.fee != null ? `<div class="muted small">Your fee: ${inr(e.fee)}</div>` : ""}</div>
+      <div class="perf-need-btns"><button class="btn-primary" data-quick-respond="${e.assignmentId}" data-v="accepted">Accept</button><button class="btn-ghost" data-quick-respond="${e.assignmentId}" data-v="declined">Decline</button><button class="btn-ghost" data-open-event="${perfEsc(e.leadId)}">Details</button></div>
+    </div>`),
+    ...travelToSee.map((e) => `<div class="perf-need">
+      <div>🧳 <b>Travel ${e.travelAck.state === "changed" ? "changed" : "added"}</b> <span class="muted small">· ${perfEsc(e.place)}, ${fmtDate(e.date)}</span></div>
+      <div class="perf-need-btns"><button class="btn-ghost" data-open-event="${perfEsc(e.leadId)}">See it</button></div>
+    </div>`),
+    // Ratings: one line however many gigs are waiting — each Rate opens the oldest one left.
+    ...(toRate.length ? [`<div class="perf-need">
+      <div>⭐ <b>Rate your team</b> <span class="muted small">· ${toRate.length === 1 ? `${perfEsc(toRate[0].place)}, ${fmtDate(toRate[0].date)}` : `${toRate.length} gigs waiting — next: ${perfEsc(toRate[0].place)}, ${fmtDate(toRate[0].date)}`}</span>
+        <div class="muted small">Anonymous, 30 seconds — it helps us put the right line-ups together.</div></div>
+      <div class="perf-need-btns"><button class="btn-primary" data-rate-open="0">Rate</button></div>
+    </div>`] : []),
+  ].join("");
+}
+function wirePerfNeeds(scope, portal) {
+  scope.querySelectorAll("[data-quick-respond]").forEach((b) => b.addEventListener("click", () => perfRespond(b.dataset.quickRespond, b.dataset.v)));
+  scope.querySelectorAll("[data-home-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.homeCheckin, null, () => reloadPerformer())));
+  scope.querySelectorAll("[data-rate-open]").forEach((b) => b.addEventListener("click", () => openPerformerRatingModal((portal.ratingsDue || [])[Number(b.dataset.rateOpen)])));
+}
+
+// ---------- Days I'm not available (artist Home, and a window from the dashboard) ----------
+function perfUnavailHtml() {
+  return `<p class="muted small" style="margin-top:0;">Mark days you're not available — the team won't book you on them.</p>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div style="flex:1; min-width:130px;"><label class="muted small">From</label><input type="date" id="unFrom" min="${todayYmd()}" /></div>
+      <div style="flex:1; min-width:130px;"><label class="muted small">To (optional)</label><input type="date" id="unTo" min="${todayYmd()}" /></div>
+    </div>
+    <input type="text" id="unNote" placeholder="Reason (optional) — e.g. family function" maxlength="140" style="margin-top:8px;" />
+    <div style="display:flex; align-items:center; gap:8px; margin-top:8px;"><button class="btn-primary" id="unAddBtn">Mark unavailable</button><span class="muted small" id="unMsg"></span></div>
+    <div id="unList" style="margin-top:10px;"></div>`;
+}
+function perfUnavailGroups() {
+  const groups = [];
+  ((performerData && performerData.unavailable) || []).filter((r) => r.date >= todayYmd()).forEach((r) => {
+    const last = groups[groups.length - 1];
+    const nextDay = last && new Date(new Date(last.to + "T00:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
+    if (last && nextDay === r.date && (last.note || "") === (r.note || "")) { last.to = r.date; last.ids.push(r.id); }
+    else groups.push({ from: r.date, to: r.date, note: r.note, ids: [r.id] });
+  });
+  return groups;
+}
+function wirePerfUnavail(scope, after) {
+  const done = after || (() => reloadPerformer());
+  const groups = perfUnavailGroups();
+  scope.querySelector("#unList").innerHTML = groups.length === 0 ? `<p class="muted small" style="margin:0;">No days marked.</p>` : groups.map((g) => `
+    <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <div><b>${g.from === g.to ? fmtDate(g.from) : `${fmtDate(g.from)} → ${fmtDate(g.to)}`}</b>${g.note ? `<div class="muted small">${perfEsc(g.note)}</div>` : ""}</div>
+      <button class="icon-btn" data-un-remove="${g.ids.join(",")}" title="Remove">${ICON_X}</button>
+    </div>`).join("");
+  scope.querySelectorAll("[data-un-remove]").forEach((b) => b.addEventListener("click", async () => {
+    for (const id of b.dataset.unRemove.split(",")) await api(`/api/my/unavailable/${id}`, { method: "DELETE" });
+    done();
+  }));
+  scope.querySelector("#unAddBtn").addEventListener("click", async () => {
+    const from = scope.querySelector("#unFrom").value, to = scope.querySelector("#unTo").value, note = scope.querySelector("#unNote").value, msg = scope.querySelector("#unMsg");
+    if (!from) { msg.textContent = "Pick the first day."; return; }
+    msg.textContent = "Saving…";
+    try {
+      const r = await api("/api/my/unavailable", { method: "POST", body: JSON.stringify({ from, to: to || from, note }) });
+      if (r.conflicts && r.conflicts.length) alert(`You're already assigned on ${r.conflicts.map(fmtDate).join(", ")}. The team has been told — please also message them.`);
+      done();
+    } catch (e) { msg.textContent = e.message || "Couldn't save"; }
+  });
+}
+function openUnavailModal() {
+  const root = document.getElementById("modalRoot");
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal" style="width:520px; max-width:96vw;">
+    <div class="modal-head"><h3>🗓 Days I'm not available</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div id="unBox">${perfUnavailHtml()}</div></div></div>`;
+  const close = () => { root.innerHTML = ""; };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const redraw = async () => {
+    await refreshPerformerData();
+    const box = root.querySelector("#unBox"); if (!box) return;
+    box.innerHTML = perfUnavailHtml(); wirePerfUnavail(box, redraw);
+    const g = document.getElementById("myGigsBox"); if (g) drawMyGigs(g);
+  };
+  wirePerfUnavail(root.querySelector("#unBox"), redraw);
+}
+
+// ---------- Dashboard → 🎤 My gigs: a manager or staff login who also plays ----------
+// Everything that used to sit in My Events → Overview, in one card: what needs you, the next gig, your money and days off.
+async function drawMyGigs(box) {
+  if (!box) return;
+  performerEmbedded = true;
+  if (!performerData) { try { await refreshPerformerData(); } catch (err) { box.innerHTML = ""; return; } }
+  const p = performerData.portal, money = p.money || {};
+  const needs = perfNeedsHtml(p);
+  const next = p.upcoming.find((e) => e.status === "accepted");
+  const nextLeg = next && next.travel.find((l) => !l.departureAt || l.departureAt >= todayYmd());
+  const daysOff = perfUnavailGroups();
+  const recentN = (performerData.notifications || []).filter((n) => n.created_at >= new Date(Date.now() - 14 * 86400000).toISOString());
+  const tidyN = (m) => String(m || "").replace(/(\d{4}-\d{2}-\d{2})/g, (d) => fmtDate(d)).replace(/\s*— check My Events\.?/i, ".");
+  const goNav = (tab) => { currentTab = tab; renderNav(); renderMain(); window.scrollTo(0, 0); };
+  box.innerHTML = `
+    <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;"><span>🎤 My gigs</span><button class="link small" id="mgAll">All my events ›</button></div>
+    <div class="card mg-card" style="margin-bottom:16px;${needs ? " border-color:#C1602B;" : ""}">
+      ${needs ? `<div class="mg-sub">Needs you</div><div class="mg-needs">${needs}</div>` : ""}
+      <div class="mg-grid">
+        ${next ? `<button type="button" class="mg-tile" data-open-event="${perfEsc(next.leadId)}">
+          <span class="mg-k">Next up · ${fmtDate(next.date)}</span>
+          <b>${perfEsc(next.place)}</b>
+          <span class="muted small">${perfEsc(next.experience)}${perfTime(next) ? ` · ${perfEsc(perfTime(next))}` : ""}</span>
+          ${nextLeg ? `<span class="small">🧳 ${perfEsc(TRAVEL_MODE_LABELS[nextLeg.mode] || "Travel")} ${perfEsc(nextLeg.from || "")} → ${perfEsc(nextLeg.to || "")}${nextLeg.tickets.length ? " · 🎫" : ""}</span>` : next.travel.length ? "" : `<span class="muted small">Travel not added yet</span>`}
+        </button>` : `<div class="mg-tile mg-tile-empty"><span class="mg-k">Next up</span><span class="muted small">No confirmed gigs coming up.</span></div>`}
+        <button type="button" class="mg-tile" id="mgMoney">
+          <span class="mg-k">${money.owedNow < 0 ? "Paid to you in advance" : "Owed to you now"}</span>
+          <b class="mono" style="color:${money.owedNow > 0 ? "#A6432B" : "#1C7A80"};">${inr(money.owedNow || 0)}</b>
+          <span class="muted small">Coming up ${inr(money.upcoming || 0)} · this month ${inr(money.receivedThisMonth || 0)}</span>
+        </button>
+        <button type="button" class="mg-tile" id="mgDaysOff">
+          <span class="mg-k">Days I'm not available</span>
+          <b>${daysOff.length ? daysOff.slice(0, 2).map((g) => (g.from === g.to ? fmtDate(g.from) : `${fmtDate(g.from)} → ${fmtDate(g.to)}`)).join(", ") + (daysOff.length > 2 ? ` +${daysOff.length - 2}` : "") : "None marked"}</b>
+          <span class="muted small">Mark or change ›</span>
+        </button>
+      </div>
+      ${recentN.length ? `<div class="mg-sub" style="margin-top:12px;">🔔 Updates</div>${recentN.slice(0, 3).map((n) => `<div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;"><div style="flex:1;">${perfEsc(tidyN(n.message))}<div class="muted small">${fmtDateTime(n.created_at)}</div></div><button class="icon-btn" data-mg-dismiss="${perfEsc(n.id)}" title="Clear" aria-label="Clear">${ICON_X}</button></div>`).join("")}${recentN.length > 3 ? `<div class="muted small" style="margin-top:4px;">+ ${recentN.length - 3} more in the last two weeks</div>` : ""}` : ""}
+    </div>`;
+  wirePerfNeeds(box, p);
+  box.querySelectorAll("[data-open-event]").forEach((x) => x.addEventListener("click", () => openPerformerEvent(x.dataset.openEvent)));
+  box.querySelector("#mgAll").addEventListener("click", () => goNav("myevents"));
+  box.querySelector("#mgMoney").addEventListener("click", () => goNav("myrevenue"));
+  box.querySelector("#mgDaysOff").addEventListener("click", openUnavailModal);
+  box.querySelectorAll("[data-mg-dismiss]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await api(`/api/my/notifications/${b.dataset.mgDismiss}`, { method: "DELETE" }); } catch { b.disabled = false; return; }
+    performerData.notifications = performerData.notifications.filter((n) => n.id !== b.dataset.mgDismiss);
+    drawMyGigs(box);
+  }));
+}
+
+// ---------- Note for Admin: the note, and the back-and-forth under it ----------
+function noteThreadHtml(replies, mineIsAdmin) {
+  if (!replies || !replies.length) return "";
+  return `<div class="tc-msgs an-thread">${chatBubblesHtml(replies, { isEvent: true, isMine: (m) => (mineIsAdmin ? !!m.from_admin : !m.from_admin) })}</div>`;
+}
+function noteComposeHtml(id, placeholder) {
+  return `<form class="tc-compose an-compose" data-an-form="${escH(id)}"><textarea rows="1" placeholder="${escH(placeholder)}" aria-label="Reply"></textarea><button type="submit" class="tc-send" aria-label="Send">➤</button></form>`;
+}
+// Team member's side.
+function wireMyNoteThread(card, replies) {
+  const box = card.querySelector("#adminNoteThread"); if (!box) return;
+  const draw = (reps) => {
+    box.innerHTML = reps && reps.length ? noteThreadHtml(reps, false) + noteComposeHtml("me", "Reply to Admin…") : `<div class="muted small" style="margin-top:6px;">Admin's replies show here.</div>`;
+    const area = box.querySelector(".an-thread"); if (area) area.scrollTop = area.scrollHeight;
+    const form = box.querySelector("[data-an-form]");
+    if (form) wireChatCompose(form, form.querySelector("textarea"), async (body) => {
+      const r = await api("/api/my/admin-note/replies", { method: "POST", body: JSON.stringify({ body }) });
+      draw(r.replies);
+    });
+  };
+  draw(replies);
+}
+// Admin's side: reply under each note.
+function wireTeamNotes(card, notes) {
+  card.querySelectorAll("[data-note-user]").forEach((el) => {
+    const n = notes.find((x) => x.userId === el.dataset.noteUser); if (!n) return;
+    const draw = (reps) => {
+      el.innerHTML = noteThreadHtml(reps, true) + noteComposeHtml(n.userId, `Reply to ${String(n.name).split(" ")[0]}…`);
+      const area = el.querySelector(".an-thread"); if (area) area.scrollTop = area.scrollHeight;
+      const form = el.querySelector("[data-an-form]");
+      wireChatCompose(form, form.querySelector("textarea"), async (body) => {
+        const r = await api(`/api/admin/team-notes/${encodeURIComponent(n.userId)}/reply`, { method: "POST", body: JSON.stringify({ body }) });
+        n.replies = r.replies; draw(r.replies);
+      });
+    };
+    draw(n.replies || []);
+  });
+}
+
+// ---------- Chats for every team login: the same chat as Team Manager → Chat, from their side ----------
+// Team TOL (their chat with Prakriti & Ashwin), a direct chat with any teammate who has a CRM login, and the group
+// chat of each event they're on. Used by the Chats page (non-admin logins) and the artist app's Messages tab.
+let artistChatView = { thread: null, q: "", filter: "all" };
 let artistChatTimer = null;
 async function drawArtistChat(box) {
   if (artistChatTimer) { clearInterval(artistChatTimer); artistChatTimer = null; }
-  if (!box || !performerData) return;
-  const portal = performerData.portal, money = portal.money || {}, me = portal.name || "";
-  const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
-  const evs = [...portal.upcoming.filter((e) => e.status === "accepted"), ...portal.past.filter((e) => String(e.date || "") >= since && e.status === "accepted")];
-  const threads = [
-    { id: "dm", type: "dm", title: "Team TOL", sub: "Prakriti & Ashwin", url: "/api/my/messages", send: "/api/messages/general", mine: (m) => !m.from_admin },
-    ...evs.map((e) => ({ id: "ev:" + e.leadId, type: "event", leadId: e.leadId, title: e.place || "Event", sub: `${fmtDate(e.date)}${e.experience ? " · " + e.experience : ""}`,
-      url: `/api/my/events/${encodeURIComponent(e.leadId)}/messages`, mine: (m) => !m.from_admin && m.author_name === me })),
-  ];
-  threads.forEach((t) => { t.send = t.send || t.url; t.msgs = null; });
+  if (!box) return;
+  let data;
+  try { data = await api("/api/my/chat"); } catch (err) { box.innerHTML = `<div class="card"><p class="muted">Couldn't load chats: ${escH(err.message)}</p></div>`; return; }
+  let threads = data.threads || [], people = data.people || [], me = data.me || "";
+  const money = (performerData && performerData.portal && performerData.portal.money) || {};
+  const myEventIds = new Set(performerData && performerData.portal ? perfAllEvents().map((e) => e.leadId) : []);
+  const subOf = (t) => (t.type === "event" ? [t.date ? fmtDate(t.date) : "", t.eventType ? packageName(t.eventType) : ""].filter(Boolean).join(" · ") : t.sub || "");
+  const urlOf = (t) => (t.type === "team" ? "/api/my/messages" : t.type === "pm" ? `/api/my/dm/${encodeURIComponent(t.key)}` : `/api/my/events/${encodeURIComponent(t.key)}/messages`);
+  const sendUrl = (t) => (t.type === "team" ? "/api/messages/general" : urlOf(t));
+  const mineOf = (t) => (t.type === "team" ? (m) => !m.from_admin : t.type === "pm" ? (m) => !!m.mine : (m) => !m.from_admin && m.author_name === me);
+  const threadOf = (id) => threads.find((t) => t.id === id) || (() => {
+    if (!String(id).startsWith("pm:")) return null;
+    const p = people.find((x) => x.id === id.slice(3)); if (!p) return null;
+    const t = { id, type: "pm", key: p.id, title: p.name, sub: p.sub, last: null, unread: 0 }; threads.push(t); return t;
+  })();
   const v = artistChatView;
-  if (v.thread && !threads.some((t) => t.id === v.thread)) v.thread = null;
+  if (v.thread && !threadOf(v.thread)) v.thread = null;
   box.innerHTML = `
     <div class="tc-wrap tc-artist${v.thread ? " tc-open" : ""}">
       <aside class="tc-side">
-        <div class="tc-side-head"><b>Chats</b></div>
-        <div class="tc-search"><input type="search" id="acQ" placeholder="Search chats" autocomplete="off" value="${escH(v.q)}" /></div>
-        <div class="tc-list" id="acList"><div class="tc-empty-list">Loading…</div></div>
+        <div class="tc-side-head"><b>Chats</b>${people.length ? `<button type="button" class="tc-new" id="acNew" title="New message">✏️ <span>New</span></button>` : ""}</div>
+        <div class="tc-search"><input type="search" id="acQ" placeholder="Search people or events" autocomplete="off" value="${escH(v.q)}" /></div>
+        <div class="tc-filters" role="tablist">${[["all", "All"], ["unread", "Unread"], ["pm", "People"], ["event", "Events"]].map(([k, l]) => `<button type="button" data-acf="${k}" class="${v.filter === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="tc-people" id="acPeople" hidden></div>
+        <div class="tc-list" id="acList"></div>
       </aside>
       <section class="tc-main" id="acMain"></section>
     </div>`;
   const wrap = box.querySelector(".tc-wrap"), listEl = box.querySelector("#acList"), mainEl = box.querySelector("#acMain");
-  const lastOf = (t) => (t.msgs && t.msgs.length ? t.msgs[t.msgs.length - 1] : null);
+  const at = (t) => String((t.last && t.last.at) || "");
   const drawList = () => {
     const q = v.q.trim().toLowerCase();
-    const shown = threads.filter((t) => !q || `${t.title} ${t.sub}`.toLowerCase().includes(q))
-      .sort((a, b) => (a.type === "dm" ? -1 : b.type === "dm" ? 1 : String((lastOf(b) || {}).created_at || "").localeCompare(String((lastOf(a) || {}).created_at || ""))));
-    listEl.innerHTML = shown.map((t) => { const last = lastOf(t); return `
-      <button type="button" class="tc-item${t.id === v.thread ? " on" : ""}" data-thread="${escH(t.id)}">
+    const shown = threads.filter((t) => (v.filter === "all" || (v.filter === "unread" ? t.unread > 0 : v.filter === "pm" ? t.type === "pm" || t.type === "team" : t.type === v.filter))
+      && (!q || `${t.title} ${subOf(t)}`.toLowerCase().includes(q)))
+      .sort((a, b) => (a.type === "team" ? -1 : b.type === "team" ? 1 : at(b).localeCompare(at(a)) || String(a.date || "").localeCompare(String(b.date || ""))));
+    listEl.innerHTML = shown.map((t) => `
+      <button type="button" class="tc-item${t.id === v.thread ? " on" : ""}${t.unread ? " unread" : ""}" data-thread="${escH(t.id)}">
         ${tcAvatar(t.title, t.type === "event")}
         <span class="tc-item-main">
-          <span class="tc-item-top"><b>${escH(t.title)}</b><span class="tc-time">${escH(tcWhen(last && last.created_at))}</span></span>
-          <span class="tc-item-sub">${t.type === "event" ? `<span class="tc-tag">Event</span>` : ""}${escH(t.sub || "")}</span>
-          <span class="tc-item-last"><span>${last ? `${t.mine(last) ? "You: " : t.type === "event" ? `${escH(String(last.author_name || "").split(" ")[0])}: ` : ""}${escH(String(last.body || "").replace(/\s+/g, " ").slice(0, 90))}` : t.msgs ? (t.type === "event" ? "No messages yet" : "Say hello 👋") : ""}</span></span>
+          <span class="tc-item-top"><b>${escH(t.title)}</b><span class="tc-time">${escH(tcWhen(t.last && t.last.at))}</span></span>
+          <span class="tc-item-sub">${t.type === "event" ? `<span class="tc-tag">Event</span>` : ""}${escH(subOf(t))}</span>
+          <span class="tc-item-last"><span>${t.last ? `${t.last.mine ? "You: " : t.type === "event" ? `${escH(String(t.last.by || "").split(" ")[0])}: ` : ""}${escH(String(t.last.body || "").replace(/\s+/g, " ").slice(0, 90))}` : t.type === "event" ? "No messages yet" : "Say hello 👋"}</span>${t.unread ? `<span class="tc-badge">${t.unread}</span>` : ""}</span>
         </span>
-      </button>`; }).join("") || `<div class="tc-empty-list">Nothing matches.</div>`;
-    listEl.querySelectorAll("[data-thread]").forEach((b) => b.addEventListener("click", () => { v.thread = b.dataset.thread; drawList(); drawMain(); }));
+      </button>`).join("") || `<div class="tc-empty-list">${threads.length ? "Nothing here." : "No chats yet."}</div>`;
+    listEl.querySelectorAll("[data-thread]").forEach((b) => b.addEventListener("click", () => openThread(b.dataset.thread)));
   };
+  let msgs = [];
   const drawMsgs = (t, stick) => {
-    const area = mainEl.querySelector("#acMsgs"); if (!area || !t.msgs) return;
+    const area = mainEl.querySelector("#acMsgs"); if (!area) return;
     const near = area.scrollHeight - area.scrollTop - area.clientHeight < 80;
-    area.innerHTML = chatBubblesHtml(t.msgs, { isEvent: t.type === "event", isMine: t.mine })
-      || `<div class="tc-empty-thread">${t.type === "event" ? "No messages in this event chat yet." : "No messages with Team TOL yet. Say hello 👋"}</div>`;
+    area.innerHTML = chatBubblesHtml(msgs, { isEvent: t.type === "event", isMine: mineOf(t) })
+      || `<div class="tc-empty-thread">${t.type === "event" ? "No messages in this event chat yet." : `No messages with ${escH(t.type === "team" ? "Team TOL" : t.title.split(" ")[0])} yet. Say hello 👋`}</div>`;
     if (stick || near) area.scrollTop = area.scrollHeight;
   };
+  const markRead = (t) => {
+    if (t.unread) { t.unread = 0; drawList(); }
+    api("/api/my/chat/read", { method: "POST", body: JSON.stringify({ thread: t.id }) }).catch(() => {});
+  };
   const load = async (t) => {
-    try { const got = await api(t.url); const changed = !t.msgs || got.length !== t.msgs.length; t.msgs = got; return changed; }
-    catch { if (!t.msgs) t.msgs = []; return false; }
+    try { const got = await api(urlOf(t)); if (v.thread !== t.id) return false; const changed = got.length !== msgs.length || (got.length && msgs.length && got[got.length - 1].id !== msgs[msgs.length - 1].id); msgs = got; return changed; }
+    catch { return false; }
   };
   const drawMain = () => {
-    const t = threads.find((x) => x.id === v.thread);
+    const t = v.thread && threadOf(v.thread);
     wrap.classList.toggle("tc-open", !!t);
-    if (artistChatTimer) { clearInterval(artistChatTimer); artistChatTimer = null; }
-    if (!t) { mainEl.innerHTML = `<div class="tc-blank"><div class="tc-blank-icon">💬</div><b>Your chats</b><p class="muted small">Talk to Team TOL, or open an event's group chat to talk to everyone on that event.</p></div>`; return; }
+    if (!t) { mainEl.innerHTML = `<div class="tc-blank"><div class="tc-blank-icon">💬</div><b>Your chats</b><p class="muted small">Talk to Team TOL, message anyone in the team with ✏️ New, or open an event's group chat to talk to everyone on that event.</p></div>`; return; }
+    const canOpenEvent = t.type === "event" && (myEventIds.has(t.key) || (typeof LEADS !== "undefined" && LEADS.some((l) => l.id === t.key) && CURRENT_USER && CURRENT_USER.accessLevel !== "performer"));
     mainEl.innerHTML = `
       <header class="tc-head">
         <button type="button" class="tc-back" id="acBack" aria-label="Back to chats">‹</button>
         ${tcAvatar(t.title, t.type === "event")}
-        <span class="tc-head-main"><b>${escH(t.title)}</b><span class="muted small">${t.type === "event" ? `Event group chat · ${escH(t.sub)}` : "Direct message"}</span></span>
+        <span class="tc-head-main"><b>${escH(t.title)}</b><span class="muted small">${t.type === "event" ? `Event group chat · ${escH(subOf(t))}` : t.type === "team" ? "Prakriti & Ashwin" : escH(t.sub || "Direct message")}</span></span>
         <span class="tc-head-acts">
-          ${t.type === "dm" && money.ledger ? `<button type="button" class="tc-act" id="acLedger" title="Ledger">📒 <span>Ledger</span></button>` : ""}
-          ${t.type === "event" ? `<button type="button" class="tc-act" id="acEvent" title="Open event">📂 <span>Event</span></button>` : ""}
+          ${t.type === "team" && money.ledger ? `<button type="button" class="tc-act" id="acLedger" title="Ledger">📒 <span>Ledger</span></button>` : ""}
+          ${canOpenEvent ? `<button type="button" class="tc-act" id="acEvent" title="Open event">📂 <span>Event</span></button>` : ""}
         </span>
       </header>
       <div class="tc-msgs" id="acMsgs"><div class="tc-empty-thread">Loading…</div></div>
       <form class="tc-compose" id="acForm">
-        <textarea id="acInput" rows="1" placeholder="${t.type === "event" ? "Message everyone on this event…" : "Message Team TOL…"}" aria-label="Message"></textarea>
+        <textarea id="acInput" rows="1" placeholder="${t.type === "event" ? "Message everyone on this event…" : t.type === "team" ? "Message Team TOL…" : `Message ${escH(t.title.split(" ")[0])}…`}" aria-label="Message"></textarea>
         <button type="submit" class="tc-send" aria-label="Send">➤</button>
       </form>
       <div class="tc-hint muted small">Enter to send · Shift+Enter for a new line</div>`;
     mainEl.querySelector("#acBack").addEventListener("click", () => { v.thread = null; drawMain(); drawList(); });
     mainEl.querySelector("#acLedger")?.addEventListener("click", () => openLedgerModal({ name: "Your ledger", today: money.today || todayYmd(), entries: money.ledger }, { mine: true }));
-    mainEl.querySelector("#acEvent")?.addEventListener("click", () => openPerformerEvent(t.leadId));
+    mainEl.querySelector("#acEvent")?.addEventListener("click", () => (myEventIds.has(t.key) ? openPerformerEvent(t.key) : openEvent(t.key)));
     const input = mainEl.querySelector("#acInput");
     wireChatCompose(mainEl.querySelector("#acForm"), input, async (body) => {
-      await api(t.send, { method: "POST", body: JSON.stringify({ body }) });
-      await load(t); drawMsgs(t, true); drawList();
+      const sent = await api(sendUrl(t), { method: "POST", body: JSON.stringify({ body }) });
+      await load(t); drawMsgs(t, true);
+      t.last = { body, at: (sent && sent.created_at) || new Date().toISOString(), mine: true, by: me };
+      drawList();
     });
-    drawMsgs(t, true);
-    load(t).then(() => { if (v.thread === t.id) drawMsgs(t, true); drawList(); });
-    artistChatTimer = setInterval(async () => {
-      if (!document.body.contains(mainEl) || v.thread !== t.id) { clearInterval(artistChatTimer); artistChatTimer = null; return; }
-      if (await load(t)) { drawMsgs(t); drawList(); }
-    }, 8000);
+    msgs = [];
+    load(t).then(() => { if (v.thread === t.id) drawMsgs(t, true); });
+    markRead(t);
     if (window.matchMedia("(min-width: 861px)").matches) input.focus();
   };
+  const openThread = (id) => { v.thread = id; drawList(); drawMain(); };
+  const peopleEl = box.querySelector("#acPeople");
+  box.querySelector("#acNew")?.addEventListener("click", () => {
+    if (!peopleEl.hidden) { peopleEl.hidden = true; return; }
+    const draw = (q) => {
+      const s = String(q || "").trim().toLowerCase();
+      const list = people.filter((p) => !s || `${p.name} ${p.sub}`.toLowerCase().includes(s)).slice(0, 40);
+      peopleEl.innerHTML = `<input type="search" id="acPeopleQ" placeholder="Who do you want to message?" autocomplete="off" value="${escH(q || "")}" />${list.map((p) => `<button type="button" class="tc-person" data-pid="${escH(p.id)}">${tcAvatar(p.name)}<span><b>${escH(p.name)}</b><span class="muted small">${escH(p.sub || "")}</span></span></button>`).join("") || `<div class="muted small" style="padding:8px;">No one by that name.</div>`}`;
+      const qi = peopleEl.querySelector("#acPeopleQ");
+      qi.addEventListener("input", () => { const pos = qi.selectionStart; draw(qi.value); const n = peopleEl.querySelector("#acPeopleQ"); n.focus(); n.setSelectionRange(pos, pos); });
+      peopleEl.querySelectorAll("[data-pid]").forEach((b) => b.addEventListener("click", () => { peopleEl.hidden = true; openThread("pm:" + b.dataset.pid); }));
+    };
+    draw(""); peopleEl.hidden = false; peopleEl.querySelector("#acPeopleQ").focus();
+  });
   box.querySelector("#acQ").addEventListener("input", (e) => { v.q = e.target.value; drawList(); });
-  drawMain();
-  drawList();
-  await Promise.all(threads.map(load));
-  if (document.body.contains(listEl)) { drawList(); const t = threads.find((x) => x.id === v.thread); if (t) drawMsgs(t, true); }
+  box.querySelectorAll("[data-acf]").forEach((b) => b.addEventListener("click", () => {
+    v.filter = b.dataset.acf; box.querySelectorAll("[data-acf]").forEach((x) => x.classList.toggle("on", x === b)); drawList();
+  }));
+  drawList(); drawMain();
+  // Live: the open chat every 6 s, the list every 18 s, only while this screen is showing.
+  let tick = 0;
+  artistChatTimer = setInterval(async () => {
+    if (!document.body.contains(box)) { clearInterval(artistChatTimer); artistChatTimer = null; return; }
+    if (document.hidden) return;
+    tick++;
+    const t = v.thread && threadOf(v.thread);
+    if (t && (await load(t))) { drawMsgs(t); markRead(t); }
+    if (tick % 3 === 0) {
+      try { const fresh = await api("/api/my/chat"); threads = fresh.threads || threads; people = fresh.people || people; const o = v.thread && threads.find((x) => x.id === v.thread); if (o && o.unread) markRead(o); drawList(); }
+      catch { /* try again next time */ }
+    }
+  }, 6000);
 }
 
 // One event's group chat in a window (from the event, or Chats): the same bubbles and compose box as Team Manager → Chat.
