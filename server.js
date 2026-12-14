@@ -3167,6 +3167,23 @@ app.get("/api/public/assignment/:token", async (req, res) => {
 });
 
 // Once a gig is accepted the artist can't decline it with the same link — backing out goes through Team TOL (or "Request to cancel" when logged in).
+// A note an artist leaves on their accept/decline link is a message to us: it goes into their chat in
+// Team Manager → Chat (with the event's place, never the client) and on the Dashboard with a Reply button.
+async function assignmentNoteToChat(a, note, status) {
+  const text = String(note || "").trim();
+  if (!text || !a || !a.team_id) return;
+  try {
+    const lead = (await pool.query("SELECT name, date, venue, city FROM leads WHERE id = $1", [a.lead_id])).rows[0];
+    const member = (await pool.query("SELECT name FROM team WHERE id = $1", [a.team_id])).rows[0];
+    const when = lead && lead.date ? new Date(lead.date + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
+    const now = new Date().toISOString();
+    const head = `📝 ${status ? (status === "accepted" ? "Accepted" : "Declined") + " · " : ""}${placeOf(lead)}${when ? `, ${when}` : ""}`;
+    await pool.query("INSERT INTO team_messages (id, team_id, user_id, from_admin, author_name, body, created_at) VALUES ($1,$2,NULL,false,$3,$4,$5)",
+      [uuid(), a.team_id, member ? member.name : "Artist", `${head}\n${text}`, now]);
+    await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+      [uuid(), `💬 ${escHtml(member ? member.name : "An artist")} left a note on ${escHtml(lead ? lead.name : "an event")}${when ? ` (${when})` : ""}: "${escHtml(text)}" · Reply in Team Manager → Chat.`, now]);
+  } catch (err) { console.error("Artist note to chat failed (not fatal):", err.message); }
+}
 const ALREADY_ACCEPTED_MSG = "You've already accepted this gig. To make a change, please contact Team Together, Out Loud directly.";
 app.post("/api/public/assignment/:token/respond", async (req, res) => {
   const { status, note } = req.body;
@@ -3191,6 +3208,7 @@ app.post("/api/public/assignment/:token/respond", async (req, res) => {
     status, new Date().toISOString(), note !== undefined ? (note || null) : a.note, a.id,
   ]);
   if (status === "declined") await dropDeclinedFee(a.lead_id, a.team_id);
+  if (note !== undefined && String(note || "").trim() && String(note).trim() !== String(a.note || "").trim()) await assignmentNoteToChat(a, note, status);
   const lead = (await pool.query("SELECT name, date FROM leads WHERE id = $1", [a.lead_id])).rows[0];
   const member = (await pool.query("SELECT name FROM team WHERE id = $1", [a.team_id])).rows[0];
   if (lead) {
@@ -3223,6 +3241,7 @@ app.post("/api/public/assignment/:token/note", async (req, res) => {
   }
   await pool.query("UPDATE event_assignments SET note = $1 WHERE id = $2", [(note || "").trim() || null, a.id]);
   res.json({ note: (note || "").trim() || null });
+  if (String(note || "").trim() && String(note).trim() !== String(a.note || "").trim()) await assignmentNoteToChat(a, note, null);
 });
 
 // ---------- Client feedback (no-login form linked from the thank-you message) ----------

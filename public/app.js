@@ -6893,7 +6893,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             if (teamListMemo.leadId !== leadId) teamListMemo = { leadId, open: false, search: "" };
             const startExpanded = assignedCount === 0 || !!autoCheckTeamId || teamListMemo.open;
             // Who is actually playing: anyone who declined is left out (they're still in the Team members list below).
-            const lineupTeam = TEAM.filter((m) => byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ id: m.id, name: m.name, role: m.role, phone: m.phone, status: byTeamId[m.id].status, token: byTeamId[m.id].confirm_token, guest: false }));
+            const lineupTeam = TEAM.filter((m) => byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ id: m.id, name: m.name, role: m.role, phone: m.phone, status: byTeamId[m.id].status, token: byTeamId[m.id].confirm_token, note: byTeamId[m.id].note, guest: false }));
             // A quick WhatsApp nudge for anyone who hasn't answered yet: their own accept/decline link, the place only (never the client).
             const remindUrl = (x) => {
               let d = String(x.phone || "").replace(/\D/g, "");
@@ -6910,7 +6910,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             <div class="card" style="margin:16px 0 8px; padding:12px 14px; border-color:#B5541C;">
               <div style="font-weight:700;">\ud83c\udfa4 Lineup for this event \u2014 ${lineupAll.length} ${lineupAll.length === 1 ? "person" : "people"}${lineupGuests.length ? ` <span class="muted small" style="font-weight:400;">(${lineupTeam.length} team + ${lineupGuests.length} guest)</span>` : ""}</div>
               ${lineupAll.length === 0 ? `<div class="muted small">Nobody added yet.</div>` : lineupAll.map((x) => { const c = chip[x.status] || chip.pending; return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; padding:4px 0; border-top:1px solid #F1E9DA;">
-                <span><b>${String(x.name).replace(/</g, "&lt;")}</b>${x.role ? ` <span class="muted small">\u00b7 ${String(x.role).replace(/</g, "&lt;")}</span>` : ""}${x.guest ? ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Guest</span>` : ""}</span>
+                <span><b>${String(x.name).replace(/</g, "&lt;")}</b>${x.role ? ` <span class="muted small">\u00b7 ${String(x.role).replace(/</g, "&lt;")}</span>` : ""}${x.guest ? ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Guest</span>` : ""}${x.note ? `<br><span class="small" style="color:#5E4E42;">📝 “${escH(x.note)}” <a href="#" class="lineup-note-chat" data-team-id="${escH(x.id)}" style="color:var(--peacock);">Reply</a></span>` : ""}</span>
                 <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">${x.status === "pending" && remindUrl(x) ? `<button type="button" class="btn-ghost lineup-remind" data-url="${escH(remindUrl(x))}" title="Send ${escH(String(x.name).split(" ")[0])} a WhatsApp reminder to accept" style="padding:2px 9px; font-size:12px; min-height:0;">🔔 Remind</button>` : ""}<span class="small" style="background:${c[0]}; color:${c[1]}; border-radius:10px; padding:1px 9px; white-space:nowrap;">${c[2]}</span></span></div>`; }).join("")}
             </div>`;
             const travelCard = assignments.length || travelLegsAll.some((l) => l.lead_id === leadId) ? `
@@ -7356,6 +7356,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       }
     });
   });
+  root.querySelectorAll(".lineup-note-chat").forEach((ln) => ln.addEventListener("click", (e) => { e.preventDefault(); root.innerHTML = ""; teamPayView.tab = "chat"; teamChatView.thread = "dm:" + ln.dataset.teamId; openTeamPayFor(null); }));
   root.querySelectorAll(".lineup-remind").forEach((btn) => btn.addEventListener("click", () => goWhatsApp(btn.dataset.url)));
   root.querySelectorAll(".manager-wa-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

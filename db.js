@@ -1693,6 +1693,20 @@ Warmly,
     await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('team_chat_v1', $1, $2) ON CONFLICT (key) DO NOTHING", [String(moved), new Date().toISOString()]);
   }
 
+  // One-time: notes artists left on their accept/decline links (until now only "left a note") go into their chats.
+  if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'assignment_notes_chat_v1'")).rows.length) {
+    const r = await pool.query(`INSERT INTO team_messages (id, team_id, user_id, from_admin, author_name, body, created_at)
+      SELECT 'an_' || ea.id, ea.team_id, NULL, false, t.name,
+        '📝 ' || CASE ea.status WHEN 'accepted' THEN 'Accepted · ' WHEN 'declined' THEN 'Declined · ' ELSE '' END
+          || COALESCE(NULLIF(CONCAT_WS(', ', NULLIF(TRIM(l.venue), ''), NULLIF(TRIM(l.city), '')), ''), 'your event') || COALESCE(', ' || CASE WHEN l.date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN to_char(l.date::date, 'FMDD Mon') END, '') || E'\n' || TRIM(ea.note),
+        COALESCE(ea.responded_at, ea.created_at, $1)
+      FROM event_assignments ea JOIN team t ON t.id = ea.team_id JOIN leads l ON l.id = ea.lead_id
+      WHERE ea.note IS NOT NULL AND TRIM(ea.note) <> ''
+      ON CONFLICT (id) DO NOTHING`, [new Date().toISOString()]);
+    if (r.rowCount) console.log(`Team chat: ${r.rowCount} accept/decline note(s) moved into chats`);
+    await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('assignment_notes_chat_v1', $1, $2) ON CONFLICT (key) DO NOTHING", [String(r.rowCount), new Date().toISOString()]);
+  }
+
   // One-time: a Combo (Bhajan Jamming & Musical Pheras) is two shows for the artists. Unpaid fees still at one show's
   // rate (the rate in force on the date, local or outstation) become two shows. Anything paid or already changed is left.
   if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'combo_two_shows_v1'")).rows.length) {
