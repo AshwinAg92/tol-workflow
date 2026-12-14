@@ -12009,7 +12009,7 @@ async function renderDashboard(main) {
     </div>
     <div id="gcalSyncNote" class="small" style="display:none; margin:-6px 0 12px; padding:8px 12px; border-radius:8px;"></div>
     ${travelDeskSummary && travelDeskSummary.needsAction > 0 ? `<div class="card" id="travelDeskCard" style="margin-bottom:16px; cursor:pointer; border-color:#C1602B; display:flex; justify-content:space-between; align-items:center; gap:10px;"><div><b>✈ ${travelDeskSummary.needsAction} event${travelDeskSummary.needsAction > 1 ? "s" : ""} need travel action</b><div class="muted small">${escH(travelDeskSummary.events.filter((e) => !e.done).slice(0, 2).map((e) => `${e.name}: ${e.next}`).join(" · "))}</div></div><span class="btn-ghost" style="font-size:12px; padding:3px 10px;">Open Travel Desk →</span></div>` : ""}
-    ${CURRENT_USER?.isPerformer && CURRENT_USER.accessLevel !== "performer" && CURRENT_USER.teamId ? `<div id="myGigsBox"></div>` : ""}
+    ${CURRENT_USER?.isPerformer && !["performer", "admin"].includes(CURRENT_USER.accessLevel) && CURRENT_USER.teamId ? `<div id="myGigsBox"></div>` : ""}
     <div class="card" id="dashCalCard" style="margin-bottom:16px;">
       <div class="section-label">Calendar</div>
       ${calendarGridMarkup()}
