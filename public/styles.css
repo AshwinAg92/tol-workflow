@@ -941,3 +941,22 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .exp-table tbody tr:hover { background:#FBF7F0; }
 .exp-table tfoot td { border-top:2px solid #E6DDCB; padding:9px 8px; }
 @media (max-width:860px) { .exp-filters { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+
+/* Accounts → Revenue (profit & loss) */
+.pnl-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:14px; margin-bottom:14px; }
+@media (max-width: 1200px) { .pnl-grid { grid-template-columns:1fr; } }
+.pnl-table td:first-child { white-space:nowrap; }
+.pnl-table td.mono, .pnl-table td .mono { white-space:nowrap; }
+.pnl-head { font-weight:700; font-size:13px; margin:12px 0 4px; color:#3A2E22; }
+.pnl-line { display:flex; justify-content:space-between; gap:10px; padding:4px 0 4px 12px; font-size:14px; }
+.pnl-total { border-top:1px solid #EEE7DA; padding-left:0; font-weight:600; }
+.pnl-key { background:#FBF5EA; border-radius:8px; padding:8px 10px; margin-top:8px; font-weight:700; }
+.pnl-net { background:#E8F3F2; font-size:15.5px; }
+.pnl-table { width:100%; border-collapse:collapse; font-size:13.5px; }
+.pnl-table th { text-align:left; font-weight:600; color:#8A7A66; font-size:12px; padding:6px 6px; border-bottom:1px solid #EEE7DA; }
+.pnl-table td { padding:7px 6px; border-bottom:1px solid #F3EDE2; vertical-align:top; }
+.pnl-table tfoot td { font-weight:700; border-bottom:none; border-top:2px solid #E6DDCB; }
+.pnl-table tbody tr:hover { background:#FBF7F0; }
+.pnl-barcol { width:22%; }
+.pnl-bar { height:10px; border-radius:0 4px 4px 0; margin-top:4px; min-width:2px; }
+@media (max-width: 600px) { .pnl-barcol { display:none; } .pnl-table { font-size:12.5px; } }

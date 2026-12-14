@@ -4700,7 +4700,7 @@ app.get("/api/calendar", requireAuth, async (req, res) => {
 // What each event really costs us. A cost the client pays back (billed from the expense, an artist's claim, or a shared
 // fare) is theirs, not ours; a reimbursement withheld for a check-in isn't owed at all. Committed costs count whether or
 // not they've been paid yet; claims not approved don't count until they are.
-const NET_COST_SQL = `SELECT e.id, e.lead_id, e.team_id, e.category, e.head, e.notes, e.amount::int AS gross,
+const NET_COST_SQL = `SELECT e.id, e.lead_id, e.team_id, e.category, e.head, e.notes, e.exp_type, e.amount::int AS gross,
     GREATEST(0, e.amount - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.type = 'client_reimbursement' AND p.expense_id = e.id), 0)
       - CASE WHEN e.shared_cost_id IS NULL THEN 0 ELSE COALESCE((SELECT SUM(p.amount) FROM payments p JOIN shared_travel_costs s ON s.id = p.shared_cost_id
           WHERE p.type = 'client_reimbursement' AND p.shared_cost_id = e.shared_cost_id AND (p.lead_id = e.lead_id OR s.paid_by = e.lead_id)), 0) END)::int AS net
@@ -4738,6 +4738,38 @@ app.post("/api/leads/:id/chased", requireAuth, requireSection("accounts"), async
   logActivity(req, `Payment follow-up with ${lead.name}`, lead.id);
   res.json({ ok: true, at });
 });
+// Profit & loss (Accounts → Revenue). Every confirmed/completed booking with its fee and its costs by kind (net of
+// whatever the client pays back), every cost not tied to an event (salaries, general spends, claims), and every client
+// receipt. The page picks the period itself; revenue and event costs count on the event date.
+app.get("/api/accounts/pnl", requireAuth, requireSection("accounts"), async (req, res) => {
+  const leads = (await pool.query(`SELECT id, name, date, city, event_type, stage, combo_group_id, is_combo_primary, final_amount, quote_amount
+    FROM leads WHERE stage IN ('Confirmed', 'Completed')`)).rows;
+  const mainOf = {};
+  leads.filter((l) => l.combo_group_id && l.is_combo_primary).forEach((l) => { mainOf[l.combo_group_id] = l.id; });
+  const costs = await netCosts(leads.map((l) => l.id));
+  const byLead = {};
+  for (const c of costs) {
+    const net = Number(c.net); if (!net) continue;
+    const kind = c.category === "artist_fee" ? "artists" : c.category === "reimbursement" ? (/^Bonus/.test(c.head || "") ? "bonuses" : "claims")
+      : c.category === "salary" ? "salaries" : (c.exp_type || guessExpType(`${c.head || ""} ${c.notes || ""}`));
+    const owner = (() => { const l = leads.find((x) => x.id === c.lead_id); return l && l.combo_group_id && mainOf[l.combo_group_id] ? mainOf[l.combo_group_id] : c.lead_id; })();
+    (byLead[owner] = byLead[owner] || {})[kind] = (byLead[owner][kind] || 0) + net;
+  }
+  const events = leads.filter((l) => !l.combo_group_id || l.is_combo_primary || !mainOf[l.combo_group_id]).map((l) => ({
+    id: l.id, name: l.name, date: l.date, city: l.city, eventType: l.event_type, stage: l.stage,
+    revenue: Number(l.final_amount || l.quote_amount || 0), costs: byLead[l.id] || {},
+  }));
+  const overheads = (await pool.query(`SELECT id, head, notes, category, exp_type, amount::int AS amount, paid,
+      CASE WHEN category = 'salary' THEN LEFT(created_at, 10) ELSE COALESCE(payment_date, LEFT(created_at, 10)) END AS date
+    FROM expenses WHERE lead_id IS NULL AND approved = 1 AND withheld_by IS NULL AND denied_at IS NULL`)).rows.map((e) => ({
+    id: e.id, date: e.date, amount: Number(e.amount), what: e.head, paid: !!e.paid,
+    kind: e.category === "salary" ? "salaries" : e.category === "reimbursement" ? (/^Bonus/.test(e.head || "") ? "bonuses" : "claims") : (e.exp_type || guessExpType(`${e.head || ""} ${e.notes || ""}`)),
+  }));
+  const receipts = (await pool.query(`SELECT payment_date AS date, amount::int AS amount, type FROM payments WHERE status = 'received'`)).rows
+    .map((r) => ({ date: r.date, amount: Number(r.amount), kind: r.type === "client_reimbursement" ? "reimbursement" : "fee" }));
+  res.json({ today: todayIST(), events, overheads, receipts });
+});
+
 app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, res) => {
   const rows = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed')")).rows;
   // Fee payments only — see the matching comment in /api/leads. Reimbursement

@@ -10131,6 +10131,140 @@ let RECON_FILTER = "all";
 const inclusionLabel = (ids) => ids.map((id) => RATE_INCLUSIONS.find((o) => o.id === id)?.label || id).join(", ");
 const reconDiffHtml = (g) => g.budget == null ? `<span class="muted small">Enter how much of the quote was for this</span>`
   : `<b class="mono" style="color:${g.budget - g.spent >= 0 ? "#1C7A80" : "#A6432B"};">${g.budget - g.spent >= 0 ? "₹" + (g.budget - g.spent).toLocaleString("en-IN") + " left" : "₹" + (g.spent - g.budget).toLocaleString("en-IN") + " over"}</b>`;
+// ---------- Accounts → Revenue: profit & loss ----------
+// Like an accounting package's P&L: income, the direct costs of events, gross profit, overheads, net profit — for any
+// period (Indian financial year, Apr–Mar). Revenue and event costs count on the event date; overheads on their own date.
+let PNL_STATE = { period: "fy", from: "", to: "", upcoming: false, showAll: false };
+const PNL_KIND = { artists: "Artist fees", claims: "Artist claims", bonuses: "Bonuses", travel: "Travel", local: "Local transfers", stay: "Stay", food: "Food", equipment: "Equipment & sound", other: "Other costs", salaries: "Salaries" };
+const PNL_ORDER = ["artists", "claims", "bonuses", "travel", "local", "stay", "food", "equipment", "other", "salaries"];
+function pnlPeriod(key, today, from, to) {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+  const fyStart = m >= 4 ? y : y - 1;
+  const pad = (n) => String(n).padStart(2, "0");
+  const monthEnd = (yy, mm) => `${yy}-${pad(mm)}-${pad(new Date(yy, mm, 0).getDate())}`;
+  const qStartM = m >= 4 ? m - ((m - 4) % 3) : 1; // FY quarters: Apr–Jun, Jul–Sep, Oct–Dec, Jan–Mar
+  const lm = m === 1 ? 12 : m - 1, lmY = m === 1 ? y - 1 : y;
+  switch (key) {
+    case "month": return [`${y}-${pad(m)}-01`, monthEnd(y, m), "This month"];
+    case "lastmonth": return [`${lmY}-${pad(lm)}-01`, monthEnd(lmY, lm), "Last month"];
+    case "quarter": return [`${y}-${pad(qStartM)}-01`, monthEnd(y, qStartM + 2), "This quarter"];
+    case "fy": return [`${fyStart}-04-01`, `${fyStart + 1}-03-31`, `FY ${fyStart}–${String(fyStart + 1).slice(2)}`];
+    case "lastfy": return [`${fyStart - 1}-04-01`, `${fyStart}-03-31`, `FY ${fyStart - 1}–${String(fyStart).slice(2)}`];
+    case "custom": return [from || "0000-01-01", to || "9999-12-31", "Chosen dates"];
+    default: return ["0000-01-01", "9999-12-31", "All time"];
+  }
+}
+async function drawRevenue(box) {
+  box.innerHTML = `<p class="muted small">Working out the numbers…</p>`;
+  let data;
+  try { data = await api("/api/accounts/pnl"); } catch (err) { box.innerHTML = `<p class="muted">${escH(err.message)}</p>`; return; }
+  const st = PNL_STATE;
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+  const money = (n, strong) => `<span class="mono" style="${n < 0 ? "color:#A6432B;" : ""}${strong ? "font-weight:700;" : ""}">${n < 0 ? "−" : ""}${inr(Math.abs(n))}</span>`;
+  const sumCosts = (c) => Object.values(c).reduce((t, v) => t + v, 0);
+  const render = () => {
+    const [from, to, label] = pnlPeriod(st.period, data.today, st.from, st.to);
+    const inRange = (d) => d && d >= from && d <= to;
+    const evs = data.events.filter((e) => inRange(e.date) && (st.upcoming || e.date <= data.today));
+    const upcomingLeft = data.events.filter((e) => inRange(e.date) && e.date > data.today);
+    const ovs = data.overheads.filter((o) => inRange(o.date) && (st.upcoming || o.date <= data.today));
+    const revenue = evs.reduce((t, e) => t + e.revenue, 0);
+    const direct = {}, over = {};
+    evs.forEach((e) => Object.entries(e.costs).forEach(([k, v]) => { direct[k] = (direct[k] || 0) + v; }));
+    ovs.forEach((o) => { over[o.kind] = (over[o.kind] || 0) + o.amount; });
+    const directT = sumCosts(direct), overT = sumCosts(over), gross = revenue - directT, net = gross - overT;
+    const collected = data.receipts.filter((r) => inRange(r.date) && r.date <= data.today).reduce((t, r) => t + r.amount, 0);
+    const lines = (obj) => PNL_ORDER.filter((k) => obj[k]).map((k) => `<div class="pnl-line"><span>${PNL_KIND[k]}</span>${money(obj[k])}</div>`).join("");
+    // Month by month
+    const months = {};
+    const mk = (d) => d.slice(0, 7);
+    evs.forEach((e) => { const r = (months[mk(e.date)] = months[mk(e.date)] || { n: 0, rev: 0, dir: 0, ov: 0 }); r.n++; r.rev += e.revenue; r.dir += sumCosts(e.costs); });
+    ovs.forEach((o) => { const r = (months[mk(o.date)] = months[mk(o.date)] || { n: 0, rev: 0, dir: 0, ov: 0 }); r.ov += o.amount; });
+    const monthKeys = Object.keys(months).sort();
+    const maxAbs = Math.max(1, ...monthKeys.map((k) => Math.abs(months[k].rev - months[k].dir - months[k].ov)));
+    const monthName = (k) => new Date(`${k}-01T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+    // By package
+    const pk = {};
+    evs.forEach((e) => { const r = (pk[e.eventType] = pk[e.eventType] || { n: 0, rev: 0, cost: 0 }); r.n++; r.rev += e.revenue; r.cost += sumCosts(e.costs); });
+    const pkRows = Object.entries(pk).sort((a, b) => b[1].rev - a[1].rev);
+    // Events, most profitable first
+    const evRows = evs.map((e) => ({ ...e, cost: sumCosts(e.costs), profit: e.revenue - sumCosts(e.costs) })).sort((a, b) => b.profit - a.profit);
+    const evShown = st.showAll ? evRows : evRows.slice(0, 10);
+    box.innerHTML = `
+      <div class="card" style="margin-bottom:14px; padding:10px 12px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <select id="pnlPeriod" style="max-width:200px;">
+            ${[["month", "This month"], ["lastmonth", "Last month"], ["quarter", "This quarter"], ["fy", "This financial year"], ["lastfy", "Last financial year"], ["all", "All time"], ["custom", "Choose dates…"]].map(([k, l]) => `<option value="${k}" ${st.period === k ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+          ${st.period === "custom" ? `<input type="date" id="pnlFrom" value="${st.from}" style="max-width:160px;" /><span class="muted small">to</span><input type="date" id="pnlTo" value="${st.to}" style="max-width:160px;" />` : ""}
+          <label class="small" style="display:flex; align-items:center; gap:6px; margin:0;"><input type="checkbox" id="pnlUpcoming" ${st.upcoming ? "checked" : ""} style="width:auto;" /> Include booked events not yet played${upcomingLeft.length ? ` (${upcomingLeft.length})` : ""}</label>
+          <span class="muted small" style="margin-left:auto;">${escH(label)} · ${from.startsWith("0000") ? "from the start" : fmtDate(from)} – ${to.startsWith("9999") ? "today" : fmtDate(to)}</span>
+        </div>
+      </div>
+
+      <div class="accounts-summary">
+        <div class="card summary-card"><div class="muted">Revenue</div><div class="mono big">${inr(revenue)}</div><div class="muted small">${evs.length} event${evs.length === 1 ? "" : "s"}${evs.length ? ` · avg ${inr(Math.round(revenue / evs.length))}` : ""}</div></div>
+        <div class="card summary-card"><div class="muted">Expenses</div><div class="mono big" style="color:#A6432B;">${inr(directT + overT)}</div><div class="muted small">Events ${inr(directT)} · Overheads ${inr(overT)}</div></div>
+        <div class="card summary-card"><div class="muted">Net profit</div><div class="mono big" style="color:${net >= 0 ? "#1C7A80" : "#A6432B"};">${net < 0 ? "−" : ""}${inr(Math.abs(net))}</div><div class="muted small">${pct(net, revenue)} margin</div></div>
+        <div class="card summary-card"><div class="muted">Cash collected</div><div class="mono big">${inr(collected)}</div><div class="muted small">Received from clients in this period</div></div>
+      </div>
+
+      <div class="pnl-grid">
+        <div class="card">
+          <div class="section-label" style="margin-top:0;">Profit &amp; loss statement</div>
+          <div class="pnl-head">Income</div>
+          <div class="pnl-line"><span>Event fees (${evs.length} event${evs.length === 1 ? "" : "s"})</span>${money(revenue)}</div>
+          <div class="pnl-line pnl-total"><span>Total income</span>${money(revenue, true)}</div>
+          <div class="pnl-head">Direct event costs</div>
+          ${lines(direct) || `<div class="pnl-line muted"><span>None</span><span></span></div>`}
+          <div class="pnl-line pnl-total"><span>Total direct costs</span>${money(directT, true)}</div>
+          <div class="pnl-line pnl-key"><span>Gross profit <span class="muted small">${pct(gross, revenue)}</span></span>${money(gross, true)}</div>
+          <div class="pnl-head">Overheads <span class="muted small" style="font-weight:400;">— not tied to an event</span></div>
+          ${lines(over) || `<div class="pnl-line muted"><span>None</span><span></span></div>`}
+          <div class="pnl-line pnl-total"><span>Total overheads</span>${money(overT, true)}</div>
+          <div class="pnl-line pnl-key pnl-net"><span>Net profit <span class="muted small">${pct(net, revenue)}</span></span>${money(net, true)}</div>
+          <p class="muted small" style="margin:8px 0 0;">Revenue is the agreed fee of each confirmed or completed event, on the event date. Costs are what each event cost us, less anything the client pays back.</p>
+        </div>
+
+        <div class="card">
+          <div class="section-label" style="margin-top:0;">Month by month</div>
+          ${monthKeys.length ? `<table class="pnl-table">
+            <thead><tr><th>Month</th><th>Events</th><th>Revenue</th><th>Expenses</th><th>Net profit</th><th class="pnl-barcol"></th></tr></thead>
+            <tbody>${monthKeys.map((k) => { const r = months[k], p = r.rev - r.dir - r.ov, w = Math.round((Math.abs(p) / maxAbs) * 100);
+              return `<tr title="${monthName(k)}: revenue ${inr(r.rev)}, event costs ${inr(r.dir)}, overheads ${inr(r.ov)}, net ${p < 0 ? "−" : ""}${inr(Math.abs(p))} (${pct(p, r.rev)})">
+                <td>${monthName(k)}</td><td>${r.n || "—"}</td><td class="mono">${inr(r.rev)}</td><td class="mono">${inr(r.dir + r.ov)}</td><td>${money(p, true)}</td>
+                <td class="pnl-barcol"><div class="pnl-bar" style="width:${w}%; background:${p >= 0 ? "#1C7A80" : "#A6432B"};"></div></td></tr>`; }).join("")}</tbody>
+            <tfoot><tr><td>Total</td><td>${evs.length}</td><td class="mono">${inr(revenue)}</td><td class="mono">${inr(directT + overT)}</td><td>${money(net, true)}</td><td class="pnl-barcol"></td></tr></tfoot>
+          </table>` : `<p class="muted small">Nothing in this period.</p>`}
+        </div>
+      </div>
+
+      <div class="pnl-grid">
+        <div class="card">
+          <div class="section-label" style="margin-top:0;">By package</div>
+          ${pkRows.length ? `<table class="pnl-table"><thead><tr><th>Package</th><th>Events</th><th>Revenue</th><th>Profit</th><th>Margin</th></tr></thead>
+            <tbody>${pkRows.map(([k, r]) => `<tr><td>${escH(packageName(k))}</td><td>${r.n}</td><td class="mono">${inr(r.rev)}</td><td>${money(r.rev - r.cost)}</td><td>${pct(r.rev - r.cost, r.rev)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small">Nothing in this period.</p>`}
+        </div>
+        <div class="card">
+          <div class="section-label" style="margin-top:0;">Events — most profitable first</div>
+          ${evRows.length ? `<table class="pnl-table"><thead><tr><th>Event</th><th>Revenue</th><th>Costs</th><th>Profit</th><th>Margin</th></tr></thead>
+            <tbody>${evShown.map((e) => `<tr class="pnl-ev" data-pnl-ev="${escH(e.id)}" style="cursor:pointer;"><td style="white-space:normal;"><b>${escH(e.name)}</b><div class="muted small">${fmtDate(e.date)}${e.city ? ` · ${escH(e.city)}` : ""}${e.date > data.today ? " · upcoming" : ""}</div></td><td class="mono">${inr(e.revenue)}</td><td class="mono">${inr(e.cost)}</td><td>${money(e.profit)}</td><td>${pct(e.profit, e.revenue)}</td></tr>`).join("")}</tbody></table>
+            ${evRows.length > 10 ? `<button class="btn-ghost list-show-more" id="pnlAll">${st.showAll ? "Show top 10" : `Show all ${evRows.length}`}</button>` : ""}` : `<p class="muted small">Nothing in this period.</p>`}
+        </div>
+      </div>`;
+    box.querySelector("#pnlPeriod").addEventListener("change", (e) => { st.period = e.target.value; render(); });
+    box.querySelector("#pnlFrom")?.addEventListener("change", (e) => { st.from = e.target.value; render(); });
+    box.querySelector("#pnlTo")?.addEventListener("change", (e) => { st.to = e.target.value; render(); });
+    box.querySelector("#pnlUpcoming").addEventListener("change", (e) => { st.upcoming = e.target.checked; render(); });
+    box.querySelector("#pnlAll")?.addEventListener("click", () => { st.showAll = !st.showAll; render(); });
+    box.querySelectorAll("[data-pnl-ev]").forEach((r) => r.addEventListener("click", () => {
+      const l = LEADS.find((x) => x.id === r.dataset.pnlEv);
+      if (l && isBookedEvent(l) && canAssignTeam()) openEvent(l.id, "money"); else openLeadPaymentsModal(r.dataset.pnlEv);
+    }));
+  };
+  render();
+}
+
 async function drawReconcile(box) {
   if (!box) return;
   box.innerHTML = `<p class="muted small">Loading…</p>`;
@@ -10204,7 +10338,7 @@ async function renderAccounts(main) {
     <p class="muted small" id="acctSumFilterNote" style="margin:-8px 0 16px;"></p>
 
     <div class="sub-tabs" id="acctTabs">
-      ${[["events", "📅 Events"], ["expenses", "🧾 Expenses"], ["reconcile", "🧮 Quote vs spent"], ["ledgers", "🏦 Bank & cards"], ["txns", "↔ Transactions"]].map(([k, l]) => `<button class="sub-tab ${ACCT_TAB === k ? "on" : ""}" data-acct-tab="${k}">${l}</button>`).join("")}
+      ${[["events", "📅 Events"], ["revenue", "📊 Revenue"], ["expenses", "🧾 Expenses"], ["reconcile", "🧮 Quote vs spent"], ["ledgers", "🏦 Bank & cards"], ["txns", "↔ Transactions"]].map(([k, l]) => `<button class="sub-tab ${ACCT_TAB === k ? "on" : ""}" data-acct-tab="${k}">${l}</button>`).join("")}
     </div>
 
     <div data-acct-pane="events">
@@ -10246,6 +10380,8 @@ async function renderAccounts(main) {
 
     <div data-acct-pane="expenses"><div id="expLedger"></div></div>
 
+    <div data-acct-pane="revenue"><div id="acctRevenue"></div></div>
+
     <div data-acct-pane="reconcile"><div id="acctReconcile"></div></div>
 
     <div data-acct-pane="ledgers"><div id="acctLedgers"></div></div>
@@ -10262,6 +10398,10 @@ async function renderAccounts(main) {
     if (k === "ledgers") openLedgersModal(null, main.querySelector("#acctLedgers"));
     if (k === "expenses") drawExpenseLedger(main.querySelector("#expLedger"));
     if (k === "reconcile") drawReconcile(main.querySelector("#acctReconcile"));
+    if (k === "revenue") drawRevenue(main.querySelector("#acctRevenue"));
+    // The top tiles belong to the event list; the Revenue tab has its own.
+    main.querySelector(".accounts-summary").style.display = k === "revenue" ? "none" : "";
+    main.querySelector("#acctSumFilterNote").style.display = k === "revenue" ? "none" : "";
   };
   main.querySelectorAll("[data-acct-tab]").forEach((b) => b.addEventListener("click", () => showAcctTab(b.dataset.acctTab)));
   showAcctTab(ACCT_TAB);
