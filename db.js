@@ -1664,6 +1664,9 @@ Warmly,
   // ---- Social media team: a salaried member type, what they may see, and their pay plan ----
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS access JSONB");
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS own_room BOOLEAN NOT NULL DEFAULT false");
+  // Bank details an artist enters in their own Settings (admins with payments access see them; never managers).
+  await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS bank JSONB");
+  await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS profile_updated_at TEXT");
   await pool.query(`CREATE TABLE IF NOT EXISTS salary_plans (
     id TEXT PRIMARY KEY, team_id TEXT NOT NULL, model TEXT NOT NULL DEFAULT 'fixed', monthly INTEGER NOT NULL DEFAULT 0,
     per_event INTEGER NOT NULL DEFAULT 0, effective_from TEXT NOT NULL, note TEXT, created_by TEXT, created_at TEXT NOT NULL)`);

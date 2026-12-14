@@ -4449,6 +4449,104 @@ app.delete("/api/my/unavailable/:id", requireAuth, async (req, res) => {
   res.status(204).end();
 });
 
+// ---------- An artist's own Settings: details, travel needs, bank, IDs, login ----------
+// Details live in team.reg_details (the same place the registration form fills), bank in team.bank.
+const PROFILE_KEYS = { legalName: 120, dob: 12, gender: 12, address: 300, nearestStation: 120, foodPref: 30, medical: 300, emergencyName: 80, emergencyPhone: 20, instagram: 80 };
+const BANK_KEYS = { holder: 120, account: 24, ifsc: 11, bankName: 120, upi: 80, pan: 10 };
+const parseJson = (v) => { if (!v) return {}; if (typeof v === "object") return v; try { return JSON.parse(v) || {}; } catch { return {}; } };
+async function myProfile(teamId, userId) {
+  const m = (await pool.query("SELECT id, name, phone, email, base_city, reg_details, bank, profile_updated_at FROM team WHERE id = $1", [teamId])).rows[0];
+  if (!m) return null;
+  const u = (await pool.query("SELECT username FROM users WHERE id = $1", [userId])).rows[0];
+  const docs = (await pool.query("SELECT id, label, original_name, uploaded_at FROM team_id_docs WHERE team_id = $1 ORDER BY uploaded_at ASC", [teamId])).rows;
+  const d = parseJson(m.reg_details);
+  return { name: m.name, phone: m.phone || "", email: m.email || "", baseCity: m.base_city || "", username: u ? u.username : "",
+    details: Object.fromEntries(Object.keys(PROFILE_KEYS).map((k) => [k, d[k] || ""])), bank: { ...Object.fromEntries(Object.keys(BANK_KEYS).map((k) => [k, ""])), ...parseJson(m.bank) },
+    updatedAt: m.profile_updated_at, idDocs: docs.map((x) => ({ ...x, url: `/api/my/id-docs/${x.id}/file` })) };
+}
+app.get("/api/my/profile", requireAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!req.user.team_id) return res.status(400).json({ error: "Your login isn't linked to a team member — ask Team TOL." });
+  res.json(await myProfile(req.user.team_id, req.user.id));
+});
+app.put("/api/my/profile", requireAuth, async (req, res) => {
+  if (!req.user.team_id) return res.status(400).json({ error: "Your login isn't linked to a team member — ask Team TOL." });
+  const m = (await pool.query("SELECT * FROM team WHERE id = $1", [req.user.team_id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Not found" });
+  const b = req.body || {};
+  const phone = cleanText(b.phone, 20), email = cleanText(b.email, 120), city = cleanText(b.baseCity, 80);
+  if (!phone || phone.replace(/\D/g, "").length < 10) return res.status(400).json({ error: "Please enter a valid phone number." });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Please enter a valid email address." });
+  const inD = b.details || {}, inB = b.bank || {};
+  const details = { ...parseJson(m.reg_details) };
+  for (const [k, n] of Object.entries(PROFILE_KEYS)) if (inD[k] !== undefined) details[k] = cleanText(inD[k], n) || "";
+  if (details.dob && !isDayString(details.dob)) return res.status(400).json({ error: "Please pick a valid date of birth." });
+  const bank = {};
+  for (const [k, n] of Object.entries(BANK_KEYS)) bank[k] = (cleanText(inB[k], n) || "").replace(k === "account" ? /\s+/g : /^$/, "");
+  bank.ifsc = bank.ifsc.toUpperCase(); bank.pan = bank.pan.toUpperCase();
+  if (bank.account && !/^\d{6,20}$/.test(bank.account)) return res.status(400).json({ error: "Account number should be digits only (6–20)." });
+  if (bank.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(bank.ifsc)) return res.status(400).json({ error: "IFSC should look like SBIN0001234 (11 characters)." });
+  if (bank.upi && !/^[\w.\-]{2,}@[a-zA-Z][\w.\-]*$/.test(bank.upi)) return res.status(400).json({ error: "UPI ID should look like name@bank." });
+  if (bank.pan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(bank.pan)) return res.status(400).json({ error: "PAN should look like ABCDE1234F." });
+  const oldBank = parseJson(m.bank);
+  const bankChanged = Object.keys(BANK_KEYS).some((k) => String(oldBank[k] || "") !== String(bank[k] || ""));
+  const now = new Date().toISOString();
+  await pool.query("UPDATE team SET phone = $1, email = $2, base_city = COALESCE($3, base_city), reg_details = $4, bank = $5, profile_updated_at = $6 WHERE id = $7",
+    [phone, email, city, JSON.stringify(details), Object.values(bank).some(Boolean) ? JSON.stringify(bank) : null, now, m.id]);
+  // A changed bank account is worth a look before the next payment — tell admins (never managers).
+  if (bankChanged && Object.values(oldBank).some(Boolean)) {
+    await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+      [uuid(), escHtml(`🏦 ${m.name} changed their bank details — please check them before the next payment.`), now]).catch(() => {});
+  }
+  logActivity(req, `${m.name} updated their details${bankChanged ? " (incl. bank)" : ""} in Settings`, null);
+  res.json(await myProfile(m.id, req.user.id));
+});
+// Change their own username / password — the current password is needed. (Admins can still set a new one from the login.)
+app.post("/api/my/login", requireAuth, async (req, res) => {
+  const u = (await pool.query("SELECT * FROM users WHERE id = $1", [req.user.id])).rows[0];
+  if (!u) return res.status(404).json({ error: "Login not found" });
+  const { currentPassword, username, newPassword } = req.body || {};
+  if (!currentPassword || !(await bcrypt.compare(String(currentPassword), u.password_hash))) return res.status(400).json({ error: "Your current password isn't right." });
+  const newName = String(username || "").trim();
+  if (newName && newName !== u.username) {
+    if (!/^[A-Za-z0-9._-]{3,40}$/.test(newName)) return res.status(400).json({ error: "Username: 3–40 letters, numbers, dots, dashes or underscores." });
+    const taken = (await pool.query("SELECT 1 FROM users WHERE LOWER(username) = LOWER($1) AND id <> $2", [newName, u.id])).rows[0];
+    if (taken) return res.status(400).json({ error: "That username is already taken." });
+  }
+  if (newPassword && String(newPassword).length < 6) return res.status(400).json({ error: "New password must be at least 6 characters." });
+  if (!(newName && newName !== u.username) && !newPassword) return res.status(400).json({ error: "Nothing to change." });
+  await pool.query("UPDATE users SET username = $1, password_hash = $2 WHERE id = $3",
+    [newName || u.username, newPassword ? bcrypt.hashSync(String(newPassword), 10) : u.password_hash, u.id]);
+  logActivity(req, `${u.username} changed their own ${[newName && newName !== u.username ? "username" : "", newPassword ? "password" : ""].filter(Boolean).join(" and ")}`, null);
+  res.json({ ok: true, username: newName || u.username });
+});
+// Their own travel IDs.
+app.get("/api/my/id-docs/:docId/file", requireAuth, async (req, res) => {
+  const d = (await pool.query("SELECT original_name, mime_type, file_data FROM team_id_docs WHERE id = $1 AND team_id = $2", [req.params.docId, req.user.team_id || ""])).rows[0];
+  if (!d) return res.status(404).send("File not found");
+  res.setHeader("Content-Type", d.mime_type || "application/octet-stream");
+  res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(d.original_name)}"`);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.send(d.file_data);
+});
+app.post("/api/my/id-docs", requireAuth, upload.single("file"), async (req, res) => {
+  if (!req.user.team_id) return res.status(400).json({ error: "Your login isn't linked to a team member." });
+  if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+  if (!ID_DOC_MIMES.test(req.file.mimetype || "")) return res.status(400).json({ error: "Please upload a photo (JPG/PNG) or a PDF." });
+  if (req.file.size > 8 * 1024 * 1024) return res.status(400).json({ error: "The file must be under 8 MB." });
+  const label = REG_LABELS.includes(String(req.body.label)) ? String(req.body.label) : "Other document";
+  const id = uuid();
+  await pool.query("INSERT INTO team_id_docs (id, team_id, label, original_name, mime_type, file_data, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    [id, req.user.team_id, label, req.file.originalname, req.file.mimetype, req.file.buffer, new Date().toISOString()]);
+  const m = (await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0];
+  logActivity(req, `${m ? m.name : "An artist"} uploaded their ${label}`, null);
+  res.status(201).json({ id });
+});
+app.delete("/api/my/id-docs/:docId", requireAuth, async (req, res) => {
+  await pool.query("DELETE FROM team_id_docs WHERE id = $1 AND team_id = $2", [req.params.docId, req.user.team_id || ""]);
+  res.status(204).end();
+});
+
 app.delete("/api/my/notifications", requireAuth, async (req, res) => {
   if (!req.user.team_id) return res.status(204).end();
   await pool.query("DELETE FROM notifications WHERE team_id = $1", [req.user.team_id]);
@@ -4535,9 +4633,10 @@ app.get("/api/team", requireAuth, async (req, res) => {
   if (showMoney) await syncAllFees();
   const feeRows = showMoney ? (await pool.query("SELECT team_id, local_fee, outstation_fee, effective_from, created_at FROM team_fee_history ORDER BY effective_from DESC, created_at DESC")).rows : [];
   const salaryRows = showMoney ? (await pool.query("SELECT id, team_id, model, monthly, per_event, effective_from, note FROM salary_plans ORDER BY effective_from DESC, created_at DESC")).rows : [];
-  const team = (await pool.query("SELECT * FROM team")).rows.map(({ local_fee, outstation_fee, reg_details, notes, legacy_musician_id, portal_token, ...m }) => ({
+  const team = (await pool.query("SELECT * FROM team")).rows.map(({ local_fee, outstation_fee, reg_details, notes, legacy_musician_id, portal_token, bank, ...m }) => ({
     ...m,
     ...(req.user.access_level === "admin" ? { reg_details, notes } : {}),
+    ...(req.user.access_level === "admin" && showMoney ? { bank: bank || null } : {}),
     ...(showMoney ? { local_fee, outstation_fee, fee_history: feeRows.filter((f) => f.team_id === m.id).map(({ team_id, ...f }) => f), salary_plans: salaryRows.filter((f) => f.team_id === m.id).map(({ team_id, ...f }) => f) } : {}),
     activeShows: assignments.filter((a) => a.team_id === m.id),
   }));

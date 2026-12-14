@@ -4986,6 +4986,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
             ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-ratings-of="${m.id}" style="font-size:12px; padding:4px 9px;">⭐ Ratings</button>` : ""}
             ${canAssignTeam() ? `<button class="btn-ghost" data-artist-link="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udd17 My-events link</button>` : ""}
             ${canManage ? `<button class="btn-ghost" data-edit-member="${m.id}" style="font-size:12px; padding:4px 9px;">Edit</button>` : ""}
+            ${canManage && teamIdsWithLogin.has(m.id) ? `<button class="btn-ghost" data-member-login="${m.id}" style="font-size:12px; padding:4px 9px;" title="Change their username or set a new password">🔐 Login</button>` : ""}
             ${canManage && !teamIdsWithLogin.has(m.id) ? `<button class="btn-ghost" data-add-login="${m.id}" style="font-size:12px; padding:4px 9px;">${m.kind === "freelance" ? "Give a login anyway" : "+ Add login"}</button>` : ""}
           </div>
           ${m.kind === "freelance" && !teamIdsWithLogin.has(m.id) ? `<div class="muted small" style="margin-top:6px;">No login needed \u2014 they accept or decline through the WhatsApp link you send for each event.</div>` : ""}
@@ -5047,6 +5048,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
         openEditMemberModal(member, linkedUser);
       });
     });
+    main.querySelectorAll("[data-member-login]").forEach((btn) => btn.addEventListener("click", () => { const u = users.find((x) => x.team_id === btn.dataset.memberLogin); if (u) openEditLoginModal(u); }));
     main.querySelectorAll("[data-add-login]").forEach((btn) => {
       btn.addEventListener("click", () => openAddLoginForMemberModal(TEAM.find((m) => m.id === btn.dataset.addLogin)));
     });
@@ -7783,6 +7785,8 @@ function wireArtistHistory(box, url) {
   }).catch(() => { box.style.display = "none"; });
 }
 
+// One line of someone's bank details, for admins paying them.
+const bankLine = (b, esc = escH) => [b.holder ? esc(b.holder) : "", b.account ? `A/c <b>${esc(b.account)}</b>` : "", b.ifsc ? `IFSC <b>${esc(b.ifsc)}</b>` : "", b.bankName ? esc(b.bankName) : "", b.upi ? `UPI <b>${esc(b.upi)}</b>` : "", b.pan ? `PAN ${esc(b.pan)}` : ""].filter(Boolean).join(" · ");
 function wireMemberIdSection(box, member, base = "team") {
   const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   let details = null;
@@ -7804,15 +7808,20 @@ function wireMemberIdSection(box, member, base = "team") {
         <span id="emIdStatus" class="muted small"></span>
       </div>
       ${details ? `<div class="muted small" style="margin-top:8px; line-height:1.5;">
-        <b>From registration form:</b> ${[
+        <b>Details they shared:</b> ${[
           details.legalName ? `Name on ID: ${esc(details.legalName)}` : "",
           details.dob ? `DOB: ${esc(details.dob)}` : "",
           details.gender ? `Gender: ${esc(details.gender)}` : "",
+          details.address ? `Address: ${esc(details.address)}` : "",
+          details.nearestStation ? `Nearest station/airport: ${esc(details.nearestStation)}` : "",
+          details.foodPref ? `Food: ${esc(details.foodPref)}` : "",
+          details.medical ? `Medical: ${esc(details.medical)}` : "",
           details.emergencyName || details.emergencyPhone ? `Emergency: ${esc(details.emergencyName || "")} ${esc(details.emergencyPhone || "")}` : "",
           details.instagram ? `Instagram: ${esc(details.instagram)}` : "",
           details.feeExpectation ? `Fee expectation: ${esc(details.feeExpectation)}` : "",
           details.notes ? `Notes: ${esc(details.notes)}` : "",
-        ].filter(Boolean).join(" · ")}</div>` : ""}`;
+        ].filter(Boolean).join(" · ")}</div>` : ""}
+      ${member.bank && Object.values(member.bank).some(Boolean) ? `<div class="small" style="margin-top:8px; line-height:1.5; background:#F3F8F6; border-radius:8px; padding:6px 9px;"><b>🏦 Bank:</b> ${bankLine(member.bank, esc)}</div>` : ""}`;
     box.querySelectorAll(".id-del").forEach((b) => b.addEventListener("click", async () => {
       if (!confirm("Remove this ID card?")) return;
       await api(`/api/team-id-docs/${b.dataset.id}`, { method: "DELETE" });
@@ -11484,6 +11493,7 @@ function openArtistPayModal(artist, data, opts = {}) {
       <div class="modal-card" style="width:560px; max-width:96vw;">
         <div class="modal-head"><h3>Pay ${escH(artist.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body" id="tpBody">
+          ${(() => { const b = (TEAM.find((t) => t.id === artist.id) || {}).bank; return b && Object.values(b).some(Boolean) ? `<div class="small" style="background:#F3F8F6; border-radius:8px; padding:7px 10px; margin-bottom:8px; line-height:1.5;">🏦 <b>Pay to:</b> ${bankLine(b)}</div>` : ""; })()}
           <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:4px; flex-wrap:wrap;"><button class="btn-ghost" id="tpHistoryBtn" style="font-size:12.5px; padding:4px 10px;">🧾 Payment history</button><button class="btn-ghost" id="tpLedgerBtn" style="font-size:12.5px; padding:4px 10px;">📒 Ledger</button><button class="btn-ghost" id="tpAddDueBtn" style="font-size:12.5px; padding:4px 10px;">+ Add amount owed</button><button class="btn-ghost" id="tpBonusBtn" style="font-size:12.5px; padding:4px 10px;">🎁 Add bonus</button></div>
           <div class="card" id="tpAddDue" hidden style="padding:10px 12px; margin-bottom:10px;">
             <div class="muted small" style="margin-bottom:6px;">Anything we owe ${escH(artist.name.split(" ")[0])} that isn't a fee on a line-up — e.g. old dues from before the CRM. It's added to what's due now.</div>
@@ -16410,6 +16420,110 @@ function perfEventRow(e) {
   </button>`;
 }
 
+// ---------- Artist Settings: their details, travel needs, ID cards, bank details and login ----------
+const ID_DOC_LABELS = ["Aadhaar", "Passport", "PAN card", "Driving licence", "Voter ID", "Other document"];
+async function drawPerformerSettings(body) {
+  body.innerHTML = `<p class="muted">Loading your details…</p>`;
+  let p;
+  try { p = await api("/api/my/profile"); } catch (err) { body.innerHTML = `<p class="muted">${perfEsc(err.message)}</p>`; return; }
+  const v = (x) => perfEsc(x || "");
+  const sel = (id, opts, cur) => `<select id="${id}"><option value="">—</option>${opts.map((o) => `<option ${o === cur ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+  body.innerHTML = `
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;"><button class="btn-ghost" id="setBack" style="padding:4px 10px;">‹ Back</button><h3 style="margin:0;">⚙️ Settings</h3></div>
+    <p class="muted small" style="margin-top:4px;">Keep these up to date — Team TOL uses them for bookings, travel and paying you. Only Team TOL can see them.</p>
+
+    <div class="card set-card"><div class="section-label">👤 Your details</div>
+      <label>Name as on your ID</label><input id="sLegal" maxlength="120" value="${v(p.details.legalName)}" placeholder="${v(p.name)}" />
+      <div class="row-2"><div><label>WhatsApp number *</label><input id="sPhone" type="tel" maxlength="20" value="${v(p.phone)}" /></div><div><label>Email</label><input id="sEmail" type="email" maxlength="120" value="${v(p.email)}" /></div></div>
+      <div class="row-2"><div><label>Date of birth</label><input id="sDob" type="date" value="${v(p.details.dob)}" /></div><div><label>Gender (for tickets)</label>${sel("sGender", ["Male", "Female", "Other"], p.details.gender)}</div></div>
+      <div class="row-2"><div><label>Base city</label><input id="sCity" maxlength="80" value="${v(p.baseCity)}" /></div><div><label>Instagram</label><input id="sInsta" maxlength="80" value="${v(p.details.instagram)}" placeholder="@handle" /></div></div>
+      <label>Home address</label><textarea id="sAddress" rows="2" maxlength="300">${v(p.details.address)}</textarea>
+    </div>
+
+    <div class="card set-card"><div class="section-label">🧳 Travel & health</div>
+      <label>Nearest railway station / airport</label><input id="sStation" maxlength="120" value="${v(p.details.nearestStation)}" placeholder="e.g. NJP station, Bagdogra airport" />
+      <label>Food preference</label>${sel("sFood", ["Vegetarian", "Jain", "Eggetarian", "Non-vegetarian"], p.details.foodPref)}
+      <label>Allergies or medical needs we should know</label><input id="sMedical" maxlength="300" value="${v(p.details.medical)}" placeholder="Optional" />
+      <div class="row-2"><div><label>Emergency contact name</label><input id="sEmName" maxlength="80" value="${v(p.details.emergencyName)}" /></div><div><label>Emergency contact phone</label><input id="sEmPhone" type="tel" maxlength="20" value="${v(p.details.emergencyPhone)}" /></div></div>
+    </div>
+
+    <div class="card set-card"><div class="section-label">🏦 Bank details (for your payments)</div>
+      <label>Account holder name</label><input id="sHolder" maxlength="120" value="${v(p.bank.holder)}" />
+      <div class="row-2"><div><label>Account number</label><input id="sAcc" inputmode="numeric" maxlength="24" value="${v(p.bank.account)}" autocomplete="off" /></div><div><label>Confirm account number</label><input id="sAcc2" inputmode="numeric" maxlength="24" value="${v(p.bank.account)}" autocomplete="off" /></div></div>
+      <div class="row-2"><div><label>IFSC</label><input id="sIfsc" maxlength="11" value="${v(p.bank.ifsc)}" placeholder="e.g. SBIN0001234" style="text-transform:uppercase;" /></div><div><label>Bank & branch</label><input id="sBankName" maxlength="120" value="${v(p.bank.bankName)}" /></div></div>
+      <div class="row-2"><div><label>UPI ID</label><input id="sUpi" maxlength="80" value="${v(p.bank.upi)}" placeholder="name@bank" /></div><div><label>PAN (for tax records)</label><input id="sPan" maxlength="10" value="${v(p.bank.pan)}" placeholder="ABCDE1234F" style="text-transform:uppercase;" /></div></div>
+      <p class="muted small" style="margin:6px 0 0;">Only Team TOL admins see these. If you change them, the team is told so they can check before paying you.</p>
+    </div>
+    <button class="btn-primary full" id="setSave" style="margin:2px 0 6px;">Save my details</button>
+    <p class="small" id="setMsg" style="margin:0 0 16px; min-height:1em;"></p>
+
+    <div class="card set-card"><div class="section-label">🪪 ID cards (for booking your tickets)</div>
+      ${p.idDocs.length ? p.idDocs.map((d) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-top:1px solid #EEE7DA;"><span>✓ <b>${perfEsc(d.label || "ID")}</b> <a href="${d.url}" target="_blank" rel="noopener" class="small">view</a></span><button class="btn-ghost set-id-del" data-id="${perfEsc(d.id)}" style="font-size:12px; padding:3px 9px;">Remove</button></div>`).join("") : `<p class="small" style="color:#A6432B; margin:0 0 6px;">No ID saved yet — please add one so we can book your travel.</p>`}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+        <select id="sIdLabel" style="width:auto;">${ID_DOC_LABELS.map((o) => `<option>${o}</option>`).join("")}</select>
+        <label class="btn-ghost" style="margin:0; cursor:pointer;">⬆ Upload photo or PDF<input id="sIdFile" type="file" accept="image/*,application/pdf" style="display:none;" /></label>
+        <span class="muted small" id="sIdMsg"></span>
+      </div>
+    </div>
+
+    <div class="card set-card"><div class="section-label">🔐 Login</div>
+      <label>Username</label><input id="sUser" maxlength="40" value="${v(p.username)}" autocomplete="username" />
+      <div class="row-2"><div><label>New password</label><div class="password-field"><input id="sNewPw" type="password" autocomplete="new-password" placeholder="Leave blank to keep" /><button type="button" class="password-toggle" data-toggle-for="sNewPw">Show</button></div></div>
+        <div><label>Confirm new password</label><input id="sNewPw2" type="password" autocomplete="new-password" /></div></div>
+      <label>Current password (needed to change these)</label><div class="password-field"><input id="sCurPw" type="password" autocomplete="current-password" /><button type="button" class="password-toggle" data-toggle-for="sCurPw">Show</button></div>
+      <button class="btn-ghost full" id="setLoginSave" style="margin-top:10px;">Update login</button>
+      <p class="small" id="setLoginMsg" style="margin:6px 0 0;"></p>
+      <p class="muted small" style="margin:6px 0 0;">Forgot your password? Ask Team TOL to set a new one for you.</p>
+    </div>`;
+  wirePasswordToggles(body);
+  body.querySelector("#setBack").addEventListener("click", () => { performerTab = "home"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); });
+  const val = (id) => body.querySelector("#" + id).value;
+  const say = (el, text, ok) => { el.textContent = text; el.style.color = ok ? "#1C7A80" : "#A6432B"; };
+  body.querySelector("#setSave").addEventListener("click", async (e) => {
+    const msg = body.querySelector("#setMsg");
+    if (val("sAcc").replace(/\s/g, "") !== val("sAcc2").replace(/\s/g, "")) return say(msg, "The two account numbers don't match.", false);
+    const btn = e.currentTarget; btn.disabled = true; say(msg, "Saving…", true);
+    try {
+      await api("/api/my/profile", { method: "PUT", body: JSON.stringify({
+        phone: val("sPhone"), email: val("sEmail"), baseCity: val("sCity"),
+        details: { legalName: val("sLegal"), dob: val("sDob"), gender: val("sGender"), instagram: val("sInsta"), address: val("sAddress"), nearestStation: val("sStation"), foodPref: val("sFood"), medical: val("sMedical"), emergencyName: val("sEmName"), emergencyPhone: val("sEmPhone") },
+        bank: { holder: val("sHolder"), account: val("sAcc"), ifsc: val("sIfsc"), bankName: val("sBankName"), upi: val("sUpi"), pan: val("sPan") },
+      }) });
+      say(msg, "Saved ✓", true);
+    } catch (err) { say(msg, err.message, false); }
+    btn.disabled = false;
+  });
+  body.querySelector("#sIdFile").addEventListener("change", async (e) => {
+    const file = e.target.files[0], msg = body.querySelector("#sIdMsg");
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) return say(msg, "The file must be under 8 MB.", false);
+    say(msg, "Uploading…", true);
+    const fd = new FormData(); fd.append("file", file); fd.append("label", val("sIdLabel"));
+    try {
+      const r = await fetch("/api/my/id-docs", { method: "POST", body: fd, credentials: "same-origin" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Upload failed");
+      drawPerformerSettings(body);
+    } catch (err) { say(msg, err.message, false); }
+  });
+  body.querySelectorAll(".set-id-del").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Remove this ID?")) return;
+    try { await api(`/api/my/id-docs/${b.dataset.id}`, { method: "DELETE" }); drawPerformerSettings(body); } catch (err) { alert(err.message); }
+  }));
+  body.querySelector("#setLoginSave").addEventListener("click", async (e) => {
+    const msg = body.querySelector("#setLoginMsg");
+    if (val("sNewPw") !== val("sNewPw2")) return say(msg, "The new passwords don't match.", false);
+    if (!val("sCurPw")) return say(msg, "Enter your current password.", false);
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      const r = await api("/api/my/login", { method: "POST", body: JSON.stringify({ currentPassword: val("sCurPw"), username: val("sUser").trim(), newPassword: val("sNewPw") }) });
+      say(msg, "Login updated ✓ Use the new details next time you sign in.", true);
+      ["sCurPw", "sNewPw", "sNewPw2"].forEach((id) => { body.querySelector("#" + id).value = ""; });
+      body.querySelector("#sUser").value = r.username;
+    } catch (err) { say(msg, err.message, false); }
+    btn.disabled = false;
+  });
+}
+
 async function renderPerformerApp() {
   performerEmbedded = false;
   const app = document.querySelector(".tol-app");
@@ -16421,14 +16535,16 @@ async function renderPerformerApp() {
           <div class="brand-name">${perfEsc(CURRENT_USER.name || CURRENT_USER.username)}</div>
           <div class="muted small">Together, Out Loud</div>
         </div>
-        <button class="btn-ghost" id="performerRefresh" title="Refresh" style="margin-left:auto; padding:4px 10px;">🔄</button>
-        <a href="#" id="performerLogout" style="color:#C1602B;">Log out</a>
+        <button class="btn-ghost" id="performerSettings" title="Settings — your details, bank and login" aria-label="Settings" style="margin-left:auto; padding:4px 10px;">⚙️</button>
+        <button class="btn-ghost" id="performerRefresh" title="Refresh" style="padding:4px 10px;">🔄</button>
+        <a href="#" id="performerLogout" style="color:#C1602B; white-space:nowrap;">Log out</a>
       </div>
       <div class="performer-tabs" id="performerTabs"></div>
       <div class="performer-body" id="performerBody"><p class="muted">Loading your events…</p></div>
     </div>`;
   document.getElementById("performerLogout").addEventListener("click", (e) => { e.preventDefault(); handleLogout(); });
   document.getElementById("performerRefresh").addEventListener("click", () => reloadPerformer());
+  document.getElementById("performerSettings").addEventListener("click", () => { performerTab = "settings"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); });
   CONFIG = await api("/api/config");
   try { await refreshPerformerData(); }
   catch (err) { document.getElementById("performerBody").innerHTML = `<p class="muted">Couldn't load your events — ${perfEsc(err.message)}</p><button class="btn-primary" onclick="location.reload()">Try again</button>`; return; }
@@ -16467,7 +16583,7 @@ function renderPerformerTabBar() {
     { id: "messages", label: "Messages", badge: notifications.length + announcements.length },
     ...(tasks.length ? [{ id: "tasks", label: "Tasks", badge: tasks.filter((t) => !t.done).length }] : []),
   ];
-  if (!tabs.some((t) => t.id === performerTab)) performerTab = "home";
+  if (!tabs.some((t) => t.id === performerTab) && performerTab !== "settings") performerTab = "home";
   tabsEl.innerHTML = tabs.map((t) => `<button class="performer-tab${performerTab === t.id ? " active" : ""}" data-performer-tab="${t.id}">${t.label}${t.badge > 0 ? `<span class="tab-dot"></span>` : ""}</button>`).join("");
   tabsEl.querySelectorAll("[data-performer-tab]").forEach((btn) => btn.addEventListener("click", () => { performerTab = btn.dataset.performerTab; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
 }
@@ -16614,6 +16730,7 @@ function renderPerformerTabContent() {
   }
 
   // Everything coming up for the band (when allowed): plan content and travel around it.
+  if (performerTab === "settings") { drawPerformerSettings(body); return; }
   if (performerTab === "schedule" && portal.schedule) {
     const mine = new Set((portal.upcoming || []).map((e) => e.leadId));
     const byMonth = {};
