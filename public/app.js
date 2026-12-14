@@ -8057,11 +8057,11 @@ async function openTravelShareModal(leadId) {
     const ids = new Set(people.map((t) => t.teamId)), stays = (data.stays || []).filter((st) => st.memberIds.some((x) => ids.has(x)));
     if (!stays.length) return [];
     return ["🏨 *Stay plan:*", ...stays.flatMap((st) => {
-      const who = data.team.filter((t) => ids.has(t.teamId) && st.memberIds.includes(t.teamId)).map((t) => t.name), rooms = st.rooms || Math.ceil(who.length / 2);
+      const who = data.team.filter((t) => ids.has(t.teamId) && st.memberIds.includes(t.teamId)).map((t) => t.name), rooms = st.rooms || roomsNeeded(st.memberIds.filter((x) => ids.has(x))), own = ownRoomNames(st.memberIds.filter((x) => ids.has(x)));
       const meals = String(st.meals || "").split(",").filter(Boolean).map((m) => m[0].toUpperCase() + m.slice(1));
       return [`• ${st.city || "Stay"}${st.hotel ? ` — ${st.hotel}` : ""}${["booked", "self_arranged"].includes(st.status) ? " ✅ booked" : ""}`,
         ...(st.checkIn ? [`   Check-in: ${wall(st.checkIn)}${st.checkOut ? ` · Check-out: ${wall(st.checkOut)}` : ""}`] : []),
-        ...(rooms ? [`   Rooms: ${rooms}${st.rooms ? "" : " (double sharing)"} for ${who.length} ${who.length === 1 ? "person" : "people"}`] : []),
+        ...(rooms ? [`   Rooms: ${rooms}${st.rooms || own.length ? "" : " (double sharing)"} for ${who.length} ${who.length === 1 ? "person" : "people"}${own.length ? ` · own room: ${own.join(", ")}` : ""}`] : []),
         ...(meals.length ? [`   Meals at the hotel: ${meals.join(", ")}`] : []),
         ...(st.note ? [`   Note: ${st.note}`] : []),
         `   Staying: ${who.join(", ")}`];
