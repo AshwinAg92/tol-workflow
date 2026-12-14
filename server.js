@@ -2706,6 +2706,17 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
       await pool.query("UPDATE leads SET notes = $1 WHERE id = $2", [req.body.notes ? String(req.body.notes).slice(0, 5000) : null, lead.id]);
       return res.json((await pool.query("SELECT * FROM leads WHERE id = $1", [lead.id])).rows[0]);
     }
+    // The agreed amount sometimes changes after the event (settled higher or lower): Accounts can correct it, and it's logged.
+    const onlyAmount = Object.keys(req.body).length === 1 && req.body.finalAmount !== undefined;
+    if (onlyAmount && hasLeads && canSeeMoney(req.user)) {
+      if (lead.combo_group_id && !lead.is_combo_primary) return res.status(400).json({ error: "This is one date of a combo — its price is kept on the combo's main date. Change it there." });
+      const amt = Math.round(Number(req.body.finalAmount));
+      if (!(amt > 0)) return res.status(400).json({ error: "Enter the final amount." });
+      const was = Number(lead.final_amount || lead.quote_amount || 0);
+      await pool.query("UPDATE leads SET final_amount = $1 WHERE id = $2", [amt, lead.id]);
+      logActivity(req, `Final amount for ${lead.name} changed after the event: ₹${was.toLocaleString("en-IN")} → ₹${amt.toLocaleString("en-IN")}`, lead.id);
+      return res.json((await pool.query("SELECT * FROM leads WHERE id = $1", [lead.id])).rows[0]);
+    }
     if (onlyThanked && hasLeads) {
       const at = req.body.thankedAt ? new Date().toISOString() : null;
       await pool.query("UPDATE leads SET thanked_at = $1 WHERE id = $2", [at, lead.id]);

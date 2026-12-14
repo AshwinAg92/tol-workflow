@@ -6655,6 +6655,39 @@ function eventMoney(lead) {
   return { primary, total, received, balance: total - received };
 }
 
+// Change the agreed amount — also on a Completed event, when it was finally settled at a different figure.
+function openEditTotalModal(lead) {
+  const { primary } = eventMoney(lead);
+  const extra = Number(primary.reimbursement_due || 0);
+  const root = document.getElementById("modalRoot");
+  const layer = document.createElement("div");
+  layer.innerHTML = `<div class="modal-overlay" style="z-index:70;"><div class="modal-card" style="width:420px;">
+    <div class="modal-head"><h3>✎ Final amount — ${escH(primary.name)}</h3><button class="icon-btn" aria-label="Close" data-close>${ICON_X}</button></div>
+    <div class="modal-body" style="padding-bottom:16px;">
+      <label>Agreed amount (₹)</label>
+      <input type="number" min="1" inputmode="numeric" data-amt value="${primary.final_amount || primary.quote_amount || ""}" />
+      <p class="muted small">Now ${inr(primary.final_amount || primary.quote_amount || 0)}.${extra ? ` Reimbursements billed to the client (${inr(extra)}) are added on top.` : ""}${primary.stage === "Completed" ? " This event is completed — the change is noted in its history." : ""}</p>
+      <div style="display:flex; justify-content:flex-end; gap:8px;"><button class="btn-ghost" data-close>Cancel</button><button class="btn-primary" data-save>Save</button></div>
+      <div class="small" data-msg style="color:#A6432B; margin-top:6px;"></div>
+    </div></div></div>`;
+  document.body.appendChild(layer);
+  const close = () => layer.remove();
+  layer.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
+  const input = layer.querySelector("[data-amt]"); input.focus(); input.select();
+  layer.querySelector("[data-save]").addEventListener("click", async (e) => {
+    const amt = Math.round(Number(input.value));
+    if (!(amt > 0)) { layer.querySelector("[data-msg]").textContent = "Enter the amount."; return; }
+    e.currentTarget.disabled = true;
+    try {
+      await api(`/api/leads/${primary.id}`, { method: "PATCH", body: JSON.stringify({ finalAmount: amt }) });
+      close();
+      await refreshLeads();
+      if (root.children.length) { teamWindowState = { leadId: lead.id, tab: "money" }; openAssignTeamModal(lead.id); } // redraw the event window, still on Money
+      renderMain();
+    } catch (err) { layer.querySelector("[data-msg]").textContent = err.message; e.currentTarget.disabled = false; }
+  });
+}
+
 function sendBalanceReminder(lead, balance) {
   const due = lead.balance_due_date || lead.date;
   const overdue = due && due < todayYmd();
@@ -6698,7 +6731,7 @@ function eventHubHtml(lead) {
       <div class="card ev-card" data-tab="money">
         <div class="section-label" style="margin-top:0;">Client payments</div>
         <div class="ev-money">
-          <div><span class="muted small">Total</span><b class="mono">${inr(m.total)}</b></div>
+          <div><span class="muted small">Total${hasLeadsAccess() ? ` <button type="button" class="link small" data-ev="edittotal" title="Change the agreed amount">✎ Edit</button>` : ""}</span><b class="mono">${inr(m.total)}</b></div>
           <div><span class="muted small">Received</span><b class="mono" style="color:var(--success);">${inr(m.received)}</b></div>
           <div><span class="muted small">Balance</span><b class="mono" style="color:${m.balance > 0 ? "var(--danger)" : "var(--success)"};">${inr(m.balance)}</b></div>
         </div>
@@ -6813,6 +6846,7 @@ function wireEventHub(root, lead) {
   on("needs", open(() => openRequirementsModal(lead)));
   on("prep", open(() => openPrepModal(lead)));
   on("remind", () => sendBalanceReminder(lead, eventMoney(lead).balance));
+  on("edittotal", () => openEditTotalModal(lead));
   on("confirmation", open(() => openConfirmationMessageModal(lead)));
   on("rider", open(() => openTechRiderModal(lead)));
   on("documents", open(() => openLeadDocumentsModal(lead)));
