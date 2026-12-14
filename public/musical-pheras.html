@@ -113,6 +113,16 @@
   .pill.primary:hover{background:var(--ember);}
   .pill[disabled]{opacity:.35; cursor:default;}
   .pill.on{border-color:var(--marigold); color:var(--marigold);}
+  .lyrics{display:none; margin-top:14px; padding:16px 16px 14px; border-radius:14px; background:rgba(240,164,56,.08); border:1px solid #5A3622;}
+  .lyrics.show{display:block;}
+  .lyrics .ly-l{font-family:'JetBrains Mono',monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--marigold);}
+  .lyrics .ly-line{margin-top:10px;}
+  .lyrics .ly-s{font-size:21px; line-height:1.55; color:#E9CFAF;}
+  .lyrics .ly-r{font-size:14px; font-style:italic; color:#B89A80; margin-top:2px;}
+  .lyrics .ly-t{font-size:13.5px; color:#C9A78A; margin-top:12px; padding-top:10px; border-top:1px dashed #5A3622;}
+  .lyrics .ly-play{margin-top:12px;}
+  .now-playing.lyrics-open .np-m, .now-playing.lyrics-open .np-t{display:none;}
+  .mantra{cursor:pointer;}
   .now-playing{display:none; margin-top:14px; padding:12px 10px; border-radius:14px; background:rgba(240,164,56,.08); border:1px solid #5A3622;}
   .now-playing.show{display:block;}
   .now-playing .np-l{font-family:'JetBrains Mono',monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--marigold);}
@@ -244,7 +254,7 @@
     <div class="section-head">
       <span class="tag light">The saptapadi</span>
       <h2>Walk the seven steps.</h2>
-      <p>Tap a diya, or press Next. Each step has its own line in Sanskrit, a few thousand years old. Press “Sing along” to follow it word by word, the way your guests will on the day.</p>
+      <p>Tap a diya, or press Next. Each step has its own line in Sanskrit, a few thousand years old. Tap the Sanskrit to follow it word by word, the way your guests will on the day, or press “Sing along” for the words of Sarva Mangal.</p>
     </div>
     <div class="steps-grid">
       <svg class="mandap" id="mandap" viewBox="0 0 400 400" role="group" aria-label="The seven steps around the sacred fire">
@@ -287,6 +297,15 @@
           <button class="pill" id="singBtn">🎵 Sing along</button>
           <button class="pill" id="walkBtn">▶ Walk all seven</button>
           <button class="pill" id="soundBtn" aria-pressed="false" title="Play the mantra while you walk">🔈 Sound off</button>
+        </div>
+        <div class="lyrics" id="lyrics" aria-live="polite">
+          <div class="ly-l">Sing along · सर्व मङ्गल</div>
+          <div class="ly-line"><div class="ly-s skt" lang="sa"><span class="w">सर्वमङ्गलमाङ्गल्ये</span> <span class="w">शिवे</span> <span class="w">सर्वार्थसाधिके</span> ।</div>
+            <div class="ly-r"><span class="w">sarva-maṅgala-māṅgalye</span> <span class="w">śive</span> <span class="w">sarvārtha-sādhike</span></div></div>
+          <div class="ly-line"><div class="ly-s skt" lang="sa"><span class="w">शरण्ये</span> <span class="w">त्र्यम्बके</span> <span class="w">गौरि</span> <span class="w">नारायणि</span> <span class="w">नमोऽस्तु</span> <span class="w">ते</span> ॥</div>
+            <div class="ly-r"><span class="w">śaraṇye</span> <span class="w">tryambake</span> <span class="w">gauri</span> <span class="w">nārāyaṇi</span> <span class="w">namo'stu</span> <span class="w">te</span></div></div>
+          <div class="ly-t">“You who are the blessing in every blessing, who bring every wish to fulfilment, our refuge, Gauri, Narayani — we bow to you.”</div>
+          <button class="pill ly-play" id="lyPlay">🔊 Play the mantra</button>
         </div>
         <div class="now-playing" id="nowPlaying">
           <div class="np-l"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</div>
@@ -552,7 +571,29 @@
     if (e.key === "ArrowLeft") document.getElementById("prevBtn").click();
   });
 
-  // Sing along: the Sanskrit and its sound light up word by word.
+  // Sing along: opens the words of Sarva Mangal, lit up word by word at chanting pace (on a loop while open).
+  var lyrics = document.getElementById("lyrics"), singBtn = document.getElementById("singBtn"), lyTimer = null;
+  var lyS = lyrics.querySelectorAll(".ly-s .w"), lyR = lyrics.querySelectorAll(".ly-r .w");
+  function lyricsOpen(open) {
+    lyrics.classList.toggle("show", open);
+    np.classList.toggle("lyrics-open", open);
+    singBtn.textContent = open ? "✕ Close lyrics" : "🎵 Sing along";
+    singBtn.classList.toggle("on", open);
+    clearInterval(lyTimer);
+    var clear = function () { lyS.forEach(function (w) { w.classList.remove("hl"); }); lyR.forEach(function (w) { w.classList.remove("hl"); }); };
+    clear();
+    if (!open) return;
+    var k = 0;
+    var tick = function () {
+      clear();
+      if (k >= lyS.length) { k = 0; return; } // a short breath before it starts again
+      lyS[k].classList.add("hl"); if (lyR[k]) lyR[k].classList.add("hl"); k++;
+    };
+    tick(); lyTimer = setInterval(tick, 1500);
+    document.getElementById("lyPlay").style.display = soundOn ? "none" : "";
+  }
+  document.getElementById("lyPlay").addEventListener("click", function () { if (!soundOn) soundBtn.click(); this.style.display = "none"; });
+  // Tapping a step's Sanskrit line still lights it up word by word.
   var singTimer = null;
   function sing() {
     if (cur < 0 || cur > 6) return;
@@ -566,7 +607,8 @@
     };
     tick(); singTimer = setInterval(tick, 850);
   }
-  document.getElementById("singBtn").addEventListener("click", function () { stopWalk(); sing(); });
+  singBtn.addEventListener("click", function () { lyricsOpen(!lyrics.classList.contains("show")); });
+  body.addEventListener("click", function (e) { if (e.target.closest(".mantra")) sing(); });
 
   // Walk all seven, on its own.
   var walkTimer = null;
