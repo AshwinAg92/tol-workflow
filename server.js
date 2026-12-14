@@ -8033,13 +8033,15 @@ app.post("/api/member-registration/disable", requireAuth, requireAdmin, async (r
 });
 
 const REG_LABELS = ["Aadhaar", "Passport", "PAN card", "Driving licence", "Voter ID", "Other document"];
+const SOCIAL_ROLES = ["Content creator", "Video editor", "Photographer", "Videographer", "Social media manager", "Graphic designer", "Reels / shorts editor", "Copywriter"];
 async function regFormPage(req, res, ok) {
   res.setHeader("Cache-Control", "no-store");
+  const social = req.query.team === "social"; // the social media team's version of the form
   const css = `body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:560px;margin:0 auto}h1{font-size:23px;margin:0 0 4px}.m{color:#7A6A58;font-size:13px}label{display:block;font-size:13px;color:#7A6A58;margin:14px 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:11px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.r2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-top:12px}button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:16px;cursor:pointer}button:disabled{opacity:.6}.hp{position:absolute;left:-9999px}#err{color:#A6432B;margin-top:12px;font-size:14px}`;
   if (!ok) return res.status(404).send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Registration</title><style>${css}</style></head><body><div class="w"><h1>This link isn't active</h1><p class="m">Please ask Together, Out Loud for a fresh registration link.</p></div></body></html>`);
   const BASE_INST = ["Vocals", "Keyboard", "Tabla", "Drummer", "Bass Guitar", "Guitar", "Flute", "Octopad", "Dholak", "Violin", "Harmonium", "Percussion", "Photographer", "Sound Engineer"];
   const instRows = (await pool.query("SELECT instruments FROM team WHERE instruments IS NOT NULL")).rows.flatMap((r) => r.instruments.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.replace(/ player$/i, "")));
-  const instList = [...new Map([...BASE_INST, ...instRows].filter((i) => i && !/^(admin|manager)$/i.test(i)).map((i) => [i.toLowerCase(), i])).values()].sort((a, b) => a.localeCompare(b));
+  const instList = social ? SOCIAL_ROLES : [...new Map([...BASE_INST, ...instRows].filter((i) => i && !/^(admin|manager)$/i.test(i)).map((i) => [i.toLowerCase(), i])).values()].sort((a, b) => a.localeCompare(b));
   const cityRows = (await pool.query("SELECT DISTINCT base_city AS city FROM team WHERE base_city IS NOT NULL")).rows.map((r) => r.city);
   const cityList = [...new Map(cityRows.filter(Boolean).map((c) => [c.toLowerCase(), c])).values()].sort((a, b) => a.localeCompare(b));
   const slot = (n, req_, title) => `<div class="c"><div style="font-weight:700">${title}${req_ ? " *" : ""}</div>
@@ -8047,20 +8049,22 @@ async function regFormPage(req, res, ok) {
     <label>Photo or PDF</label><input type="file" name="file${n}" accept="image/*,application/pdf" ${req_ ? "required" : ""}></div>`;
   res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Join Together, Out Loud</title><style>${css}</style></head><body><div class="w">
 <div style="text-align:center;margin-bottom:14px"><img src="/logo.png?v=2" alt="" width="64" height="64" style="object-fit:contain"><div style="letter-spacing:.16em;font-size:12px;font-weight:700;color:#B5541C;margin-top:4px">TOGETHER, OUT LOUD</div></div>
-<h1>Join Together, Out Loud</h1><p class="m">Artist registration. Please fill this in once — your details go only to our team and are used for bookings and travel.</p>
+<h1>Join Together, Out Loud</h1><p class="m">${social ? "Social media team registration. Please fill this in once — your details go only to our team and are used for events and travel." : "Artist registration. Please fill this in once — your details go only to our team and are used for bookings and travel."}</p>
 <form id="f" autocomplete="on">
-<div class="hp"><label>Website</label><input name="website" tabindex="-1" autocomplete="off"></div>
+<div class="hp"><label>Website</label><input name="website" tabindex="-1" autocomplete="off"></div>${social ? `<input type="hidden" name="team" value="social">` : ""}
 <label>Full name (exactly as on your ID) *</label><input name="name" required maxlength="120">
 <div class="r2"><div><label>WhatsApp number *</label><input name="phone" type="tel" required maxlength="20"></div><div><label>Email</label><input name="email" type="email" maxlength="120"></div></div>
-<label>Instrument(s) / role * <span class="m">(pick all that you play)</span></label>
+<label>${social ? `What you do * <span class="m">(pick all that apply)</span>` : `Instrument(s) / role * <span class="m">(pick all that you play)</span>`}</label>
 <details id="instDd" class="c" style="margin-top:4px;padding:0"><summary style="cursor:pointer;list-style:none;padding:11px 12px;display:flex;justify-content:space-between;gap:8px;align-items:center"><span id="instSel" style="color:#7A6A5A">Choose from the list</span><span aria-hidden="true">&#9662;</span></summary>
 <div style="border-top:1px solid #E6D9C4;padding:10px 12px;display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;max-height:260px;overflow:auto">${instList.map((i) => `<label style="display:flex;gap:8px;align-items:center;margin:0;color:#3A2A1A"><input type="checkbox" name="inst" value="${escHtml(i)}" style="width:auto"> ${escHtml(i)}</label>`).join("")}</div></details>
-<label>Not in the list? (optional, comma-separated)</label><input name="otherInst" maxlength="80" placeholder="e.g. Sarod">
+<label>Not in the list? (optional, comma-separated)</label><input name="otherInst" maxlength="80" placeholder="${social ? "e.g. Podcast editor" : "e.g. Sarod"}">
 <label>Base city *</label><input name="city" required maxlength="80" list="cities" autocomplete="off" placeholder="Start typing and pick your city"><datalist id="cities">${cityList.map((c) => `<option value="${escHtml(c)}"></option>`).join("")}</datalist>
 <div class="r2"><div><label>Date of birth</label><input name="dob" type="date"></div><div><label>Gender (for ticket booking)</label><select name="gender"><option value="">—</option><option>Male</option><option>Female</option><option>Other</option></select></div></div>
 <div class="r2"><div><label>Emergency contact name</label><input name="emName" maxlength="80"></div><div><label>Emergency contact phone</label><input name="emPhone" type="tel" maxlength="20"></div></div>
-<label>Your fee expectation per performance, if any (optional)</label><input name="fee" maxlength="120" placeholder="e.g. ₹5,000 per show, or leave blank">
+${social ? `<label>Expected monthly salary, if any (optional)</label><input name="fee" maxlength="120" placeholder="e.g. ₹20,000 a month, or leave blank">
 <label>Instagram (optional)</label><input name="instagram" maxlength="80" placeholder="@handle">
+<label>Portfolio / sample work link (optional)</label><input name="portfolio" maxlength="200" placeholder="Drive, Behance, YouTube…">` : `<label>Your fee expectation per performance, if any (optional)</label><input name="fee" maxlength="120" placeholder="e.g. ₹5,000 per show, or leave blank">
+<label>Instagram (optional)</label><input name="instagram" maxlength="80" placeholder="@handle">`}
 <label>Anything else we should know (optional)</label><textarea name="notes" rows="3" maxlength="600"></textarea>
 <h3 style="margin:22px 0 0">Documents</h3><p class="m" style="margin:2px 0 0">A government ID is needed so we can book your tickets. Photos or PDFs, up to 8 MB each.</p>
 ${slot(1, true, "ID card")}${slot(2, false, "Second ID (optional)")}${slot(3, false, "Other document (optional)")}
@@ -8070,7 +8074,7 @@ ${slot(1, true, "ID card")}${slot(2, false, "Second ID (optional)")}${slot(3, fa
 </div><script>
 const f=document.getElementById('f');const instSel=document.getElementById('instSel');f.addEventListener('change',(e)=>{if(e.target.name==='inst'){const v=[...f.querySelectorAll('input[name=inst]:checked')].map(x=>x.value);instSel.textContent=v.length?v.join(', '):'Choose from the list';instSel.style.color=v.length?'#2B2420':'#7A6A5A'}});f.addEventListener('submit',async(e)=>{e.preventDefault();const b=document.getElementById('go'),er=document.getElementById('err');er.textContent='';
 for(const n of [1,2,3]){const fl=f['file'+n].files[0];if(fl&&fl.size>8*1024*1024){er.textContent='Each file must be under 8 MB.';return}}
-if(!f.querySelector('input[name=inst]:checked')&&!f.otherInst.value.trim()){er.textContent='Please pick at least one instrument.';return}
+if(!f.querySelector('input[name=inst]:checked')&&!f.otherInst.value.trim()){er.textContent=${social ? "'Please pick at least one role.'" : "'Please pick at least one instrument.'"};return}
 b.disabled=true;b.textContent='Uploading…';
 try{const r=await fetch(location.pathname,{method:'POST',body:new FormData(f)});const j=await r.json().catch(()=>({}));
 if(!r.ok)throw new Error(j.error||'Something went wrong — please try again.');f.style.display='none';document.querySelector('.m').style.display='none';document.querySelector('h1').style.display='none';document.getElementById('done').style.display='block';window.scrollTo(0,0)}
@@ -8115,6 +8119,7 @@ async function regSubmit(req, res) {
     name: t("name", 120), phone: t("phone", 20), email: t("email", 120), role: regRole(req.body), city: t("city", 80),
     dob: t("dob", 12), gender: t("gender", 12), emName: t("emName", 80), emPhone: t("emPhone", 20),
     instagram: t("instagram", 80), fee: t("fee", 120), notes: t("notes", 600),
+    ...(req.body.team === "social" ? { team: "social", portfolio: t("portfolio", 200) } : {}),
   };
   if (!data.name || !data.role || !data.city) return res.status(400).json({ error: "Please fill in name, role and base city." });
   if (data.phone.replace(/\D/g, "").length < 10) return res.status(400).json({ error: "Please enter a valid WhatsApp number." });
@@ -8170,12 +8175,13 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
   const INST_ALIAS = { drum: "drummer", drums: "drummer", vocal: "vocals", singer: "vocals", vocalist: "vocals", keys: "keyboard", keyboardist: "keyboard", guitarist: "guitar", "bass": "bass guitar", bassist: "bass guitar" };
   const canonInst = (v) => canon(INST_ALIAS[norm(v)] || v, knownInst);
   const instruments = [...new Set(String((b.role ?? d.role) || "").split(",").map((x) => x.trim()).filter(Boolean).map(canonInst))].join(", ");
-  const details = { legalName: d.name, dob: d.dob, gender: d.gender, emergencyName: d.emName, emergencyPhone: d.emPhone, instagram: d.instagram, feeExpectation: d.fee, notes: d.notes };
-  const notes = [d.fee ? `Fee expectation: ${d.fee}` : "", d.instagram ? `Instagram: ${d.instagram}` : "", d.notes || ""].filter(Boolean).join(" \u00b7 ");
+  const social = d.team === "social";
+  const details = { legalName: d.name, dob: d.dob, gender: d.gender, emergencyName: d.emName, emergencyPhone: d.emPhone, instagram: d.instagram, feeExpectation: d.fee, notes: d.notes, ...(social ? { portfolio: d.portfolio, salaryExpectation: d.fee } : {}) };
+  const notes = [d.fee ? `${social ? "Salary expectation" : "Fee expectation"}: ${d.fee}` : "", d.instagram ? `Instagram: ${d.instagram}` : "", social && d.portfolio ? `Portfolio: ${d.portfolio}` : "", d.notes || ""].filter(Boolean).join(" \u00b7 ");
   await pool.query(`INSERT INTO team (id, name, role, phone, email, specialty, base_city, reg_details, kind, instruments, notes)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'freelance',$9,$10)`,
-    [teamId, name, instruments || "Musician", (b.phone ?? d.phone) || null, d.email || null, instruments || null,
-     canon((b.baseCity ?? d.city) || "", knownCities) || null, JSON.stringify(details), instruments || null, notes || null]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$11,$9,$10)`,
+    [teamId, name, instruments || (social ? "Social media" : "Musician"), (b.phone ?? d.phone) || null, d.email || null, instruments || null,
+     canon((b.baseCity ?? d.city) || "", knownCities) || null, JSON.stringify(details), instruments || null, notes || null, social ? "social" : "freelance"]);
   const files = (await pool.query("SELECT * FROM member_registration_files WHERE registration_id = $1", [reg.id])).rows;
   for (const f of files) {
     await pool.query("INSERT INTO team_id_docs (id, team_id, label, original_name, mime_type, file_data, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
@@ -8183,7 +8189,7 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
   }
   await pool.query("DELETE FROM member_registration_files WHERE registration_id = $1", [reg.id]);
   await pool.query("UPDATE member_registrations SET status = 'approved', team_id = $1 WHERE id = $2", [teamId, reg.id]);
-  logActivity(req, `Artist registration approved into Team (freelance): ${name}`, null);
+  logActivity(req, `${social ? "Social media team" : "Artist"} registration approved into Team (${social ? "social media" : "freelance"}): ${name}`, null);
   res.json({ teamId });
 });
 app.post("/api/member-registrations/:id/reject", requireAuth, requireAdmin, async (req, res) => {

@@ -4888,10 +4888,10 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
   content.innerHTML = `
     ${pendingRegs.length ? `
       <div class="card" style="margin-bottom:20px; border-color:#B5541C;">
-        <div class="section-label" style="color:#B5541C;">New artist registrations (${pendingRegs.length})</div>
-        <p class="muted small" style="margin-top:-4px;">Submitted through your registration link or the website. Review the details and ID, then approve to add them to the team as Freelance.</p>
+        <div class="section-label" style="color:#B5541C;">New registrations (${pendingRegs.length})</div>
+        <p class="muted small" style="margin-top:-4px;">Submitted through your registration links or the website. Review the details and ID, then approve to add them to the team (artists as Freelance, social media as Social media team).</p>
         ${pendingRegs.map((r) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-top:1px solid #EFE6D6;">
-          <div><b>${(r.data.name || "").replace(/</g, "&lt;")}</b> <span class="muted small">· ${(r.data.role || "").replace(/</g, "&lt;")} · ${(r.data.city || "").replace(/</g, "&lt;")}${r.duplicateOf ? ` · ⚠ phone matches ${r.duplicateOf.name.replace(/</g, "&lt;")}` : ""}</span></div>
+          <div><b>${(r.data.name || "").replace(/</g, "&lt;")}</b>${r.data.team === "social" ? " " + SOCIAL_BADGE : ""} <span class="muted small">· ${(r.data.role || "").replace(/</g, "&lt;")} · ${(r.data.city || "").replace(/</g, "&lt;")}${r.duplicateOf ? ` · ⚠ phone matches ${r.duplicateOf.name.replace(/</g, "&lt;")}` : ""}</span></div>
           <button class="btn-primary reg-review-btn" data-reg-id="${r.id}" style="font-size:12.5px; padding:5px 12px;">Review</button></div>`).join("")}
       </div>` : ""}
     ${isAdmin && LEADS.some((l) => l.is_seed) ? `
@@ -7791,7 +7791,7 @@ async function openRegistrationLinkModal() {
     const active = info.token && info.enabled;
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card">
-        <div class="modal-head"><h3>🔗 Artist registration link</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>🔗 Registration links</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small" style="margin-top:0;">Share this link with any artist you want to add. They fill in their own details and upload their ID. Nothing is added to your team until you approve it here in the Team tab.</p>
           ${active ? `
@@ -7800,6 +7800,13 @@ async function openRegistrationLinkModal() {
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
               <button class="btn-primary" id="regCopyBtn">🔗 Copy link</button>
               <button class="btn-ghost" id="regWaBtn">💬 Share on WhatsApp</button>
+            </div>
+            <div class="section-label" style="margin-top:16px;">📸 Social media team</div>
+            <p class="muted small" style="margin-top:-4px;">The same form for your social media team: what they do, expected monthly salary, portfolio and ID. Approved people join as Social media team.</p>
+            <input id="regSocialInput" readonly value="${linkOf(info.token)}?team=social" onclick="this.select()" />
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+              <button class="btn-primary" id="regSocialCopyBtn">🔗 Copy link</button>
+              <button class="btn-ghost" id="regSocialWaBtn">💬 Share on WhatsApp</button>
             </div>
             <p class="muted small" style="margin-top:14px;">${info.pending ? `${info.pending} registration(s) waiting for your review in the Team tab.` : "No registrations waiting."}</p>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
@@ -7822,6 +7829,14 @@ async function openRegistrationLinkModal() {
     root.querySelector("#regCopyBtn")?.addEventListener("click", async (e) => {
       try { await navigator.clipboard.writeText(linkOf(info.token)); e.currentTarget.textContent = "✓ Copied"; } catch { prompt("Copy this link:", linkOf(info.token)); }
     });
+    root.querySelector("#regSocialCopyBtn")?.addEventListener("click", async (e) => {
+      const url = linkOf(info.token) + "?team=social";
+      try { await navigator.clipboard.writeText(url); e.currentTarget.textContent = "✓ Copied"; } catch { prompt("Copy this link:", url); }
+    });
+    root.querySelector("#regSocialWaBtn")?.addEventListener("click", () => {
+      const msg = `Hi! Please fill in this short form with your details and upload your ID so we can add you to the Together, Out Loud social media team:\n\n${linkOf(info.token)}?team=social\n\nThank you!`;
+      goWhatsApp(`https://wa.me/?text=${encodeURIComponent(msg)}`);
+    });
     root.querySelector("#regWaBtn")?.addEventListener("click", () => {
       const msg = `Hi! Please fill in this short form with your details and upload your ID so we can add you to the Together, Out Loud team:\n\n${linkOf(info.token)}\n\nThank you!`;
       goWhatsApp(`https://wa.me/?text=${encodeURIComponent(msg)}`);
@@ -7836,23 +7851,23 @@ function openRegistrationReviewModal(reg, onDone) {
   const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card">
-      <div class="modal-head"><h3>Review registration</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>Review registration${d.team === "social" ? " · 📸 Social media team" : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         ${reg.duplicateOf ? `<p class="small" style="background:#FFF4E5; color:#8A5A1F; padding:8px 10px; border-radius:6px;">⚠ This phone number already belongs to <b>${esc(reg.duplicateOf.name)}</b> in your team. Reject this if it's the same person.</p>` : ""}
         <label>Name</label><input id="rvName" value="${esc(d.name)}" />
         <div class="row-2"><div><label>Role</label><input id="rvRole" value="${esc(d.role)}" /></div><div><label>Base city</label><input id="rvCity" value="${esc(d.city)}" /></div></div>
         <label>Phone</label><input id="rvPhone" value="${esc(d.phone)}" />
         <div id="rvFeeBox" style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;">
-          <div class="muted small" style="font-weight:600; letter-spacing:.04em;">\uD83D\uDCB0 FEE EXPECTATION (per performance)</div>
+          <div class="muted small" style="font-weight:600; letter-spacing:.04em;">\uD83D\uDCB0 ${d.team === "social" ? "SALARY EXPECTATION (per month)" : "FEE EXPECTATION (per performance)"}</div>
           <div style="font-size:16px; font-weight:700; color:#8A5A1F;">${d.fee ? esc(d.fee) : `<span class="muted" style="font-weight:400; font-size:13px;"><i>Not stated \u2014 agree it when you first book them</i></span>`}</div>
         </div>
         <div class="muted small" style="margin-top:10px; line-height:1.6;">
-          ${[["Email", d.email], ["DOB", d.dob], ["Gender", d.gender], ["Emergency contact", [d.emName, d.emPhone].filter(Boolean).join(" ")], ["Instagram", d.instagram], ["Notes", d.notes]]
+          ${[["Email", d.email], ["DOB", d.dob], ["Gender", d.gender], ["Emergency contact", [d.emName, d.emPhone].filter(Boolean).join(" ")], ["Instagram", d.instagram], ...(d.team === "social" ? [["Portfolio", d.portfolio]] : []), ["Notes", d.notes]]
             .map(([k, v]) => `<span>${k}: ${v ? esc(v) : `<i>not provided</i>`}</span>`).join("<br>")}
         </div>
         <div style="margin-top:10px; font-weight:700;">Documents</div>
         ${reg.files.map((f) => `<div style="font-size:13px; margin-top:4px;">📎 ${esc(f.label)} — <a href="${f.url}" target="_blank" rel="noopener">${esc(f.original_name)}</a></div>`).join("")}
-        <p class="muted small" style="margin-top:12px;">Approving adds them to your Team list as Freelance, with their documents saved as travel IDs. You can change them to Core any time from their card.</p>
+        <p class="muted small" style="margin-top:12px;">${d.team === "social" ? "Approving adds them to your Team list as Social media team, with their documents saved as travel IDs. Then set their pay under 💼 Salary & access on their card." : "Approving adds them to your Team list as Freelance, with their documents saved as travel IDs. You can change them to Core any time from their card."}</p>
       </div>
       <div class="modal-foot"><button class="btn-ghost" id="rvReject" style="color:#A6432B;">Reject</button><button class="btn-primary" id="rvApprove">Approve & add to Team</button></div>
     </div></div>`;
