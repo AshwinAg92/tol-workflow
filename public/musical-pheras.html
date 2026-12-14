@@ -574,7 +574,7 @@
   // following the video's own clock. WORD_TIMES = when each of the 9 words starts (seconds into the video),
   // MANTRA_END = when the recitation ends (the video then goes back to the first word). Timed by hand with
   // /musical-pheras?time-words=1. Until they are set, the words move at an even pace from YT_START.
-  var WORD_TIMES = null, MANTRA_END = null;
+  var WORD_TIMES = [18.06, 19.97, 22.92, 24.2, 25.8, 27.98, 30.15, 36.79, 38.11], MANTRA_END = 39.03;
   try { var saved = JSON.parse(localStorage.getItem("tolMantraTimes") || "null"); if (saved && !WORD_TIMES) { WORD_TIMES = saved.words; MANTRA_END = saved.end; } } catch (e) {}
   var lyrics = document.getElementById("lyrics"), singBtn = document.getElementById("singBtn"), lyTimer = null, lyStartedSound = false;
   var lyS = lyrics.querySelectorAll(".ly-s .w"), lyR = lyrics.querySelectorAll(".ly-r .w"), lyLit = -2;
