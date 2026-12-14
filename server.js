@@ -7600,7 +7600,8 @@ async function ratingsLaunch() {
   return ratingsLaunchDay;
 }
 // The events one artist still has to rate: played (accepted), over (the last date of a combo has passed), on or after
-// the launch day, with at least one other artist on the line-up. Founders neither rate nor get rated.
+// the launch day, with at least one other person on the line-up. Everyone on the line-up (artists, social media, anyone
+// added who never tapped Accept) gets rated, except the founders, who neither rate nor get rated.
 async function ratingsDueFor(teamId, founders) {
   founders = founders || await founderTeamIds();
   if (founders.has(teamId)) return [];
@@ -7620,7 +7621,7 @@ async function ratingsDueFor(teamId, founders) {
     const key = dates[0].id;
     if ((await pool.query("SELECT 1 FROM artist_ratings WHERE lead_id = $1 AND rater_team_id = $2 LIMIT 1", [key, teamId])).rows.length) continue;
     const people = (await pool.query(`SELECT DISTINCT t.id, t.name, t.role FROM event_assignments ea JOIN team t ON t.id = ea.team_id
-      WHERE ea.lead_id = ANY($1) AND ea.status = 'accepted' AND ea.team_id <> $2 AND COALESCE(t.kind, '') <> 'social' ORDER BY t.name`, [dates.map((d) => d.id), teamId])).rows
+      WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND ea.team_id <> $2 ORDER BY t.name`, [dates.map((d) => d.id), teamId])).rows
       .filter((p) => !founders.has(p.id)).map((p) => ({ teamId: p.id, name: p.name, role: p.role || "" }));
     if (!people.length) continue;
     out.push({ leadId: key, place: placeOf(dates[0]), date: dates[0].date, lastDate: dates[dates.length - 1].date, people });
