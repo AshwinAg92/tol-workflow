@@ -16722,8 +16722,8 @@ function renderPerformerTabContent() {
   if (performerTab === "events") {
     const list = perfEventsView === "past" ? portal.past : portal.upcoming;
     body.innerHTML = `
-      <div class="perf-seg"><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">Played (${portal.past.length})</button></div>
-      ${list.length ? list.map((e) => perfEventRow(e)).join("") : `<p class="muted small">${perfEventsView === "past" ? "No played events yet." : "No upcoming events assigned to you."}</p>`}`;
+      <div class="perf-seg"><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">${portal.kind === "social" ? "Covered" : "Played"} (${portal.past.length})</button></div>
+      ${list.length ? list.map((e) => perfEventRow(e)).join("") : `<p class="muted small">${perfEventsView === "past" ? (portal.kind === "social" ? "No covered events yet." : "No played events yet.") : "No upcoming events assigned to you."}</p>`}`;
     body.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { perfEventsView = b.dataset.seg; renderPerformerTabContent(); }));
     wireRows();
     return;
