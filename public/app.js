@@ -1865,7 +1865,7 @@ function renderNav() {
     if (n.id === "quotation") return hasAccountsAccess() && (!Array.isArray(perms) || perms.includes("quotation"));
     // Team tab (and the Musicians pool inside it) is admin-only for now — a manager
     // shouldn't be able to browse the wider musician pool. Re-open later by relaxing this.
-    if (n.id === "team") return CURRENT_USER?.accessLevel === "admin";
+    if (n.id === "team") return CURRENT_USER?.accessLevel === "admin" && !hasAccountsAccess(); // otherwise it's the Team tab in Team Manager
     if (n.id === "teampay") return CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess();
     return n.id === "dashboard" || !Array.isArray(perms) || perms.includes(n.id);
   });
@@ -1880,6 +1880,7 @@ function renderNav() {
     const extra = [{ id: "myrevenue", label: "My Revenue" }, { id: "mycash", label: "My Cash" }];
     visibleNav = at >= 0 ? [...visibleNav.slice(0, at + 1), ...extra, ...visibleNav.slice(at + 1)] : [...visibleNav.slice(0, overviewEnd), ...extra, ...visibleNav.slice(overviewEnd)];
   }
+  if ((currentTab === "team" || currentTab === "musicians") && visibleNav.some((n) => n.id === "teampay")) { currentTab = "teampay"; teamPayView.tab = "team"; }
   if (!visibleNav.some((n) => n.id === currentTab)) currentTab = "dashboard";
 
   function navRow(id, label, inFavList = false) {
@@ -4859,13 +4860,16 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
 // you, with logins) and "musicians" (a wider freelance pool, filterable by
 // city/instrument, that can be promoted into Team). They share one nav
 // entry and header so the sidebar stays uncluttered.
-async function renderTeam(main, subTab = "team") {
+async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
+  // Inside Team Manager it stays embedded however it redraws itself (adding someone, switching sub-tab…).
+  if (embedded) main.dataset.embeddedTeam = "1";
+  embedded = embedded || main.dataset.embeddedTeam === "1";
   const isAdmin = CURRENT_USER?.accessLevel === "admin";
   const canManage = canManageTeam();
 
   main.innerHTML = `
-    <div class="view-head">
-      <div><h2>Team</h2><p class="muted">Everyone you work with \u2014 your core band and freelancers \u2014 in one list. Search or filter by city, instrument or type, and assign anyone to any event.</p></div>
+    <div class="view-head"${embedded ? ` style="margin-bottom:10px;"` : ""}>
+      ${embedded ? `<div><p class="muted" style="margin:0;">Everyone you work with — core band and freelancers. Search or filter by city, instrument or type.</p></div>` : `<div><h2>Team</h2><p class="muted">Everyone you work with \u2014 your core band and freelancers \u2014 in one list. Search or filter by city, instrument or type, and assign anyone to any event.</p></div>`}
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         ${isAdmin ? `<button class="btn-ghost" id="ratingsBtn">⭐ Ratings</button>` : ""}
         ${isAdmin ? `<button class="btn-ghost" id="regLinkBtn">\ud83d\udd17 Registration link</button>` : ""}
@@ -11067,7 +11071,7 @@ function drawTeamClaims(box, claims, reload) {
 }
 
 async function renderTeamPay(main) {
-  main.innerHTML = `<div class="view-head"><div><h2>Team Manager</h2><p class="muted">Artists' pay, claims and messages, in one place.</p></div></div><p class="muted">Loading…</p>`;
+  main.innerHTML = `<div class="view-head"><div><h2>Team Manager</h2><p class="muted">Your team, their pay, claims and messages, in one place.</p></div></div><p class="muted">Loading…</p>`;
   const [data, claims, chats] = await Promise.all([api("/api/team-pay"), api("/api/reimbursements/pending").catch(() => []), api("/api/chat/threads").catch(() => null)]);
   const chatUnread = chats ? chats.threads.reduce((t, x) => t + (x.unread || 0), 0) : 0;
   if (currentTab !== "teampay") return;
@@ -11115,8 +11119,13 @@ async function renderTeamPay(main) {
   };
   main.innerHTML = `
     <div class="view-head">
-      <div><h2>Team Manager</h2><p class="muted">Artists' pay, claims and messages, in one place.</p></div>
+      <div><h2>Team Manager</h2><p class="muted">Your team, their pay, claims and messages, in one place.</p></div>
       <div class="dash-head-actions"><button class="btn-primary dash-head-btn" id="tpAdvance" title="Pay an artist before their dues">💸 <span class="btn-label">Pay advance</span></button><button class="btn-ghost dash-head-btn" id="tpRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div>
+    </div>
+    <div class="tp-main-tabs" role="tablist">
+      <button type="button" role="tab" data-tpm="pay">💸 Payments${claims.length ? ` <span class="tp-tab-count" title="Claims waiting">${claims.length}</span>` : ""}</button>
+      <button type="button" role="tab" data-tpm="chat">💬 Chat<span class="tp-tab-count" id="tpChatCount"${chatUnread ? "" : " hidden"}>${chatUnread}</span></button>
+      <button type="button" role="tab" data-tpm="team">👥 Artists</button>
     </div>
     <div class="today-stats">
       <div class="card dash-stat"><div class="muted">Owed now</div><div class="mono big" style="color:${owedTotal ? "var(--danger)" : "var(--success)"};">${inr(owedTotal)}</div><div class="muted small">${owing.length} artist${owing.length === 1 ? "" : "s"}${advanceTotal ? ` · ${inr(advanceTotal)} paid extra to others` : ""}</div></div>
@@ -11124,12 +11133,13 @@ async function renderTeamPay(main) {
       <button type="button" class="card dash-stat dash-stat-click tp-stat" id="tpPaidStat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div><div class="muted small">${inr(paidEver)} paid in all · see payments ›</div></button>
     </div>
     <div class="tp-bar">
-      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button><button type="button" role="tab" data-tpt="claims">Claims${claims.length ? ` <span class="tp-tab-count">${claims.length}</span>` : ""}</button><button type="button" role="tab" data-tpt="chat">💬 Chat<span class="tp-tab-count" id="tpChatCount"${chatUnread ? "" : " hidden"}>${chatUnread}</span></button></div>
+      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button><button type="button" role="tab" data-tpt="claims">Claims${claims.length ? ` <span class="tp-tab-count">${claims.length}</span>` : ""}</button></div>
       <span class="tp-artist-pick"><span class="tp-search"><input type="search" id="tpArtistQ" placeholder="🔍 All artists — type a name" autocomplete="off" aria-label="Artist" role="combobox" aria-expanded="false" aria-controls="tpArtistList" value="${escH((TEAM.find((m) => m.id === teamPayView.artist) || {}).name || "")}" /><div class="tp-search-list" id="tpArtistList" role="listbox" hidden></div></span><button type="button" class="btn-ghost" id="tpLedgerOpen" title="Open this artist's ledger to view or send">📒 Ledger</button></span>
     </div>
     <div id="tpMade" hidden></div>
     <div id="tpClaims" hidden></div>
     <div id="tpChat" hidden></div>
+    <div id="tpTeam" hidden></div>
     <div id="tpToPay">
     ${claims.length ? `<div class="card" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🧾 ${claims.length} reimbursement claim${claims.length > 1 ? "s" : ""} waiting for you to approve or deny. Approved claims go on the artist's ledger and show up here to pay.</span><button class="btn-ghost" id="tpOpenClaims">Check claims</button></div>` : ""}
     ${doubles.length ? `<div class="card" style="margin-bottom:14px; border-color:var(--danger);"><b>⚠ The same fee is entered twice</b>${doubles.map((d) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;"><span>${escH(d.name)} · ${fmtDate(d.date)} · ${escH(d.place)} <span class="muted small">${d.amounts.map(inr).join(" + ")}</span></span><button class="btn-ghost tp-dup" data-id="${escH(d.id)}">Remove the extra ${inr(d.amount)}</button></div>`).join("")}</div>` : ""}
@@ -11158,16 +11168,22 @@ async function renderTeamPay(main) {
   const reload = async () => { const y = main.scrollTop, wy = window.scrollY; await renderTeamPay(main); main.scrollTop = y; window.scrollTo(0, wy); };
   let chatsOnce = chats; // first draw uses what was just loaded; later ones fetch fresh
   const show = () => {
-    const tab = ["made", "claims", "chat"].includes(teamPayView.tab) ? teamPayView.tab : "pay", onMade = tab === "made";
+    const tab = ["made", "claims", "chat", "team"].includes(teamPayView.tab) ? teamPayView.tab : "pay", onMade = tab === "made";
+    main.querySelector("#tpTeam").hidden = tab !== "team";
+    const section = tab === "chat" || tab === "team" ? tab : "pay";
+    if (section === "pay") teamPayView.lastPay = tab;
+    main.querySelector(".tp-bar").hidden = section !== "pay";
+    main.querySelectorAll("[data-tpm]").forEach((b) => { const on = b.dataset.tpm === section; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     main.querySelector("#tpMade").hidden = !onMade;
     main.querySelector("#tpChat").hidden = tab !== "chat";
-    main.querySelector(".today-stats").hidden = tab === "chat";
+    main.querySelector(".today-stats").hidden = tab === "chat" || tab === "team";
     main.querySelector("#tpLedgerOpen").hidden = tab === "chat";
     main.querySelector("#tpClaims").hidden = tab !== "claims";
     main.querySelector("#tpToPay").hidden = tab !== "pay";
     main.querySelectorAll("[data-tpt]").forEach((b) => { const on = b.dataset.tpt === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     if (onMade) drawTeamPayments(main.querySelector("#tpMade"), data, reload);
     else if (tab === "claims") drawTeamClaims(main.querySelector("#tpClaims"), claims, reload);
+    else if (tab === "team") { const tb = main.querySelector("#tpTeam"); if (!tb.dataset.drawn) { tb.dataset.drawn = "1"; renderTeam(tb, "team", { embedded: true }); } }
     else if (tab === "chat") { drawTeamChat(main.querySelector("#tpChat"), { chats: chatsOnce, onUnread: (n) => { const c = main.querySelector("#tpChatCount"); if (c) { c.textContent = n; c.hidden = !n; } } }); chatsOnce = null; }
     else {
       main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
@@ -11175,6 +11191,7 @@ async function renderTeamPay(main) {
     }
   };
   main.querySelectorAll("[data-tpt]").forEach((b) => b.addEventListener("click", () => { teamPayView.tab = b.dataset.tpt; show(); }));
+  main.querySelectorAll("[data-tpm]").forEach((b) => b.addEventListener("click", () => { teamPayView.tab = b.dataset.tpm === "pay" ? (teamPayView.lastPay || "pay") : b.dataset.tpm; show(); }));
   main.querySelector("#tpLedgerOpen").addEventListener("click", () => {
     if (!teamPayView.artist) { main.querySelector("#tpArtistQ").focus(); return alert("Pick the artist in the list first."); }
     openArtistLedger(teamPayView.artist);
@@ -15917,6 +15934,7 @@ function renderMain() {
   // Team, but a stale bookmark/localStorage value could still set currentTab
   // to it, so route that straight into Team's Musicians sub-tab instead of
   // hitting nothing.
+  else if ((currentTab === "team" || currentTab === "musicians") && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess()) { teamPayView.tab = "team"; currentTab = "teampay"; renderNav(); renderTeamPay(main); }
   else if (currentTab === "team" || currentTab === "musicians") renderTeam(main, currentTab === "musicians" ? "musicians" : "team");
   else if (currentTab === "accounts") renderAccounts(main);
   else if (currentTab === "myevents") renderMyEvents(main);

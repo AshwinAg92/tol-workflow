@@ -877,3 +877,10 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .pm-msg.them { align-self:flex-start; background:#fff; }
 .pm-msg .pm-meta { font-size:10.5px; color:var(--muted); margin-top:2px; }
 .tp-tab-count[hidden] { display:none; }
+.tp-artist-pick[hidden], #tpTeam[hidden] { display:none; }
+/* Team Manager: main sections (Payments / Chat / Artists) */
+.tp-main-tabs { display:flex; gap:4px; border-bottom:2px solid var(--hairline); margin:0 0 16px; overflow-x:auto; }
+.tp-main-tabs button { border:0; background:none; font:inherit; font-size:15.5px; font-weight:600; color:var(--muted); padding:10px 16px; margin-bottom:-2px; border-bottom:3px solid transparent; cursor:pointer; white-space:nowrap; }
+.tp-main-tabs button:hover { color:var(--ink); }
+.tp-main-tabs button.on { color:var(--terracotta); border-bottom-color:var(--terracotta); }
+.tp-bar[hidden] { display:none; }

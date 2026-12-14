@@ -29,7 +29,7 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Managers never see any commercials (fees, rates, quotes, payments, invoices) or artist fees. Team tab and Musicians pool are admin-only.
 - Musicians/freelancers see only an event's location (venue/city), never the client's name — in links, screens, notifications, messages.
 - Client-facing ledger: simple — total and total due only; do not expose fee-vs-reimbursement allocation.
-- Everything to do with artists' money (fees, reimbursement claims, advances, payments, ledgers) and the admin's chats with the team live in Team Manager (nav id `teampay`, formerly Team Pay); claims can also be approved in the event's Team & Expenses modal. Accounts is being phased out, so add nothing artist-related there.
+- Everything to do with artists' money (fees, reimbursement claims, advances, payments, ledgers) and the admin's chats with the team live in Team Manager (nav id `teampay`, formerly Team Pay; main tabs Payments / Chat / Artists — the old Team page is its Artists tab); claims can also be approved in the event's Team & Expenses modal. Accounts is being phased out, so add nothing artist-related there.
 - A Combo (`jam_pheras_both`, Bhajan Jamming & Musical Pheras) is one booking but two shows for the artists: their fee is two shows (`showsFor`/`artistShows`).
 - A Confirmed or Completed event's status changes only through the two-step check (`confirmStageChange`).
 - A nav link is added whenever a new website section is added. Gallery captions show only what the admin wrote. India map uses real geocoding only.
