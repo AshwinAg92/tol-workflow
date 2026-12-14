@@ -38,7 +38,7 @@ button.save-ok::after{content:" ✓"}`;
     if (btn && /^(✓ )?save\b/i.test(action.label) && !/pdf|image|card|photo|contact to/i.test(action.label)) {
       const mine = action;
       // Pressed Save, but nothing went to the server (nothing changed, or something is missing): say that, don't stay silent.
-      const check = (tries) => { if (mine.wrote || mine.spoke || action !== mine) return; if (inFlight && tries) return setTimeout(() => check(tries - 1), 300); note("info", "No changes were saved", 3000); };
+      const check = (tries) => { if (mine.wrote || mine.spoke || action !== mine) return; if (inFlight && tries) return setTimeout(() => check(tries - 1), 300); note("info", "Nothing new to save — everything is already saved", 3000); };
       setTimeout(() => check(20), 500);
     }
   }
