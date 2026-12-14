@@ -625,6 +625,9 @@ app.get("/", (req, res) => {
 app.get("/musical-pheras", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "musical-pheras.html"));
 });
+app.get("/bhajan-jamming", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "bhajan-jamming.html"));
+});
 
 const packageName = (id) => PACKAGES.find((p) => p.id === id)?.name || id;
 
@@ -1800,7 +1803,7 @@ async function allReels() {
 async function reelChoices() {
   const row = (await pool.query("SELECT value FROM site_content WHERE key = 'reels'")).rows[0];
   const v = (row && row.value) || {};
-  return { pheras: Array.isArray(v.pheras) ? v.pheras : [], hidden: new Set(Array.isArray(v.hidden) ? v.hidden : []) };
+  return { pheras: Array.isArray(v.pheras) ? v.pheras : [], jam: Array.isArray(v.jam) ? v.jam : [], hidden: new Set(Array.isArray(v.hidden) ? v.hidden : []) };
 }
 const reelKey = (url) => String(url || "").replace(/\/$/, "");
 app.get("/api/public/reels", async (req, res) => {
@@ -1808,9 +1811,10 @@ app.get("/api/public/reels", async (req, res) => {
   const hid = new Set([...hidden].map(reelKey));
   res.json({ reels: (await allReels()).filter((r) => !hid.has(reelKey(r.permalink))).slice(0, 12) });
 });
-// Reels for /musical-pheras: only the ones ticked in CRM → Website → Instagram reels, newest first.
-app.get("/api/public/reels/pheras", async (req, res) => {
-  const { pheras, hidden } = await reelChoices();
+// Reels for /musical-pheras and /bhajan-jamming: only the ones ticked in CRM → Website → Instagram reels, newest first.
+app.get("/api/public/reels/:page(pheras|jam)", async (req, res) => {
+  const choices = await reelChoices();
+  const pheras = choices[req.params.page], hidden = choices.hidden;
   const hid = new Set([...hidden].map(reelKey));
   const known = new Map((await allReels()).map((r) => [reelKey(r.permalink), r]));
   const picked = pheras.map(reelKey).filter((k) => !hid.has(k))
@@ -2350,7 +2354,7 @@ const SITE_CONTENT_DEFAULTS = {
   // Public contact numbers shown on the website; WhatsApp defaults to the number the site always used.
   contact: { phone: "", whatsapp: "919832302001" },
   // Instagram reels picked in CRM → Website: pheras = shown on /musical-pheras (links), hidden = never shown anywhere (e.g. trial reels).
-  reels: { pheras: [], hidden: [] },
+  reels: { pheras: [], jam: [], hidden: [] },
 };
 
 // Public — powers the marketing site. Anonymous visitors read this.
@@ -2587,7 +2591,7 @@ app.put("/api/site-content/:key", requireAuth, requireAdmin, async (req, res) =>
   }
   if (key === "reels") {
     const links = (a) => [...new Set((Array.isArray(a) ? a : []).map((x) => String(x || "").trim()).filter((x) => /^https:\/\/www\.instagram\.com\/(reel|p)\/[\w-]+\/?$/.test(x)))].slice(0, 300);
-    value = { pheras: links(value && value.pheras), hidden: links(value && value.hidden) };
+    value = { pheras: links(value && value.pheras), jam: links(value && value.jam), hidden: links(value && value.hidden) };
   }
   await pool.query(`
     INSERT INTO site_content (key, value, updated_at) VALUES ($1, $2, $3)

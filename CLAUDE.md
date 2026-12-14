@@ -46,7 +46,7 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Travel Desk "next action" order: add travel → book → attach tickets → done. "No travel needed" is stored on `leads.no_travel`.
 - Confirmation message template uses `{clientArrangements}` so it only asks the client to arrange what the fee doesn't include.
 - Website contact numbers are editable in CRM → Website → Contact numbers (stored in `site_content`); the website's WhatsApp buttons use them.
-- Reels on the website come from Windsor.ai (cached 6 h). Instagram reports reels as `VIDEO` with a `/reel/` link. Windsor can't tell trial reels apart, so the admin picks in CRM → Website → 🎬 Reels & videos (site_content key `reels`: `pheras` = shown on /musical-pheras, `hidden` = never shown anywhere). The Website tab is split into sections (`WEB_TABS`, cards carry `data-wgroup`).
+- Reels on the website come from Windsor.ai (cached 6 h). Instagram reports reels as `VIDEO` with a `/reel/` link. Windsor can't tell trial reels apart, so the admin picks in CRM → Website → 🎬 Reels & videos (site_content key `reels`: `pheras` = shown on /musical-pheras, `jam` = shown on /bhajan-jamming, `hidden` = never shown anywhere). The Website tab is split into sections (`WEB_TABS`, cards carry `data-wgroup`).
 - Wedding Dates (nav: panchang): Hindu vivah muhurat calendar. Seed data + no-wedding periods live in `panchang-data.js` (loaded once into table `panchang_dates`, then admin-editable in the CRM). Covers Nov 2026 – 14 Dec 2027; extend by adding rows in the CRM or updating the seed for new years (sources noted in the file).
 
 ## Portals stay in line with the admin CRM

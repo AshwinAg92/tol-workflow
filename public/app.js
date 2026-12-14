@@ -15407,6 +15407,7 @@ function contactPretty(n) {
 const WEB_TABS = [["videos", "🎬 Reels & videos"], ["photos", "🖼 Photos & press"], ["text", "📝 FAQs, team & services"], ["contact", "📞 Contact & stats"], ["map", "🗺 Map"]];
 let WEB_TAB = "videos";
 const PHERAS_HINT_RE = /phera|pheron|pheray|फेर|vachan|वचन|saptapadi|सप्तपदी|kanyadaan|mandap/i;
+const JAM_HINT_RE = /bhajan\s*jam|bhajanjam|jamming|bhajanclubbing|bhajan/i;
 async function renderWebsiteContent(main) {
   const [content, gallery, pressImages] = await Promise.all([
     api("/api/site-content"),
@@ -15424,11 +15425,11 @@ async function renderWebsiteContent(main) {
 
     <div class="card" style="margin-bottom:20px;" data-wgroup="videos">
       <div class="section-label">Instagram reels</div>
-      <p class="muted small" style="margin-top:-4px;">Every reel from Instagram. Tick <b>⭐ Musical Pheras page</b> for the ones to show on togetheroutloud.in/musical-pheras. Tick <b>🚫 Hide</b> for trial reels (Instagram doesn't tell us which ones are trials) or anything that shouldn't appear anywhere on the website, including the home page's Follow along row.</p>
+      <p class="muted small" style="margin-top:-4px;">Every reel from Instagram. Tick <b>⭐ Musical Pheras page</b> or <b>🎤 Bhajan Jamming page</b> for the ones to show on those pages. Tick <b>🚫 Hide</b> for trial reels (Instagram doesn't tell us which ones are trials) or anything that shouldn't appear anywhere on the website, including the home page's Follow along row.</p>
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0;">
         <input id="reelSearch" placeholder="Search captions…" style="flex:1; min-width:180px;" />
         <select id="reelFilter" style="width:auto;">
-          <option value="all">All reels</option><option value="pheras">⭐ On Musical Pheras page</option><option value="hidden">🚫 Hidden</option><option value="suggest">💡 Mention pheras / vachan</option>
+          <option value="all">All reels</option><option value="pheras">⭐ On Musical Pheras page</option><option value="jam">🎤 On Bhajan Jamming page</option><option value="hidden">🚫 Hidden</option><option value="suggest">💡 Mention pheras / vachan</option><option value="suggestJam">💡 Mention bhajan / jamming</option>
         </select>
         <span class="muted small" id="reelCount"></span>
       </div>
@@ -15556,7 +15557,7 @@ async function renderWebsiteContent(main) {
   {
     const key = (u) => String(u || "").replace(/\/$/, "");
     const choice = content.reels || { pheras: [], hidden: [] };
-    const pheras = new Set((choice.pheras || []).map(key)), hidden = new Set((choice.hidden || []).map(key));
+    const pheras = new Set((choice.pheras || []).map(key)), jam = new Set((choice.jam || []).map(key)), hidden = new Set((choice.hidden || []).map(key));
     let reels = [];
     const grid = main.querySelector("#reelGrid");
     const draw = () => {
@@ -15565,25 +15566,29 @@ async function renderWebsiteContent(main) {
       const list = reels.filter((r) => {
         const k = key(r.permalink);
         if (flt === "pheras" && !pheras.has(k)) return false;
+        if (flt === "jam" && !jam.has(k)) return false;
+        if (flt === "suggestJam" && !JAM_HINT_RE.test(r.caption || "")) return false;
         if (flt === "hidden" && !hidden.has(k)) return false;
         if (flt === "suggest" && !PHERAS_HINT_RE.test(r.caption || "")) return false;
         return !q || (r.caption || "").toLowerCase().includes(q);
       });
-      main.querySelector("#reelCount").textContent = `${list.length} shown · ⭐ ${pheras.size} on pheras page · 🚫 ${hidden.size} hidden`;
+      main.querySelector("#reelCount").textContent = `${list.length} shown · ⭐ ${pheras.size} on pheras page · 🎤 ${jam.size} on jamming page · 🚫 ${hidden.size} hidden`;
       grid.innerHTML = list.length ? list.map((r) => {
-        const k = key(r.permalink), on = pheras.has(k), hid = hidden.has(k);
+        const k = key(r.permalink), on = pheras.has(k) || jam.has(k), hid = hidden.has(k);
         const d = r.timestamp ? new Date(r.timestamp).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
         return `<div style="border:1.5px solid ${on ? "var(--terracotta, #C8622E)" : "var(--hairline, #e6dccf)"}; border-radius:12px; overflow:hidden; background:#fff; ${hid ? "opacity:.5;" : ""}">
           <a href="${escH(r.permalink)}" target="_blank" rel="noopener" title="Open on Instagram" style="display:block; aspect-ratio:9/12; background:#eee center/cover no-repeat; ${r.thumbnailUrl ? `background-image:url('${escH(r.thumbnailUrl)}');` : ""}"></a>
           <div style="padding:8px;">
             <div class="muted small">${escH(d)} · ♥ ${Number(r.likeCount || 0).toLocaleString("en-IN")}</div>
             <div class="small" style="margin-top:4px; height:3.9em; overflow:hidden; line-height:1.3;">${escH((r.caption || "(no caption)").split("\n")[0].slice(0, 110))}</div>
-            <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-reel-ph="${escH(k)}" ${on ? "checked" : ""} style="width:auto;" /> ⭐ Musical Pheras page</label>
+            <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-reel-ph="${escH(k)}" ${pheras.has(k) ? "checked" : ""} style="width:auto;" /> ⭐ Musical Pheras page</label>
+            <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:4px; cursor:pointer;"><input type="checkbox" data-reel-jam="${escH(k)}" ${jam.has(k) ? "checked" : ""} style="width:auto;" /> 🎤 Bhajan Jamming page</label>
             <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:4px; cursor:pointer;"><input type="checkbox" data-reel-hide="${escH(k)}" ${hid ? "checked" : ""} style="width:auto;" /> 🚫 Hide (trial reel)</label>
           </div>
         </div>`;
       }).join("") : `<p class="muted small">No reels match.</p>`;
       grid.querySelectorAll("[data-reel-ph]").forEach((c) => c.addEventListener("change", () => { c.checked ? pheras.add(c.dataset.reelPh) : pheras.delete(c.dataset.reelPh); draw(); }));
+      grid.querySelectorAll("[data-reel-jam]").forEach((c) => c.addEventListener("change", () => { c.checked ? jam.add(c.dataset.reelJam) : jam.delete(c.dataset.reelJam); draw(); }));
       grid.querySelectorAll("[data-reel-hide]").forEach((c) => c.addEventListener("change", () => { c.checked ? hidden.add(c.dataset.reelHide) : hidden.delete(c.dataset.reelHide); draw(); }));
     };
     main.querySelector("#reelSearch").addEventListener("input", draw);
@@ -15597,7 +15602,7 @@ async function renderWebsiteContent(main) {
       const btn = e.currentTarget; btn.disabled = true;
       const link = (k) => k + "/";
       try {
-        await api("/api/site-content/reels", { method: "PUT", body: JSON.stringify({ value: { pheras: [...pheras].map(link), hidden: [...hidden].map(link) } }) });
+        await api("/api/site-content/reels", { method: "PUT", body: JSON.stringify({ value: { pheras: [...pheras].map(link), jam: [...jam].map(link), hidden: [...hidden].map(link) } }) });
         btn.textContent = "Saved ✓ — live on the website"; setTimeout(() => { btn.textContent = "Save reels"; btn.disabled = false; }, 1800);
       } catch (err) { btn.disabled = false; alert(err.message || "Couldn't save — try again."); }
     });
