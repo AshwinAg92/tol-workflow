@@ -1111,6 +1111,13 @@ async function setup() {
   // When check-ins and ratings started — nothing before this is ever marked missed or asked for.
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('checkin_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('ratings_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
+  // 14 Dec 2026: ratings start fresh from the next event — nothing played up to today is asked for (once only).
+  if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'ratings_restart_20261215'")).rows.length) {
+    const now = new Date().toISOString();
+    await pool.query("UPDATE message_templates SET template = '2026-12-14T18:30:00.000Z', updated_at = $1 WHERE key = 'ratings_launch'", [now]);
+    await pool.query("DELETE FROM notifications WHERE message LIKE '⭐ Please rate your team%'"); // the old reminders no longer apply
+    await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('ratings_restart_20261215', 'done', $1) ON CONFLICT (key) DO NOTHING", [now]);
+  }
   // Travel food billed to the client: {people, meals, rate, final}. An estimate until the actual bills are entered.
   await pool.query("ALTER TABLE payments ADD COLUMN IF NOT EXISTS food TEXT");
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS payments_one_food ON payments(lead_id) WHERE food IS NOT NULL");

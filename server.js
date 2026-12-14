@@ -8215,10 +8215,11 @@ app.get("/api/ratings", requireAuth, requireAdmin, async (req, res) => {
   const me = req.user.team_id || null;
   res.json({ artists, pending, launch, minToShow: RATING_MIN_TO_SHOW, canRate: !!me, adminDue: me ? await adminRatingsDue(me, founders) : [] });
 });
-// Team TOL (an admin) rates the line-up of any event played in the last 120 days. Optional — rate who you like, skip the rest.
+// Team TOL (an admin) rates the line-up of any event played since ratings started (at most the last 120 days). Optional — rate who you like, skip the rest.
 async function adminRatingsDue(raterTeamId, founders) {
   founders = founders || await founderTeamIds();
-  const today = todayIST(), since = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+  const today = todayIST(), launch = await ratingsLaunch(), back = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+  const since = launch > back ? launch : back; // nothing before ratings started
   const evs = (await pool.query(`SELECT id, date, combo_group_id FROM leads WHERE stage IN ('Confirmed', 'Completed') AND date >= $1 AND date < $2 ORDER BY date DESC`, [since, today])).rows;
   const seen = new Set(), out = [];
   for (const e of evs) {
