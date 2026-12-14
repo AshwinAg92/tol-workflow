@@ -15403,6 +15403,10 @@ function contactPretty(n) {
   if (!d) return "";
   return d.length === 12 && d.startsWith("91") ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : `+${d}`;
 }
+// Website tab is split into sections so each job is one tap away.
+const WEB_TABS = [["videos", "🎬 Reels & videos"], ["photos", "🖼 Photos & press"], ["text", "📝 FAQs, team & services"], ["contact", "📞 Contact & stats"], ["map", "🗺 Map"]];
+let WEB_TAB = "videos";
+const PHERAS_HINT_RE = /phera|pheron|pheray|फेर|vachan|वचन|saptapadi|सप्तपदी|kanyadaan|mandap/i;
 async function renderWebsiteContent(main) {
   const [content, gallery, pressImages] = await Promise.all([
     api("/api/site-content"),
@@ -15414,8 +15418,25 @@ async function renderWebsiteContent(main) {
     <div class="view-head">
       <div><h2>Website</h2><p class="muted">Edit what shows on togetheroutloud.in — no code needed. Changes save per section below.</p></div>
     </div>
+    <div class="sub-tabs" id="webTabs" style="margin-bottom:16px;">
+      ${WEB_TABS.map(([k, l]) => `<button class="sub-tab ${WEB_TAB === k ? "on" : ""}" data-web-tab="${k}">${l}</button>`).join("")}
+    </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="videos">
+      <div class="section-label">Instagram reels</div>
+      <p class="muted small" style="margin-top:-4px;">Every reel from Instagram. Tick <b>⭐ Musical Pheras page</b> for the ones to show on togetheroutloud.in/musical-pheras. Tick <b>🚫 Hide</b> for trial reels (Instagram doesn't tell us which ones are trials) or anything that shouldn't appear anywhere on the website, including the home page's Follow along row.</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0;">
+        <input id="reelSearch" placeholder="Search captions…" style="flex:1; min-width:180px;" />
+        <select id="reelFilter" style="width:auto;">
+          <option value="all">All reels</option><option value="pheras">⭐ On Musical Pheras page</option><option value="hidden">🚫 Hidden</option><option value="suggest">💡 Mention pheras / vachan</option>
+        </select>
+        <span class="muted small" id="reelCount"></span>
+      </div>
+      <div id="reelGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; max-height:640px; overflow:auto; padding:2px;"><p class="muted small">Loading reels…</p></div>
+      <button class="btn-primary" id="saveReelsBtn" style="margin-top:12px;">Save reels</button>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;" data-wgroup="contact">
       <div class="section-label">Contact numbers</div>
       <p class="muted small" style="margin-top:-4px;">Shown in the website's Contact section and footer. The WhatsApp number also powers the green chat button on every page. Enter 10 digits (91 is added) or the full number with country code. Leave Phone blank to hide the Call button.</p>
       <div class="row-2" style="margin-top:10px;">
@@ -15425,7 +15446,7 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="saveContactBtn" style="margin-top:12px;">Save contact numbers</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="contact">
       <div class="section-label">Stats override</div>
       <p class="muted small" style="margin-top:-4px;">Leave a field blank to keep showing the live number pulled from Instagram.</p>
       <div class="row-2" style="margin-top:10px;">
@@ -15435,7 +15456,7 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="saveStatsBtn" style="margin-top:12px;">Save stats override</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="map">
       <div class="section-label">Additional cities (shown on the map)</div>
       <p class="muted small" style="margin-top:-4px;">The map plots real bookings automatically — use this for events that happened but have no confirmed-lead record with that city on file (e.g. Surat). Add a city and it gets pinned too.</p>
       <div id="citiesList"></div>
@@ -15445,7 +15466,7 @@ async function renderWebsiteContent(main) {
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="map">
       <div class="section-label">International highlights (shown on the map)</div>
       <p class="muted small" style="margin-top:-4px;">The map plots real bookings automatically — this list is only for international shows that predate the CRM and have no confirmed-lead record to derive a city from. Add a country and it gets a pin at the country level.</p>
       <div id="countriesList"></div>
@@ -15455,28 +15476,28 @@ async function renderWebsiteContent(main) {
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="text">
       <div class="section-label">FAQs</div>
       <div id="faqsList"></div>
       <button class="btn-ghost full" id="addFaqBtn" style="margin-top:10px;">+ Add FAQ</button>
       <button class="btn-primary" id="saveFaqsBtn" style="margin-top:10px;">Save FAQs</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="videos">
       <div class="section-label">Testimonials</div>
       <div id="testimonialsList"></div>
       <button class="btn-ghost full" id="addTestimonialBtn" style="margin-top:10px;">+ Add testimonial</button>
       <button class="btn-primary" id="saveTestimonialsBtn" style="margin-top:10px;">Save testimonials</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="photos">
       <div class="section-label">Press mentions</div>
       <div id="pressList"></div>
       <button class="btn-ghost full" id="addPressBtn" style="margin-top:10px;">+ Add press mention</button>
       <button class="btn-primary" id="savePressBtn" style="margin-top:10px;">Save press mentions</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="photos">
       <div class="section-label">Press clippings (images)</div>
       <p class="muted small" style="margin-top:-4px;">Photos of newspaper/magazine coverage, screenshots of features, etc. — shown as a scrollable strip above your press mentions.</p>
       <div id="pressImagesGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; margin:14px 0;"></div>
@@ -15487,7 +15508,7 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="uploadPressImageBtn" style="margin-top:10px;">Upload clipping</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="text">
       <div class="section-label">Team (public bios)</div>
       <p class="muted small" style="margin-top:-4px;">Separate from your internal roster — only who you want shown publicly.</p>
       <div id="teamList"></div>
@@ -15495,7 +15516,7 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="saveTeamBtn" style="margin-top:10px;">Save team</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="text">
       <div class="section-label">Services (what we do)</div>
       <p class="muted small" style="margin-top:-4px;">Overrides the blurb shown for a format on the homepage — leave title blank to skip.</p>
       <div id="servicesList"></div>
@@ -15503,7 +15524,7 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="saveServicesBtn" style="margin-top:10px;">Save services</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="videos">
       <div class="section-label">Hero banners</div>
       <p class="muted small" style="margin-top:-4px;">Headline/subhead + an image or video URL for a rotating hero, once you have footage.</p>
       <div id="heroList"></div>
@@ -15511,7 +15532,7 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="saveHeroBtn" style="margin-top:10px;">Save hero banners</button>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
+    <div class="card" style="margin-bottom:20px;" data-wgroup="photos">
       <div class="section-label">Gallery</div>
       <div id="galleryGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; margin-bottom:14px;"></div>
       <div class="row-2">
@@ -15521,6 +15542,66 @@ async function renderWebsiteContent(main) {
       <button class="btn-primary" id="uploadGalleryBtn" style="margin-top:10px;">Upload image</button>
     </div>
   `;
+
+  // ---- Sections ----
+  const showWebTab = (k) => {
+    WEB_TAB = k;
+    main.querySelectorAll("[data-web-tab]").forEach((b) => b.classList.toggle("on", b.dataset.webTab === k));
+    main.querySelectorAll("[data-wgroup]").forEach((c) => { c.style.display = c.dataset.wgroup === k ? "" : "none"; });
+  };
+  main.querySelectorAll("[data-web-tab]").forEach((b) => b.addEventListener("click", () => showWebTab(b.dataset.webTab)));
+  showWebTab(WEB_TAB);
+
+  // ---- Instagram reels: pick for the Musical Pheras page, hide trial reels ----
+  {
+    const key = (u) => String(u || "").replace(/\/$/, "");
+    const choice = content.reels || { pheras: [], hidden: [] };
+    const pheras = new Set((choice.pheras || []).map(key)), hidden = new Set((choice.hidden || []).map(key));
+    let reels = [];
+    const grid = main.querySelector("#reelGrid");
+    const draw = () => {
+      const q = main.querySelector("#reelSearch").value.trim().toLowerCase();
+      const flt = main.querySelector("#reelFilter").value;
+      const list = reels.filter((r) => {
+        const k = key(r.permalink);
+        if (flt === "pheras" && !pheras.has(k)) return false;
+        if (flt === "hidden" && !hidden.has(k)) return false;
+        if (flt === "suggest" && !PHERAS_HINT_RE.test(r.caption || "")) return false;
+        return !q || (r.caption || "").toLowerCase().includes(q);
+      });
+      main.querySelector("#reelCount").textContent = `${list.length} shown · ⭐ ${pheras.size} on pheras page · 🚫 ${hidden.size} hidden`;
+      grid.innerHTML = list.length ? list.map((r) => {
+        const k = key(r.permalink), on = pheras.has(k), hid = hidden.has(k);
+        const d = r.timestamp ? new Date(r.timestamp).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+        return `<div style="border:1.5px solid ${on ? "var(--terracotta, #C8622E)" : "var(--hairline, #e6dccf)"}; border-radius:12px; overflow:hidden; background:#fff; ${hid ? "opacity:.5;" : ""}">
+          <a href="${escH(r.permalink)}" target="_blank" rel="noopener" title="Open on Instagram" style="display:block; aspect-ratio:9/12; background:#eee center/cover no-repeat; ${r.thumbnailUrl ? `background-image:url('${escH(r.thumbnailUrl)}');` : ""}"></a>
+          <div style="padding:8px;">
+            <div class="muted small">${escH(d)} · ♥ ${Number(r.likeCount || 0).toLocaleString("en-IN")}</div>
+            <div class="small" style="margin-top:4px; height:3.9em; overflow:hidden; line-height:1.3;">${escH((r.caption || "(no caption)").split("\n")[0].slice(0, 110))}</div>
+            <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-reel-ph="${escH(k)}" ${on ? "checked" : ""} style="width:auto;" /> ⭐ Musical Pheras page</label>
+            <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:4px; cursor:pointer;"><input type="checkbox" data-reel-hide="${escH(k)}" ${hid ? "checked" : ""} style="width:auto;" /> 🚫 Hide (trial reel)</label>
+          </div>
+        </div>`;
+      }).join("") : `<p class="muted small">No reels match.</p>`;
+      grid.querySelectorAll("[data-reel-ph]").forEach((c) => c.addEventListener("change", () => { c.checked ? pheras.add(c.dataset.reelPh) : pheras.delete(c.dataset.reelPh); draw(); }));
+      grid.querySelectorAll("[data-reel-hide]").forEach((c) => c.addEventListener("change", () => { c.checked ? hidden.add(c.dataset.reelHide) : hidden.delete(c.dataset.reelHide); draw(); }));
+    };
+    main.querySelector("#reelSearch").addEventListener("input", draw);
+    main.querySelector("#reelFilter").addEventListener("change", draw);
+    api("/api/admin/reels").then((d) => {
+      reels = d.reels || [];
+      if (!reels.length) { grid.innerHTML = `<p class="muted small">${d.connected ? "Couldn't load reels from Instagram right now — try again in a bit." : "Instagram isn't connected here, so there are no reels to pick."}</p>`; return; }
+      draw();
+    }).catch(() => { grid.innerHTML = `<p class="muted small">Couldn't load reels — try again.</p>`; });
+    main.querySelector("#saveReelsBtn").addEventListener("click", async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      const link = (k) => k + "/";
+      try {
+        await api("/api/site-content/reels", { method: "PUT", body: JSON.stringify({ value: { pheras: [...pheras].map(link), hidden: [...hidden].map(link) } }) });
+        btn.textContent = "Saved ✓ — live on the website"; setTimeout(() => { btn.textContent = "Save reels"; btn.disabled = false; }, 1800);
+      } catch (err) { btn.disabled = false; alert(err.message || "Couldn't save — try again."); }
+    });
+  }
 
   // ---- Contact numbers ----
   main.querySelector("#saveContactBtn").addEventListener("click", async () => {

@@ -1797,13 +1797,30 @@ async function allReels() {
   }
   return reelsCache.data || [];
 }
+async function reelChoices() {
+  const row = (await pool.query("SELECT value FROM site_content WHERE key = 'reels'")).rows[0];
+  const v = (row && row.value) || {};
+  return { pheras: Array.isArray(v.pheras) ? v.pheras : [], hidden: new Set(Array.isArray(v.hidden) ? v.hidden : []) };
+}
+const reelKey = (url) => String(url || "").replace(/\/$/, "");
 app.get("/api/public/reels", async (req, res) => {
-  res.json({ reels: (await allReels()).slice(0, 12) });
+  const { hidden } = await reelChoices();
+  const hid = new Set([...hidden].map(reelKey));
+  res.json({ reels: (await allReels()).filter((r) => !hid.has(reelKey(r.permalink))).slice(0, 12) });
 });
-// Reels about Musical Pheras (for /musical-pheras): picked by their caption, newest first.
-const PHERAS_REEL_RE = /phera|pheron|pheray|फेर|vachan|वचन|saptapadi|सप्तपदी|kanyadaan|mandap/i;
+// Reels for /musical-pheras: only the ones ticked in CRM → Website → Instagram reels, newest first.
 app.get("/api/public/reels/pheras", async (req, res) => {
-  res.json({ reels: (await allReels()).filter((r) => PHERAS_REEL_RE.test(r.caption || "")).slice(0, 10) });
+  const { pheras, hidden } = await reelChoices();
+  const hid = new Set([...hidden].map(reelKey));
+  const known = new Map((await allReels()).map((r) => [reelKey(r.permalink), r]));
+  const picked = pheras.map(reelKey).filter((k) => !hid.has(k))
+    .map((k) => known.get(k) || { permalink: k + "/", timestamp: null })
+    .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+  res.json({ reels: picked.map((r) => ({ permalink: r.permalink })) });
+});
+// Admin: every reel from the last two years, for picking in CRM → Website.
+app.get("/api/admin/reels", requireAuth, requireAdmin, async (req, res) => {
+  res.json({ reels: await allReels(), connected: !!process.env.WINDSOR_API_KEY });
 });
 
 // ---------- Google Calendar sync (Confirmed/Completed events) ----------
@@ -2327,11 +2344,13 @@ app.get("/api/public/upcoming-events", async (req, res) => {
 });
 
 // ---------- Website content management (CMS for the public marketing site) ----------
-const SITE_CONTENT_KEYS = ["faqs", "testimonials", "press", "team", "cities", "countries", "services", "hero_banners", "stats_override", "contact"];
+const SITE_CONTENT_KEYS = ["faqs", "testimonials", "press", "team", "cities", "countries", "services", "hero_banners", "stats_override", "contact", "reels"];
 const SITE_CONTENT_DEFAULTS = {
   faqs: [], testimonials: [], press: [], team: [], cities: [], countries: [], services: [], hero_banners: [], stats_override: {},
   // Public contact numbers shown on the website; WhatsApp defaults to the number the site always used.
   contact: { phone: "", whatsapp: "919832302001" },
+  // Instagram reels picked in CRM → Website: pheras = shown on /musical-pheras (links), hidden = never shown anywhere (e.g. trial reels).
+  reels: { pheras: [], hidden: [] },
 };
 
 // Public — powers the marketing site. Anonymous visitors read this.
@@ -2565,6 +2584,10 @@ app.put("/api/site-content/:key", requireAuth, requireAdmin, async (req, res) =>
       if (n && (n.length < 10 || n.length > 15)) return res.status(400).json({ error: `${label} number doesn't look right — enter 10 digits, or the full number with country code.` });
     }
     value = { phone, whatsapp };
+  }
+  if (key === "reels") {
+    const links = (a) => [...new Set((Array.isArray(a) ? a : []).map((x) => String(x || "").trim()).filter((x) => /^https:\/\/www\.instagram\.com\/(reel|p)\/[\w-]+\/?$/.test(x)))].slice(0, 300);
+    value = { pheras: links(value && value.pheras), hidden: links(value && value.hidden) };
   }
   await pool.query(`
     INSERT INTO site_content (key, value, updated_at) VALUES ($1, $2, $3)
