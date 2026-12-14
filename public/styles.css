@@ -914,3 +914,13 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .sub-tab { flex-shrink:0; background:#fff; border:1px solid #E6DDCB; color:#6B5B48; border-radius:999px; padding:7px 14px; font-size:13.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
 .sub-tab.on { background:#C1602B; border-color:#C1602B; color:#fff; }
 .acct-expense-card:not(.acct-expense-open) { display:none; }
+
+/* Expense register */
+.exp-filters { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:8px; }
+.exp-filters input, .exp-filters select { width:100%; box-sizing:border-box; min-width:0; }
+.exp-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:0 0 8px; }
+.exp-chip { background:#fff; border:1px solid #E6DDCB; border-radius:999px; padding:4px 11px; font-size:12.5px; color:#5B4A3A; cursor:pointer; }
+.exp-chip.on { background:#C1602B; border-color:#C1602B; color:#fff; }
+.exp-table tbody tr:hover { background:#FBF7F0; }
+.exp-table tfoot td { border-top:2px solid #E6DDCB; padding:9px 8px; }
+@media (max-width:860px) { .exp-filters { grid-template-columns:repeat(2, minmax(0,1fr)); } }

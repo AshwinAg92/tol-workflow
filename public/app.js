@@ -7209,6 +7209,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             <div class="card ev-card" data-tab="money" id="evExpenses">
               <div class="section-label" style="margin-top:0;">Event expenses</div>
               ${spendHtml(otherExpenses)}
+              <div id="evReconcile"></div>
               <div id="otherExpensesList">${otherExpenses.length ? expenseGroupsHtml() : `<p class="muted small" style="margin:0;">Travel, cabs, venue, decor and other costs of this event. None added yet.</p>`}</div>
               <details class="ev-add"><summary>+ Add expense</summary>
                 <div class="row-2">
@@ -7391,6 +7392,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       teamListMemo.open = !expanded;
     });
   }
+  fillEventReconcile(root, leadId);
   const addOtherExpenseBtn = root.querySelector("#addOtherExpenseBtn");
   if (addOtherExpenseBtn) {
     addOtherExpenseBtn.addEventListener("click", async () => {
@@ -9923,6 +9925,207 @@ async function openLedgersModal(selectedId = null, inline = null) {
 }
 
 let ACCT_TAB = "events";
+// ---------- Expense register (Tally-style): every cost we paid or owe — event costs and general / trip costs ----------
+// Artist fees, salaries and claims are in Team Manager, so they're not repeated here.
+const EXP_TYPE_LABELS = { travel: "🚆 Travel", local: "🚕 Local transport", stay: "🏨 Stay", food: "🍽 Food", equipment: "🎛 Sound & equipment", other: "📦 Other" };
+const INCLUSION_EXP_TYPES = { travel: ["travel"], local_transfers: ["local"], hotel: ["stay"], food: ["food"] };
+function guessExpTypeClient(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(cab|taxi|uber|ola|rapido|auto|toto|local|pickup|drop|parking)\b/.test(t)) return "local";
+  if (/\b(flight|air|train|rail|irctc|bus|volvo|ticket|travel|toll|fuel|petrol|diesel|car rental|innova|tempo)\b/.test(t)) return "travel";
+  if (/\b(hotel|stay|room|lodge|airbnb|oyo|guest ?house|homestay|accommodation)\b/.test(t)) return "stay";
+  if (/\b(food|lunch|dinner|breakfast|meal|snack|tea|coffee|water|restaurant|swiggy|zomato)\b/.test(t)) return "food";
+  if (/\b(sound|light|lights|mic|cable|speaker|instrument|string|equipment|rental|dhol|tabla|harmonium)\b/.test(t)) return "equipment";
+  return "other";
+}
+const expTypeOf = (e) => e.exp_type || guessExpTypeClient(`${e.head} ${e.notes || ""}`);
+let EXP_FILTER = { from: "", to: "", acc: "all", type: "all", status: "all", q: "" };
+const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function expRanges() {
+  const t = new Date(), y = t.getFullYear(), m = t.getMonth();
+  const fy = m >= 3 ? y : y - 1;
+  return [["This month", ymdOf(new Date(y, m, 1)), ymdOf(new Date(y, m + 1, 0))], ["Last month", ymdOf(new Date(y, m - 1, 1)), ymdOf(new Date(y, m, 0))],
+    ["This FY", `${fy}-04-01`, `${fy + 1}-03-31`], ["Last FY", `${fy - 1}-04-01`, `${fy}-03-31`]];
+}
+async function drawExpenseLedger(box) {
+  if (!box) return;
+  box.innerHTML = `<p class="muted small">Loading…</p>`;
+  const [all] = await Promise.all([api("/api/expenses"), loadMoneyAccounts()]);
+  const rows = all.filter((e) => e.category === "expense").map((e) => {
+    const lead = e.lead_id ? LEADS.find((l) => l.id === e.lead_id) : null;
+    return { ...e, _date: e.payment_date || String(e.created_at || "").slice(0, 10), _type: expTypeOf(e), _lead: lead };
+  });
+  const F = EXP_FILTER;
+  const pass = (e) => (!F.from || e._date >= F.from) && (!F.to || e._date <= F.to)
+    && (F.type === "all" || e._type === F.type)
+    && (F.status === "all" || (F.status === "paid" ? e.paid : !e.paid))
+    && (F.acc === "all" || (F.acc === "none" ? e.paid && !e.account_id : e.account_id === F.acc))
+    && (!F.q || `${e.head} ${e.notes || ""} ${e._lead ? e._lead.name + " " + (e._lead.city || "") : "general"}`.toLowerCase().includes(F.q.toLowerCase()));
+  const shown = rows.filter(pass).sort((a, b) => b._date.localeCompare(a._date) || String(b.created_at).localeCompare(String(a.created_at)));
+  const sum = (list) => list.reduce((t, e) => t + Number(e.amount || 0), 0);
+  const total = sum(shown), paidT = sum(shown.filter((e) => e.paid)), unpaidT = total - paidT;
+  const byAcc = {};
+  shown.filter((e) => e.paid).forEach((e) => { const k = e.account_id || "none"; byAcc[k] = (byAcc[k] || 0) + Number(e.amount); });
+  const byType = {};
+  shown.forEach((e) => { byType[e._type] = (byType[e._type] || 0) + Number(e.amount); });
+  const chip = (k, label, amt, kind) => `<button class="exp-chip ${(kind === "acc" ? F.acc : F.type) === k ? "on" : ""}" data-chip-${kind}="${escH(k)}">${escH(label)} <b class="mono">${inr(amt)}</b></button>`;
+  const paidFrom = (e) => (e.paid ? escH(modeWithAccount(e.payment_mode, e.account_id) || "—") : `<span style="color:#B6752C;">Unpaid</span>`);
+  const accOpts = `<option value="all">All accounts</option>${MONEY_ACCOUNTS.map((a) => `<option value="${escH(a.id)}" ${F.acc === a.id ? "selected" : ""}>${ACC_ICON[a.type]} ${escH(accName(a))}</option>`).join("")}<option value="none" ${F.acc === "none" ? "selected" : ""}>Other / not noted</option>`;
+  box.innerHTML = `
+    <div class="card" style="padding:10px 12px; margin-bottom:10px;">
+      <div class="exp-filters">
+        <div><label class="muted small">From</label><input type="date" id="xfFrom" value="${F.from}" /></div>
+        <div><label class="muted small">To</label><input type="date" id="xfTo" value="${F.to}" /></div>
+        <div><label class="muted small">Paid from</label><select id="xfAcc">${accOpts}</select></div>
+        <div><label class="muted small">Type</label><select id="xfType"><option value="all">All types</option>${Object.entries(EXP_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${F.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label class="muted small">Status</label><select id="xfStatus">${[["all", "Paid & unpaid"], ["paid", "Paid"], ["unpaid", "Unpaid"]].map(([k, l]) => `<option value="${k}" ${F.status === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div style="grid-column:1 / -1;"><input id="xfQ" value="${escH(F.q)}" placeholder="🔍 Search what for, notes, event or city…" /></div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">${expRanges().map(([l, a, b]) => `<button class="exp-chip ${F.from === a && F.to === b ? "on" : ""}" data-range="${a}|${b}">${l}</button>`).join("")}
+        <button class="exp-chip" id="xfClear">Clear</button><span style="flex:1;"></span>
+        <button class="btn-ghost" id="xfExport" style="font-size:12.5px; padding:4px 10px;">⬇ Excel</button><button class="btn-primary" id="xfAdd" style="font-size:13px; padding:6px 12px;">+ Add expense</button></div>
+    </div>
+    <div class="ev-money" style="margin-bottom:10px;"><div><span class="muted small">Total (${shown.length})</span><b class="mono">${inr(total)}</b></div><div><span class="muted small">Paid</span><b class="mono" style="color:var(--success);">${inr(paidT)}</b></div><div><span class="muted small">Unpaid</span><b class="mono" style="color:#B6752C;">${inr(unpaidT)}</b></div></div>
+    ${Object.keys(byAcc).length ? `<div class="exp-chips"><span class="muted small">Paid from:</span>${Object.entries(byAcc).sort((a, b) => b[1] - a[1]).map(([k, v]) => chip(k, k === "none" ? "Other / not noted" : `${ACC_ICON[(accById(k) || {}).type] || ""} ${accName(accById(k))}`, v, "acc")).join("")}</div>` : ""}
+    ${Object.keys(byType).length ? `<div class="exp-chips"><span class="muted small">Type:</span>${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => chip(k, EXP_TYPE_LABELS[k] || k, v, "type")).join("")}</div>` : ""}
+    <div class="card" style="padding:0; overflow-x:auto;">
+      ${shown.length ? `<table class="lg-table exp-table"><thead><tr><th>Date</th><th>Particulars</th><th>Type</th><th>Paid from</th><th style="text-align:right;">Amount</th></tr></thead><tbody>
+        ${shown.map((e) => `<tr data-exp-open="${escH(e.id)}" style="cursor:pointer;">
+          <td style="white-space:nowrap;">${e._date ? fmtDate(e._date) : "—"}</td>
+          <td><b>${escH(e.head)}</b><div class="muted small">${e._lead ? `${escH(e._lead.name)} · ${fmtDate(e._lead.date)}${e._lead.city ? " · " + escH(e._lead.city) : ""}` : "General"}${e.billed_status ? " · 🔁 client pays back" : ""}</div>${e.notes ? `<div class="muted small">📝 ${escH(e.notes)}</div>` : ""}</td>
+          <td class="small" style="white-space:nowrap;">${EXP_TYPE_LABELS[e._type] || ""}</td>
+          <td class="small">${paidFrom(e)}</td>
+          <td class="mono" style="text-align:right; white-space:nowrap;">${inr(e.amount)}</td></tr>`).join("")}
+        </tbody><tfoot><tr><td colspan="4" style="text-align:right; font-weight:700;">Total</td><td class="mono" style="text-align:right; font-weight:700;">${inr(total)}</td></tr></tfoot></table>`
+        : `<p class="muted" style="padding:14px;">No expenses match these filters.</p>`}
+    </div>
+    <p class="muted small" style="margin-top:8px;">Event costs come from each event's 💰 Money tab. Artist fees, salaries and claims are in <a href="#" id="xfTeamPay">Team Manager</a>.</p>`;
+  const redraw = () => drawExpenseLedger(box);
+  const on = (id, ev, fn) => box.querySelector("#" + id)?.addEventListener(ev, fn);
+  on("xfFrom", "change", (e) => { F.from = e.target.value; redraw(); });
+  on("xfTo", "change", (e) => { F.to = e.target.value; redraw(); });
+  on("xfAcc", "change", (e) => { F.acc = e.target.value; redraw(); });
+  on("xfType", "change", (e) => { F.type = e.target.value; redraw(); });
+  on("xfStatus", "change", (e) => { F.status = e.target.value; redraw(); });
+  let qt; on("xfQ", "input", (e) => { clearTimeout(qt); qt = setTimeout(() => { F.q = e.target.value; redraw().then(() => { const q = box.querySelector("#xfQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }); }, 350); });
+  on("xfClear", "click", () => { EXP_FILTER = { from: "", to: "", acc: "all", type: "all", status: "all", q: "" }; drawExpenseLedger(box); });
+  on("xfAdd", "click", () => openExpenseModal(null, redraw));
+  on("xfTeamPay", "click", (e) => { e.preventDefault(); openTeamPayFor(null); });
+  on("xfExport", "click", () => {
+    const data = shown.map((e) => ({ Date: e._date, "What for": e.head, Event: e._lead ? `${e._lead.name} (${e._lead.date})` : "General", City: e._lead ? e._lead.city || "" : "",
+      Type: (EXP_TYPE_LABELS[e._type] || "").replace(/^\S+ /, ""), "Paid from": e.paid ? modeWithAccount(e.payment_mode, e.account_id) : "Unpaid", Amount: Number(e.amount), Notes: e.notes || "" }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), "Expenses");
+    XLSX.writeFile(wb, `TOL-expenses${F.from ? "-" + F.from : ""}${F.to ? "-to-" + F.to : ""}.xlsx`);
+  });
+  box.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { [F.from, F.to] = b.dataset.range.split("|"); redraw(); }));
+  box.querySelectorAll("[data-chip-acc]").forEach((b) => b.addEventListener("click", () => { F.acc = F.acc === b.dataset.chipAcc ? "all" : b.dataset.chipAcc; redraw(); }));
+  box.querySelectorAll("[data-chip-type]").forEach((b) => b.addEventListener("click", () => { F.type = F.type === b.dataset.chipType ? "all" : b.dataset.chipType; redraw(); }));
+  box.querySelectorAll("[data-exp-open]").forEach((tr) => tr.addEventListener("click", () => openExpenseModal(rows.find((e) => e.id === tr.dataset.expOpen), redraw)));
+}
+
+// Add or edit one expense: an event cost, or a general / on-the-trip cost.
+function openExpenseModal(e, onDone) {
+  const root = document.getElementById("modalRoot");
+  const isNew = !e; e = e || {};
+  const events = LEADS.filter((l) => ["Confirmed", "Completed"].includes(l.stage) || l.id === e.lead_id).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const type = e.id ? expTypeOf(e) : "other";
+  root.innerHTML = `<div class="modal-overlay" id="xmOverlay"><div class="modal-card" style="width:520px; max-width:96vw;">
+    <div class="modal-head"><h3>${isNew ? "Add an expense" : "Edit expense"}</h3><button class="icon-btn" aria-label="Close" id="xmClose">${ICON_X}</button></div>
+    <div class="modal-body">
+      <label for="xmHead">What for</label><input id="xmHead" maxlength="200" value="${escH(e.head || "")}" placeholder="e.g. Lunch on the way, Cab to venue, Hotel" />
+      <div class="row-2"><div><label for="xmAmt">Amount ₹</label><input id="xmAmt" type="number" min="1" inputmode="numeric" value="${e.amount || ""}" /></div>
+        <div><label for="xmDate">Date</label><input id="xmDate" type="date" max="${todayYmd()}" value="${escH(e.payment_date || (isNew ? todayYmd() : String(e.created_at || "").slice(0, 10)))}" /></div></div>
+      <div class="row-2"><div><label for="xmType">Type</label><select id="xmType">${Object.entries(EXP_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label for="xmPay">Paid from</label><select id="xmPay">${payFromOptions(e.id ? (e.paid ? e.payment_mode : "") : "UPI", e.id ? e.account_id : (MONEY_ACCOUNTS.find((a) => a.active && a.type === "bank") || {}).id)}<option value="" ${e.id && !e.paid ? "selected" : ""}>Not paid yet</option></select></div></div>
+      <label for="xmLead">Event / trip</label><select id="xmLead"><option value="">General — not for one event</option>${events.map((l) => `<option value="${escH(l.id)}" ${l.id === e.lead_id ? "selected" : ""}>${fmtDate(l.date)} · ${escH(l.city || "")} · ${escH(l.name)}</option>`).join("")}</select>
+      <label for="xmNotes">Notes</label><input id="xmNotes" maxlength="300" value="${escH(e.notes || "")}" placeholder="e.g. 5 people, bill with Ashwin" />
+      ${e.team_id ? `<p class="muted small">This came from a team member — change who and how in Team Manager.</p>` : ""}
+    </div>
+    <div class="modal-foot">${isNew ? "" : `<button class="btn-ghost" id="xmDel" style="color:#A6432B; margin-right:auto;">Delete</button>`}<button class="btn-ghost" id="xmCancel">Cancel</button><button class="btn-primary" id="xmSave">${isNew ? "Add expense" : "Save"}</button></div>
+  </div></div>`;
+  const close = () => { root.innerHTML = ""; };
+  root.querySelector("#xmClose").addEventListener("click", close);
+  root.querySelector("#xmCancel").addEventListener("click", close);
+  const head = root.querySelector("#xmHead"), typeSel = root.querySelector("#xmType");
+  let typeTouched = !isNew;
+  typeSel.addEventListener("change", () => { typeTouched = true; });
+  head.addEventListener("input", () => { if (!typeTouched) typeSel.value = guessExpTypeClient(head.value); });
+  root.querySelector("#xmDel")?.addEventListener("click", async () => {
+    if (!confirm(`Delete "${e.head}"? This can't be undone.`)) return;
+    try { await api(`/api/expenses/${e.id}`, { method: "DELETE" }); close(); onDone && onDone(); } catch (err) { alert(err.message); }
+  });
+  root.querySelector("#xmSave").addEventListener("click", async (ev) => {
+    const v = (id) => root.querySelector("#" + id).value;
+    const amount = Number(v("xmAmt"));
+    if (!v("xmHead").trim()) return alert("Say what it was for.");
+    if (!(amount > 0)) return alert("Enter the amount.");
+    const pf = splitPayFrom(v("xmPay")), paid = !!pf.mode;
+    if (paid && !v("xmDate")) return alert("Pick the date it was paid.");
+    const body = { head: v("xmHead").trim(), amount, leadId: v("xmLead") || null, expType: v("xmType"), notes: v("xmNotes").trim() || null,
+      paid, paymentMode: pf.mode, accountId: pf.accountId, paymentDate: v("xmDate") || null };
+    ev.currentTarget.disabled = true;
+    try {
+      await api(isNew ? "/api/expenses" : `/api/expenses/${e.id}`, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
+      close(); onDone && onDone();
+    } catch (err) { alert(err.message); ev.currentTarget.disabled = false; }
+  });
+}
+
+// ---------- Quote vs spent: the final rate included travel / stay / food — how much of it was set aside, and what it really cost ----------
+let RECON_FILTER = "all";
+const inclusionLabel = (ids) => ids.map((id) => RATE_INCLUSIONS.find((o) => o.id === id)?.label || id).join(", ");
+const reconDiffHtml = (g) => g.budget == null ? `<span class="muted small">Enter how much of the quote was for this</span>`
+  : `<b class="mono" style="color:${g.budget - g.spent >= 0 ? "#1C7A80" : "#A6432B"};">${g.budget - g.spent >= 0 ? "₹" + (g.budget - g.spent).toLocaleString("en-IN") + " left" : "₹" + (g.spent - g.budget).toLocaleString("en-IN") + " over"}</b>`;
+async function drawReconcile(box) {
+  if (!box) return;
+  box.innerHTML = `<p class="muted small">Loading…</p>`;
+  let list;
+  try { list = await api("/api/accounts/reconcile"); } catch (err) { box.innerHTML = `<p class="muted">${escH(err.message)}</p>`; return; }
+  list.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const shown = list.filter((g) => RECON_FILTER === "all" || (RECON_FILTER === "over" ? g.budget != null && g.spent > g.budget : RECON_FILTER === "missing" ? g.budget == null : true));
+  const withB = list.filter((g) => g.budget != null);
+  const setAside = withB.reduce((t, g) => t + g.budget, 0), spentB = withB.reduce((t, g) => t + g.spent, 0);
+  box.innerHTML = `
+    <p class="muted small" style="margin-top:0;">Events whose final rate included travel, stay, food or local transfers. Enter how much of the final amount was meant for them — the costs you add in each event's 💰 Money tab are matched by type.</p>
+    <div class="ev-money" style="margin-bottom:10px;"><div><span class="muted small">Set aside (${withB.length} events)</span><b class="mono">${inr(setAside)}</b></div><div><span class="muted small">Spent on them</span><b class="mono">${inr(spentB)}</b></div><div><span class="muted small">${setAside - spentB >= 0 ? "Left over" : "Over"}</span><b class="mono" style="color:${setAside - spentB >= 0 ? "#1C7A80" : "#A6432B"};">${inr(Math.abs(setAside - spentB))}</b></div></div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">${[["all", `All (${list.length})`], ["over", `Over budget (${withB.filter((g) => g.spent > g.budget).length})`], ["missing", `Amount not entered (${list.filter((g) => g.budget == null).length})`]].map(([k, l]) => `<button class="exp-chip ${RECON_FILTER === k ? "on" : ""}" data-rf="${k}">${l}</button>`).join("")}</div>
+    ${shown.length ? shown.map((g) => `<div class="card" style="margin-bottom:10px; padding:12px 14px;">
+      <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;"><div><b>${escH(g.name)}</b> <span class="muted small">· ${fmtDate(g.date)}${g.lastDate !== g.date ? " – " + fmtDate(g.lastDate) : ""}${g.city ? " · " + escH(g.city) : ""}</span>
+        <div class="muted small">Final ${inr(g.final)} · includes ${escH(inclusionLabel(g.inclusions))}</div></div>${reconDiffHtml(g)}</div>
+      <div style="display:flex; gap:10px; align-items:end; flex-wrap:wrap; margin-top:8px;">
+        <div><label class="muted small">Set aside in the quote ₹</label><div style="display:flex; gap:6px;"><input type="number" min="0" class="rc-budget" data-id="${escH(g.leadId)}" value="${g.budget ?? ""}" style="width:130px;" /><button class="btn-ghost rc-save" data-id="${escH(g.leadId)}" style="padding:4px 10px;">Save</button></div></div>
+        <div><span class="muted small">Spent on included items</span><div class="mono" style="font-weight:700;">${inr(g.spent)}</div></div>
+        ${g.otherSpent ? `<div><span class="muted small">Other costs (not in the quote)</span><div class="mono">${inr(g.otherSpent)}</div></div>` : ""}
+        <button class="btn-ghost rc-open" data-id="${escH(g.leadId)}" style="margin-left:auto; font-size:12.5px; padding:4px 10px;">Open event</button>
+      </div>
+      ${g.covered.length ? `<details style="margin-top:8px;"><summary class="small" style="cursor:pointer;">${g.covered.length} cost${g.covered.length === 1 ? "" : "s"} counted</summary>${g.covered.map((i) => `<div class="small" style="display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-top:1px solid #F3EEE4;"><span>${fmtDate(i.date)} · ${escH(i.head)} <span class="muted">${EXP_TYPE_LABELS[i.type] || ""}${i.paid ? "" : " · unpaid"}</span></span><span class="mono">${inr(i.amount)}</span></div>`).join("")}</details>` : `<p class="muted small" style="margin:6px 0 0;">No travel / stay / food costs added yet.</p>`}
+    </div>`).join("") : `<p class="muted">Nothing here.</p>`}`;
+  box.querySelectorAll("[data-rf]").forEach((b) => b.addEventListener("click", () => { RECON_FILTER = b.dataset.rf; drawReconcile(box); }));
+  box.querySelectorAll(".rc-open").forEach((b) => b.addEventListener("click", () => openEvent(b.dataset.id, "money")));
+  box.querySelectorAll(".rc-save").forEach((b) => b.addEventListener("click", async () => {
+    const input = box.querySelector(`.rc-budget[data-id="${b.dataset.id}"]`);
+    b.disabled = true;
+    try { await api(`/api/leads/${b.dataset.id}/travel-budget`, { method: "PUT", body: JSON.stringify({ amount: input.value }) }); drawReconcile(box); }
+    catch (err) { alert(err.message); b.disabled = false; }
+  }));
+}
+// The same check, small, on an event's Money tab.
+async function fillEventReconcile(root, leadId) {
+  const box = root.querySelector("#evReconcile");
+  if (!box) return;
+  let list; try { list = await api("/api/accounts/reconcile"); } catch { return; }
+  const g = list.find((x) => (x.dateIds || []).includes(leadId));
+  if (!g || !box.isConnected) return;
+  box.innerHTML = `<div style="background:#F3F8F6; border-radius:10px; padding:9px 11px; margin:8px 0;" class="small">
+    🧮 The final rate includes <b>${escH(inclusionLabel(g.inclusions))}</b>.
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px;">Set aside ₹<input type="number" min="0" id="evRcBudget" value="${g.budget ?? ""}" style="width:110px; padding:4px 6px;" /><button class="btn-ghost" id="evRcSave" style="padding:3px 9px; font-size:12px;">Save</button>
+    <span>· spent <b class="mono">${inr(g.spent)}</b></span> ${g.budget == null ? "" : "· " + reconDiffHtml(g)}</div></div>`;
+  box.querySelector("#evRcSave").addEventListener("click", async (ev) => {
+    ev.currentTarget.disabled = true;
+    try { await api(`/api/leads/${leadId}/travel-budget`, { method: "PUT", body: JSON.stringify({ amount: box.querySelector("#evRcBudget").value }) }); fillEventReconcile(root, leadId); }
+    catch (err) { alert(err.message); ev.currentTarget.disabled = false; }
+  });
+}
 async function renderAccounts(main) {
   const [{ bookings, totals }, expenses] = await Promise.all([
     api("/api/accounts"),
@@ -9946,7 +10149,7 @@ async function renderAccounts(main) {
     <p class="muted small" id="acctSumFilterNote" style="margin:-8px 0 16px;"></p>
 
     <div class="sub-tabs" id="acctTabs">
-      ${[["events", "📅 Events"], ["expenses", "🧾 Expenses"], ["ledgers", "🏦 Bank & cards"], ["txns", "↔ Transactions"]].map(([k, l]) => `<button class="sub-tab ${ACCT_TAB === k ? "on" : ""}" data-acct-tab="${k}">${l}</button>`).join("")}
+      ${[["events", "📅 Events"], ["expenses", "🧾 Expenses"], ["reconcile", "🧮 Quote vs spent"], ["ledgers", "🏦 Bank & cards"], ["txns", "↔ Transactions"]].map(([k, l]) => `<button class="sub-tab ${ACCT_TAB === k ? "on" : ""}" data-acct-tab="${k}">${l}</button>`).join("")}
     </div>
 
     <div data-acct-pane="events">
@@ -9978,43 +10181,9 @@ async function renderAccounts(main) {
     <div id="acctCards" style="margin-bottom:24px;"></div>
     </div>
 
-    <div data-acct-pane="expenses">
-    <div style="display:flex; justify-content:flex-end; margin-bottom:10px;"><button class="btn-primary" id="acctExpenseToggle">+ Add expense</button></div>
-    <div class="card acct-expense-card" id="acctExpenseCard" style="margin-bottom:20px;">
-      <div class="upload-form" style="margin-bottom:0;">
-        <select id="expLead">
-          <option value="">Not tied to a specific event</option>
-          ${LEADS.slice().sort((a, b) => new Date(a.date) - new Date(b.date)).map((l) => `<option value="${l.id}">${l.name} — ${fmtDate(l.date)}${l.city ? `, ${l.city}` : ""}</option>`).join("")}
-        </select>
-        <select id="expType">
-          <option value="Travel">Travel</option>
-          <option value="Lights">Lights</option>
-          <option value="Sound">Sound</option>
-          <option value="custom">Custom…</option>
-        </select>
-        <input id="expCustomHead" placeholder="Custom expense name" style="display:none; flex:1; min-width:140px;" />
-        <input id="expAmount" type="number" placeholder="Amount ₹" style="width:130px;" />
-        <input id="expDate" type="date" max="${todayYmd()}" />
-        <select id="expMode" style="width:auto;">
-          <option value="">Paid from —</option>
-          ${payFromOptions("", "")}
-        </select>
-        <input id="expNotes" maxlength="300" placeholder="Notes (optional)" style="flex:1; min-width:160px;" />
-        <label class="muted small" style="display:flex; align-items:center; gap:5px; white-space:nowrap;">
-          <input type="checkbox" id="expPaidNow" /> Already paid
-        </label>
-        <button class="btn-primary" id="addExpenseBtn">Add</button>
-      </div>
-    </div>
+    <div data-acct-pane="expenses"><div id="expLedger"></div></div>
 
-    ${(() => {
-      const owedToArtists = expenses.filter((e) => !e.paid && isTeamPayRow(e));
-      return `<div class="card" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🎵 Everything to do with artists (fees, reimbursement claims, advances, payments and ledgers) is in <b>Team Manager</b>${owedToArtists.length ? ` — ${owedToArtists.length} unpaid, ${inr(owedToArtists.reduce((s, e) => s + e.amount, 0))}` : ""}.</span><button class="btn-ghost" id="acctOpenTeamPay">Open Team Manager</button></div>`;
-    })()}
-    <div class="section-label">Pending expenses (not yet paid)${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length ? ` — ${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length}` : ""}</div>
-    <div class="card" style="margin-bottom:20px;"><div id="expenseRows"></div></div>
-
-    </div>
+    <div data-acct-pane="reconcile"><div id="acctReconcile"></div></div>
 
     <div data-acct-pane="ledgers"><div id="acctLedgers"></div></div>
 
@@ -10028,6 +10197,8 @@ async function renderAccounts(main) {
     main.querySelectorAll("[data-acct-tab]").forEach((b) => b.classList.toggle("on", b.dataset.acctTab === k));
     main.querySelectorAll("[data-acct-pane]").forEach((p) => { p.style.display = p.dataset.acctPane === k ? "" : "none"; });
     if (k === "ledgers") openLedgersModal(null, main.querySelector("#acctLedgers"));
+    if (k === "expenses") drawExpenseLedger(main.querySelector("#expLedger"));
+    if (k === "reconcile") drawReconcile(main.querySelector("#acctReconcile"));
   };
   main.querySelectorAll("[data-acct-tab]").forEach((b) => b.addEventListener("click", () => showAcctTab(b.dataset.acctTab)));
   showAcctTab(ACCT_TAB);
@@ -10140,10 +10311,6 @@ async function renderAccounts(main) {
   renderAcctCards();
   main.querySelector("#acctOpenTeamPay")?.addEventListener("click", () => openTeamPayFor(null));
   main.querySelector("#acctFiltersToggle").addEventListener("click", () => main.querySelector("#acctFilterGrid").classList.toggle("acct-filters-open"));
-  main.querySelector("#acctExpenseToggle").addEventListener("click", (e) => {
-    const open = main.querySelector("#acctExpenseCard").classList.toggle("acct-expense-open");
-    e.target.textContent = open ? "Close" : "+ Add expense";
-  });
   main.querySelector("#acctSearch").addEventListener("input", (e) => { acctFilters.search = e.target.value; renderAcctCards(); });
   main.querySelector("#acctCityFilter").addEventListener("input", (e) => { acctFilters.city = e.target.value; renderAcctCards(); });
   // Use "blur" not "change" — iOS Safari fires "change" on an empty date
@@ -10160,99 +10327,6 @@ async function renderAccounts(main) {
     main.querySelector("#acctDateTo").value = "";
     main.querySelector("#acctStageFilter").value = "all";
     renderAcctCards();
-  });
-
-  // ---- Pending expenses: compact tap-friendly rows ----
-  function renderExpenseRows() {
-    const expRows = main.querySelector("#expenseRows");
-    const pending = expenses.filter((e) => !e.paid && !isTeamPayRow(e));
-    if (pending.length === 0) { expRows.innerHTML = `<p class="muted small">Nothing pending — all expenses are paid</p>`; return; }
-    expRows.innerHTML = "";
-    pending.forEach((e) => {
-      const lead = LEADS.find((l) => l.id === e.lead_id);
-      const member = TEAM.find((m) => m.id === e.team_id);
-      expRows.appendChild(el(`
-        <div class="dash-list-item">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <div>
-              <div>${e.head}${member && !e.head.includes(member.name) ? ` <span class="muted small">— ${member.name}</span>` : ""}</div>
-              <div class="muted small">${lead ? lead.name : "General"}</div>
-            </div>
-            <span class="mono" style="flex-shrink:0;">${inr(e.amount)}</span>
-          </div>
-          <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px;">
-            <input type="date" class="exp-date" data-exp-id="${e.id}" value="${e.payment_date || ""}" max="${todayYmd()}" style="flex:1; min-width:130px;" />
-            <select class="exp-mode" data-exp-id="${e.id}" style="width:auto; max-width:220px;">
-              <option value="">Paid from —</option>
-              ${payFromOptions(e.payment_mode, e.account_id)}
-            </select>
-            <label class="muted small" style="display:flex; align-items:center; gap:4px; white-space:nowrap;"><input type="checkbox" class="exp-paid" data-exp-id="${e.id}" ${e.paid ? "checked" : ""} /> Paid</label>
-            <button class="btn-ghost exp-save-btn" data-exp-id="${e.id}" style="padding:5px 10px; font-size:12.5px;">Done</button>
-            <button class="icon-btn" aria-label="Remove" data-delete-exp="${e.id}">${ICON_X}</button>
-          </div>
-        </div>
-      `));
-    });
-    expRows.querySelectorAll(".exp-save-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.expId;
-        const paid = expRows.querySelector(`.exp-paid[data-exp-id="${id}"]`).checked;
-        const date = expRows.querySelector(`.exp-date[data-exp-id="${id}"]`).value;
-        const mode = expRows.querySelector(`.exp-mode[data-exp-id="${id}"]`).value;
-        if (paid && !date) return alert("Enter the payment date before marking this paid.");
-        try {
-          await api(`/api/expenses/${id}`, { method: "PATCH", body: JSON.stringify({ paid, paymentDate: date || null, paymentMode: splitPayFrom(mode).mode, accountId: splitPayFrom(mode).accountId }) });
-          renderMain();
-        } catch (err) {
-          alert(err.message);
-        }
-      });
-    });
-    expRows.querySelectorAll("[data-delete-exp]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await api(`/api/expenses/${btn.dataset.deleteExp}`, { method: "DELETE" });
-        renderMain();
-      });
-    });
-  }
-  renderExpenseRows();
-
-  main.querySelector("#expType").addEventListener("change", (e) => {
-    main.querySelector("#expCustomHead").style.display = e.target.value === "custom" ? "block" : "none";
-  });
-
-  main.querySelector("#addExpenseBtn").addEventListener("click", async () => {
-    const expType = main.querySelector("#expType").value;
-    const amount = main.querySelector("#expAmount").value;
-    if (!amount) return alert("Enter an amount.");
-    let head, teamId = null;
-    if (expType.startsWith("team:")) {
-      teamId = expType.slice(5);
-      head = `Artist fee — ${TEAM.find((m) => m.id === teamId)?.name || ""}`;
-    } else if (expType === "custom") {
-      head = main.querySelector("#expCustomHead").value;
-      if (!head) return alert("Enter a name for the custom expense.");
-    } else {
-      head = expType;
-    }
-    const paidNow = main.querySelector("#expPaidNow").checked;
-    const expDate = main.querySelector("#expDate").value;
-    if (paidNow && !expDate) return alert("Enter the payment date, or uncheck 'Already paid'.");
-    await api("/api/expenses", {
-      method: "POST",
-      body: JSON.stringify({
-        head,
-        amount,
-        leadId: main.querySelector("#expLead").value || null,
-        teamId,
-        paid: paidNow,
-        paymentDate: expDate || null,
-        paymentMode: splitPayFrom(main.querySelector("#expMode").value).mode,
-        accountId: splitPayFrom(main.querySelector("#expMode").value).accountId,
-        notes: main.querySelector("#expNotes").value.trim() || null,
-      }),
-    });
-    renderMain();
   });
 
   main.querySelector("#exportExcelBtn").addEventListener("click", () => {

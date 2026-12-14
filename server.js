@@ -174,7 +174,7 @@ function requireCapability(capability) {
 const canSeeMoney = (user) => userHasSection(user, "accounts");
 // Money on a lead row (what the client budgeted / was quoted / pays). Anyone without
 // Accounts access (a manager, say) never receives these, whichever endpoint asks.
-const LEAD_MONEY_FIELDS = ["quote_amount", "final_amount", "budget", "advance", "advance_date", "received", "reimbursement_due", "refund_due", "refund_paid", "cancel_retained", "food_estimate"];
+const LEAD_MONEY_FIELDS = ["travel_budget", "quote_amount", "final_amount", "budget", "advance", "advance_date", "received", "reimbursement_due", "refund_due", "refund_paid", "cancel_retained", "food_estimate"];
 function stripLeadMoney(l, user) {
   if (!l || canSeeMoney(user)) return l;
   const o = { ...l };
@@ -5360,6 +5360,53 @@ async function unbillExpense(expenseId) {
   await pool.query("UPDATE payments SET expense_id = NULL WHERE expense_id = $1", [expenseId]);
 }
 
+// ---------- Expense types, and what the quote set aside vs what was spent ----------
+const EXP_TYPES = ["travel", "local", "stay", "food", "equipment", "other"];
+function guessExpType(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(cab|taxi|uber|ola|rapido|auto|toto|local|pickup|drop|parking)\b/.test(t)) return "local";
+  if (/\b(flight|air|train|rail|irctc|bus|volvo|ticket|travel|toll|fuel|petrol|diesel|car rental|innova|tempo)\b/.test(t)) return "travel";
+  if (/\b(hotel|stay|room|lodge|airbnb|oyo|guest ?house|homestay|accommodation)\b/.test(t)) return "stay";
+  if (/\b(food|lunch|dinner|breakfast|meal|snack|tea|coffee|water|restaurant|swiggy|zomato)\b/.test(t)) return "food";
+  if (/\b(sound|light|lights|mic|cable|speaker|instrument|string|equipment|rental|dhol|tabla|harmonium)\b/.test(t)) return "equipment";
+  return "other";
+}
+// Which expense types each "Includes" tick of the final rate covers.
+const INCLUSION_TYPES = { travel: ["travel"], local_transfers: ["local"], hotel: ["stay"], food: ["food"] };
+app.get("/api/accounts/reconcile", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const leads = (await pool.query(`SELECT id, name, date, city, venue, final_amount, quote_amount, rate_inclusions, travel_budget, combo_group_id, is_combo_primary, stage
+    FROM leads WHERE stage IN ('Confirmed', 'Completed') ORDER BY date ASC`)).rows;
+  const groups = new Map();
+  for (const l of leads) { const k = l.combo_group_id || l.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(l); }
+  const exps = (await pool.query(`SELECT id, lead_id, head, notes, amount, paid, paid_amount, exp_type, payment_date, created_at FROM expenses
+    WHERE approved = 1 AND category = 'expense' AND lead_id IS NOT NULL`)).rows;
+  const out = [];
+  for (const [, ls] of groups) {
+    const main = ls.find((l) => l.is_combo_primary) || ls[0];
+    let inc = [];
+    for (const l of ls) { try { inc = inc.concat(JSON.parse(l.rate_inclusions || "[]") || []); } catch { /* none */ } }
+    inc = [...new Set(inc)].filter((x) => INCLUSION_TYPES[x]);
+    if (!inc.length) continue;
+    const types = new Set(inc.flatMap((x) => INCLUSION_TYPES[x]));
+    const ids = new Set(ls.map((l) => l.id));
+    const items = exps.filter((e) => ids.has(e.lead_id)).map((e) => ({ id: e.id, leadId: e.lead_id, head: e.head, notes: e.notes || "", amount: Number(e.amount), paid: !!Number(e.paid),
+      type: e.exp_type || guessExpType(`${e.head} ${e.notes || ""}`), date: e.payment_date || String(e.created_at).slice(0, 10) }));
+    const covered = items.filter((i) => types.has(i.type)), others = items.filter((i) => !types.has(i.type));
+    out.push({ leadId: main.id, name: main.name, city: main.city || "", venue: main.venue || "", date: ls[0].date, lastDate: ls[ls.length - 1].date, stage: main.stage,
+      inclusions: inc, final: Number(main.final_amount || main.quote_amount || 0), budget: main.travel_budget == null ? null : Number(main.travel_budget),
+      covered, others, spent: covered.reduce((t, i) => t + i.amount, 0), otherSpent: others.reduce((t, i) => t + i.amount, 0), dateIds: ls.map((l) => l.id) });
+  }
+  res.json(out);
+});
+app.put("/api/leads/:id/travel-budget", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const id = await comboMainId(req.params.id);
+  const v = req.body.amount === "" || req.body.amount == null ? null : Math.round(Number(req.body.amount));
+  if (v !== null && !(v >= 0)) return res.status(400).json({ error: "Enter the amount (0 or more)." });
+  await pool.query("UPDATE leads SET travel_budget = $1 WHERE id = $2", [v, id]);
+  logActivity(req, `Set aside in quote for travel/stay: ${v == null ? "cleared" : "₹" + v.toLocaleString("en-IN")}`, id);
+  res.json({ ok: true, leadId: id, budget: v });
+});
+
 // ---------- Our bank accounts, cards and cash: one ledger each ----------
 const MONEY_ACCOUNT_TYPES = ["bank", "card", "cash"];
 async function validPayAccount(id) {
@@ -5485,6 +5532,7 @@ app.post("/api/expenses", requireAuth, requireSection("accounts"), requireAdmin,
     paymentMode || null, category, paid ? Number(amount) : 0,
   ]);
   await setPayAccount("expenses", id, req.body.accountId);
+  if (category === "expense") await pool.query("UPDATE expenses SET exp_type = $1 WHERE id = $2", [EXP_TYPES.includes(req.body.expType) ? req.body.expType : guessExpType(`${head} ${notes || ""}`), id]);
   if (billToClient && leadId && category === "expense") await billExpenseToClient(id);
   res.status(201).json((await pool.query("SELECT * FROM expenses WHERE id = $1", [id])).rows[0]);
 });
@@ -5526,6 +5574,13 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
     newPaidAmount,
   ]);
   if (req.body.accountId !== undefined) await setPayAccount("expenses", exp.id, req.body.accountId);
+  if (req.body.expType !== undefined) await pool.query("UPDATE expenses SET exp_type = $1 WHERE id = $2", [EXP_TYPES.includes(req.body.expType) ? req.body.expType : null, exp.id]);
+  // Move a general cost onto an event (or back to general). Team items stay where they are.
+  if (req.body.leadId !== undefined && !exp.team_id) {
+    const to = req.body.leadId ? (await pool.query("SELECT id FROM leads WHERE id = $1", [String(req.body.leadId)])).rows[0] : null;
+    if (req.body.leadId && !to) return res.status(400).json({ error: "That event no longer exists." });
+    await pool.query("UPDATE expenses SET lead_id = $1 WHERE id = $2", [to ? to.id : null, exp.id]);
+  }
   // A billed cost keeps the client's reimbursement in step (while it's still due).
   if (amount !== undefined) await pool.query("UPDATE payments SET amount = $1 WHERE expense_id = $2 AND status = 'due'", [newAmount, exp.id]);
   if (billToClient === true) await billExpenseToClient(exp.id);
