@@ -5183,8 +5183,6 @@ async function openSalaryModal(member, onChange) {
           <p class="muted small" style="margin-top:-4px;">Their own events, travel and pay are always there. Switch on more when you're ready.</p>
           <label class="check-row"><input type="checkbox" class="sal-access" data-key="allEvents" ${data.access.allEvents ? "checked" : ""} /> All our upcoming events (date, place, timings, who's performing)</label>
           <label class="check-row"><input type="checkbox" class="sal-access" data-key="clientNames" ${data.access.clientNames ? "checked" : ""} /> Client names</label>
-          <div class="section-label" style="margin-top:16px;">Travel</div>
-          <label class="check-row"><input type="checkbox" id="salOwnRoom" ${data.ownRoom ? "checked" : ""} /> Book a separate room for ${escH(data.name.split(" ")[0])} (not double sharing)</label>
           <p class="muted small" id="salMsg" style="margin-top:8px;"></p>
         </div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
@@ -5217,7 +5215,6 @@ async function openSalaryModal(member, onChange) {
       data.access[c.dataset.key] = c.checked;
       saveMember({ access: data.access }, "Access");
     }));
-    root.querySelector("#salOwnRoom").addEventListener("change", (e) => { data.ownRoom = e.target.checked; saveMember({ ownRoom: e.target.checked }, "Room"); });
   };
   draw();
 }
