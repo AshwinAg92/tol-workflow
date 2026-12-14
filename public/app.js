@@ -17011,7 +17011,7 @@ function renderPerformerTabContent() {
   if (performerTab === "events" || performerTab === "upcoming" || performerTab === "played") {
     const list = perfEventsView === "past" ? portal.past : portal.upcoming;
     body.innerHTML = `
-      <div class="perf-seg"${performerTab !== "events" ? " hidden" : ""}><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">${portal.kind === "social" ? "Covered" : "Played"} (${portal.past.length})</button></div>
+      ${performerTab === "events" ? `<div class="perf-seg"><button class="${perfEventsView === "upcoming" ? "on" : ""}" data-seg="upcoming">Upcoming (${portal.upcoming.length})</button><button class="${perfEventsView === "past" ? "on" : ""}" data-seg="past">${portal.kind === "social" ? "Covered" : "Played"} (${portal.past.length})</button></div>` : ""}
       ${perfEventsView === "past" && portal.myRatings && portal.myRatings.count ? `<div class="section-label" style="margin-top:4px;">⭐ How the team rates you</div>
       <div class="card perf-detail" style="margin-bottom:16px;">${portal.myRatings.shown ? `
         <div style="font-size:17px;"><b>${starsText(portal.myRatings.overall)}</b> <span class="muted small">overall · ${portal.myRatings.count} ratings</span></div>
