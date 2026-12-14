@@ -45,7 +45,7 @@ const TEAM = [
 // between the public form and the admin app).
 // What the public enquiry forms offer: the four website formats, Bollywood Jamming, Bhajan Bolly Fusion and the wedding combo.
 // The CRM still has every package (old leads keep their format and price).
-const PUBLIC_FORMATS = ["pheras", "jam", "satsang", "shraddhanjali", "bollywood", "bolly_fusion", "jam_pheras_both"];
+const PUBLIC_FORMATS = ["pheras", "jam", "jam_pheras_both", "satsang", "shraddhanjali", "bollywood", "bolly_fusion"];
 const EXPERIENCES = PUBLIC_FORMATS.map((id) => PACKAGES.find((p) => p.id === id)).filter(Boolean).map((p) => ({ id: p.id, name: p.name }));
 
 const OCCASIONS = [
