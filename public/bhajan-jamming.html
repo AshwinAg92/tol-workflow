@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Bhajan Jamming — Feel the Night Rise | Together, Out Loud</title>
-<meta name="description" content="Bhajan Jamming by Together, Out Loud: a live devotional evening where everyone sings. See how a night builds from the first bhajan to the last request, how our medleys work, and plan yours." />
+<title>Bhajan Jamming — Feel the Jam Rise | Together, Out Loud</title>
+<meta name="description" content="Bhajan Jamming by Together, Out Loud: a live devotional gathering, morning or evening, where everyone sings. See how a jam builds from the first bhajan to the last request, how our medleys work, and plan yours." />
 <meta name="robots" content="index, follow" />
 <link rel="canonical" href="https://www.togetheroutloud.in/bhajan-jamming" />
 <link rel="icon" href="/logo.png?v=2" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Together, Out Loud" />
-<meta property="og:title" content="Bhajan Jamming — Feel the Night Rise" />
-<meta property="og:description" content="No audience, just one big chorus. See how a Bhajan Jamming night builds, and plan yours." />
+<meta property="og:title" content="Bhajan Jamming — Feel the Jam Rise" />
+<meta property="og:description" content="No audience, just one big chorus. See how a Bhajan Jamming session builds, and plan yours." />
 <meta property="og:url" content="https://www.togetheroutloud.in/bhajan-jamming" />
 <meta property="og:image" content="https://www.togetheroutloud.in/og-image.png?v=2" />
 <meta name="twitter:card" content="summary_large_image" />
@@ -222,7 +222,7 @@
 <nav id="nav" class="on-dark">
   <a class="brand" href="/"><img src="/logo.png?v=2" alt="" /><span>Together, Out Loud</span></a>
   <div class="nav-links">
-    <a href="#arc">The night</a>
+    <a href="#arc">The jam</a>
     <a href="#medleys">Medleys</a>
     <a href="#tap">Clap the beat</a>
     <a href="#plan">Plan yours</a>
@@ -241,22 +241,22 @@
     <div class="chorus" id="chorus" aria-hidden="true"></div>
     <div class="hero-note" id="chorusNote">Tap anywhere on the dots to bring in a voice</div>
     <div class="hero-ctas">
-      <a class="btn" href="#arc">Feel the night rise ↓</a>
+      <a class="btn" href="#arc">Feel the jam rise ↓</a>
       <a class="btn ghost" href="/lead-form.html?experience=jam">Plan a jam</a>
     </div>
   </div>
 </header>
 
-<!-- ============ THE ARC OF A NIGHT ============ -->
+<!-- ============ THE ARC OF A JAM ============ -->
 <section class="arc" id="arc">
   <div class="wrap">
     <div class="section-head">
-      <span class="tag light">The shape of a night</span>
+      <span class="tag light">The shape of a jam</span>
       <h2>Soft at the start. On its feet by the end.</h2>
-      <p>Drag along the curve, or press play. Every jam moves through four parts, and the tempo keeps climbing.</p>
+      <p>Drag along the curve, or press play. Morning or evening, every jam moves through four parts, and the tempo keeps climbing.</p>
     </div>
     <div class="arc-box">
-      <svg class="arc-svg" id="arcSvg" viewBox="0 0 1000 300" role="img" aria-label="Energy of the evening from the first bhajan to the last request">
+      <svg class="arc-svg" id="arcSvg" viewBox="0 0 1000 300" role="img" aria-label="Energy of a jam from the first bhajan to the last request">
         <defs>
           <linearGradient id="arcGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#F0A438"/><stop offset=".65" stop-color="#E6467F"/><stop offset="1" stop-color="#C1602B"/></linearGradient>
           <linearGradient id="arcFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E6467F" stop-opacity=".45"/><stop offset="1" stop-color="#E6467F" stop-opacity="0"/></linearGradient>
@@ -267,7 +267,7 @@
         <g clip-path="url(#arcClip)"><path id="arcArea" fill="url(#arcFill)"/><path id="arcPath" fill="none" stroke="url(#arcGrad)" stroke-width="5" stroke-linecap="round"/></g>
         <circle id="arcDot" r="11" fill="#FFE2B0" stroke="#E6467F" stroke-width="4"/>
       </svg>
-      <input class="arc-range" id="arcRange" type="range" min="0" max="1000" value="80" aria-label="Move through the night" />
+      <input class="arc-range" id="arcRange" type="range" min="0" max="1000" value="80" aria-label="Move through the jam" />
       <div class="arc-row">
         <div class="stage-card" id="stageCard" aria-live="polite"></div>
         <div class="meter">
@@ -278,7 +278,7 @@
         </div>
       </div>
       <div class="ctl">
-        <button class="pill" id="playNight">▶ Play the night</button>
+        <button class="pill" id="playNight">▶ Play the jam</button>
         <button class="pill" id="soundNight" aria-pressed="false" title="Claps and temple bells keep the beat">🔈 Sound off</button>
       </div>
     </div>
@@ -308,8 +308,8 @@
   <div class="wrap">
     <div class="section-head">
       <span class="tag">Clap the beat</span>
-      <h2>Which part of the night are you?</h2>
-      <p>Tap the circle (or press the space bar) at the speed you'd clap along. We'll tell you where in the evening that beat belongs.</p>
+      <h2>Which part of the jam are you?</h2>
+      <p>Tap the circle (or press the space bar) at the speed you'd clap along. We'll tell you where in a jam that beat belongs.</p>
     </div>
     <div class="tap-grid">
       <button class="tap-btn" id="tapBtn">👏 Clap<small>tap in time</small></button>
@@ -317,7 +317,7 @@
         <div class="bpm" id="tapBpm">–<small>beats a minute</small></div>
         <div class="tap-zone" id="tapZone">Start clapping…</div>
         <p id="tapText">Four or five claps are enough.</p>
-        <div class="zones" id="zones"><span data-z="0">Opening · under 85</span><span data-z="1">Mid tempo · 85–110</span><span data-z="2">The peak · 110–140</span><span data-z="3">Clubbing · 140+</span></div>
+        <div class="zones" id="zones"><span data-z="0">Opening · under 85</span><span data-z="1">Mid tempo · 85–110</span><span data-z="2">The peak · 110–140</span><span data-z="3">Dance floor · 140+</span></div>
       </div>
     </div>
   </div>
@@ -329,7 +329,7 @@
     <div class="section-head">
       <span class="tag">Whose bhajans?</span>
       <h2>Every family has its favourites.</h2>
-      <p>Our bhajan bank runs to hundreds of songs. Tap a name to see what those bhajans bring to the evening. Tell us your family's favourites and we'll build the set around them.</p>
+      <p>Our bhajan bank runs to hundreds of songs. Tap a name to see what those bhajans bring to a jam. Tell us your family's favourites and we'll build the set around them.</p>
     </div>
     <div class="deity-tabs" id="deityTabs" role="tablist"></div>
     <div class="deity-card" id="deityCard" aria-live="polite"></div>
@@ -392,7 +392,7 @@
     <div class="section-head"><span class="tag">Questions</span><h2>Before you ask.</h2></div>
     <details><summary>How is this different from hiring a band?</summary><p>We don't perform for you, we perform with you. Every set is built for people to sing, join in and connect with each other, not just listen.</p></details>
     <details><summary>What if our guests don't know the words?</summary><p>Most of the bhajans are ones families already know, and we lead every line, so it's easy to join in. You can also tell us your favourites and we'll build the set around them.</p></details>
-    <details><summary>Bhajan Jamming or Bhajan Clubbing?</summary><p>Same devotional core. Bhajan Jamming rises through the evening, from soulful to celebratory. Bhajan Clubbing is the club-style version at dance-floor tempo from the first song.</p></details>
+    <details><summary>Bhajan Jamming or Devotional Satsang?</summary><p>Bhajan Jamming rises as it goes, from soulful to celebratory, with everyone singing and most people dancing by the end. Devotional Satsang stays meditative: bhajans and bhaav geet, sung slowly, for listening and reflection.</p></details>
     <details><summary>How many artists perform?</summary><p>Usually 5 to 7 live musicians, depending on the size of the event. We confirm the exact line-up with you while planning.</p></details>
     <details><summary>Do you travel?</summary><p>Yes, across India, and we've toured Europe too. Travel and stay are billed at actuals.</p></details>
     <details><summary>Who arranges the sound?</summary><p>We bring our own instruments. Sound, lighting and stage can be arranged as add-ons, or we work with your venue's setup.</p></details>
@@ -573,7 +573,7 @@
   }
   function startBeat() { if (!soundOn || !audio()) return; clearInterval(beatTimer); nextBeat = ac.currentTime + .05; beatN = 0; beatTimer = setInterval(beatLoop, 40); }
   function stopBeat() { clearInterval(beatTimer); beatTimer = null; }
-  function stopNight() { if (nightRAF) cancelAnimationFrame(nightRAF); nightRAF = null; stopBeat(); $("playNight").textContent = "▶ Play the night"; $("playNight").classList.remove("on"); }
+  function stopNight() { if (nightRAF) cancelAnimationFrame(nightRAF); nightRAF = null; stopBeat(); $("playNight").textContent = "▶ Play the jam"; $("playNight").classList.remove("on"); }
   $("playNight").addEventListener("click", function () {
     if (nightRAF) { stopNight(); return; }
     nightFrom = T >= .98 ? 0 : T; nightT0 = performance.now();
@@ -637,7 +637,7 @@
     ["Opening", "Soulful and steady. This is how we start: everyone finding their voice."],
     ["Mid tempo", "The clapping has started. Families singing to each other across the room."],
     ["The peak", "Everyone's up. This is the peak of a jam."],
-    ["Bhajan Clubbing", "That's dance-floor tempo from the first song. We have a format for that too: Bhajan Clubbing."],
+    ["Dance floor", "That's dance-floor tempo. We get there too, usually by the end of the jam."],
   ];
   function tap() {
     var now = performance.now();
@@ -667,7 +667,7 @@
   var DEITIES = [
     { k: "Krishna & Radha", ic: "🪈", skt: "राधे कृष्ण", about: "The biggest part of most jams. Playful, full of love, and made for clapping along." },
     { k: "Ram & Hanuman", ic: "🏹", skt: "जय श्री राम", about: "Strong, steady and stirring. The jaikaras get loud here." },
-    { k: "Shiv", ic: "🔱", skt: "हर हर महादेव", about: "Deep, rhythmic chants that build into some of the fastest moments of the night." },
+    { k: "Shiv", ic: "🔱", skt: "हर हर महादेव", about: "Deep, rhythmic chants that build into some of the fastest moments of a jam." },
     { k: "Maa", ic: "🌺", skt: "जय माता दी", about: "Bhajans to the Devi, from tender to triumphant. Perfect for Navratri and family gatherings." },
     { k: "Shyam Baba", ic: "🙏", skt: "जय श्री श्याम", about: "For the Khatu Shyam ji devotees. Heartfelt, and always a sing-along." },
   ];
@@ -687,8 +687,8 @@
     { ic: "🏠", t: "Housewarmings & baby showers", p: "Intimate and warm, for a new home or a new arrival.", occ: "Housewarming / baby shower" },
     { ic: "🪔", t: "Festivals", p: "Diwali, Navratri, Janmashtami, Ram Navami. The set follows the festival.", occ: "Festival" },
     { ic: "🎓", t: "Colleges & corporates", p: "Big crowds, high energy. Bhajans the whole campus can sing.", occ: "College / corporate" },
-    { ic: "☕", t: "Cafés, clubs & communities", p: "Public jams and community evenings that people come back to.", occ: "Café / club / community" },
-    { ic: "🛕", t: "Temples & spiritual organisations", p: "Satsang-style evenings, with the whole sangat singing together.", occ: "Temple / spiritual organisation" },
+    { ic: "☕", t: "Cafés, clubs & communities", p: "Public jams and community gatherings that people come back to.", occ: "Café / club / community" },
+    { ic: "🛕", t: "Temples & spiritual organisations", p: "Satsang-style gatherings, with the whole sangat singing together.", occ: "Temple / spiritual organisation" },
   ];
   $("whereGrid").innerHTML = WHERE.map(function (w, i) { return '<button class="wcard" data-w="' + i + '"><div class="ic" aria-hidden="true">' + w.ic + "</div><h3>" + w.t + "</h3><p>" + w.p + '</p><span class="go">Plan a jam for this →</span></button>'; }).join("");
   $("whereGrid").addEventListener("click", function (ev) {
@@ -701,12 +701,12 @@
   var QS = [
     { id: "occ", t: "What's the occasion?", opts: WHERE.map(function (w) { return w.occ; }).concat(["Something else"]) },
     { id: "size", t: "How many people?", opts: ["Upto 100", "100–300", "300–500", "500–1000", "More than 1000"] },
-    { id: "vibe", t: "What kind of evening?", opts: ["Soulful all the way", "Start soft, end dancing", "Dance floor from the start"] },
+    { id: "vibe", t: "What kind of jam?", opts: ["Soulful all the way", "Start soft, end dancing", "Dance floor from the start"] },
     { id: "gods", t: "Whose bhajans?", sub: "Pick as many as you like.", multi: true, opts: ["Krishna & Radha", "Ram & Hanuman", "Shiv", "Maa", "Shyam Baba", "A bit of everything"] },
     { id: "bolly", t: "A Bollywood segment too?", opts: ["Yes, a few songs", "Bhajans only", "Not sure yet"] },
   ];
   var plan = { occ: "", size: "", vibe: "Start soft, end dancing", gods: ["A bit of everything"], bolly: "Not sure yet" };
-  var LABEL = { occ: "Occasion", size: "People", vibe: "Evening", gods: "Bhajans", bolly: "Bollywood" };
+  var LABEL = { occ: "Occasion", size: "People", vibe: "Vibe", gods: "Bhajans", bolly: "Bollywood" };
   function drawPlan() {
     $("planQs").innerHTML = QS.map(function (q) {
       return '<div class="q"><div class="qt">' + q.t + "</div>" + (q.sub ? '<div class="qs">' + q.sub + "</div>" : "") + '<div class="chips">' + q.opts.map(function (o) {
