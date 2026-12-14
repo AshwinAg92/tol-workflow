@@ -469,7 +469,7 @@ select.stage-select { width:auto; padding:4px 6px; font-size:12px; border-radius
 .login-card input { width:100%; padding:9px 10px; border:1px solid var(--hairline); border-radius:8px; font-size:16px; font-family:inherit; background:#fff; }
 
 /* ---------- Performer/photographer view ---------- */
-.performer-app { max-width:640px; margin:0 auto; min-height:100vh; }
+.performer-app { width:100%; max-width:640px; margin:0 auto; min-height:100vh; box-sizing:border-box; } /* full width up to 640px, whatever the tab holds */
 .performer-header {
   display:flex; align-items:center; gap:12px; padding:16px 20px;
   background:var(--paper); color:var(--ink); border-bottom:1px solid var(--hairline);
