@@ -1794,7 +1794,7 @@ const accName = (a) => (a ? `${a.name}${a.last4 ? " ··" + a.last4 : ""}` : "")
 const modeWithAccount = (mode, accountId) => [mode, accName(accById(accountId))].filter(Boolean).join(" · ");
 // One dropdown for how + from which account: values are "mode|accountId". Cash and card pick their account,
 // UPI / bank transfer / NEFT pick the bank. Modes with no account of their kind stay plain ("UPI|").
-function payFromOptions(mode, accountId, { modes = ["UPI", "Bank transfer", "Cash", "Card"], prefix = "" } = {}) {
+function payFromOptions(mode, accountId, { modes = ["UPI", "Bank transfer", "Cash", "Card", "Other"], prefix = "" } = {}) {
   const list = MONEY_ACCOUNTS.filter((a) => a.active || a.id === accountId);
   const kindOf = (m) => (m === "Cash" ? "cash" : m === "Card" ? "card" : ["UPI", "Bank transfer", "NEFT"].includes(m) ? "bank" : null);
   const cur = `${mode || ""}|${accountId || ""}`;
@@ -6410,7 +6410,7 @@ async function openLeadPaymentsModal(leadId) {
         </select>
         <select id="lpMode">
           <option value="">Received in —</option>
-          ${payFromOptions("", "", { modes: ["UPI", "NEFT", "Cash"] })}
+          ${payFromOptions("", "", { modes: ["UPI", "NEFT", "Cash", "Other"] })}
           <option value="TDS|">TDS deducted by client</option>
         </select>
       </div>
@@ -13097,7 +13097,7 @@ function openConfirmEventModal(lead, rateHint) {
           </div>
           <select id="ceAdvanceMode" style="margin-top:8px;">
             <option value="">Received in —</option>
-            ${payFromOptions("", "", { modes: ["UPI", "NEFT", "Cash"] })}
+            ${payFromOptions("", "", { modes: ["UPI", "NEFT", "Cash", "Other"] })}
             <option value="TDS|">TDS deducted by client</option>
           </select>
           <label style="margin-top:10px;" for="ceBalanceDue">Balance due by</label>
