@@ -5514,7 +5514,8 @@ function openAddPersonModal(onCreated, defaults = {}) {
       <div class="modal-head"><h3>Add a person</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         <label>Name *</label><input id="apName" />
-        <label>Instruments (tick all that apply)</label>${instrumentPickerHtml("apInstruments", "")}
+        <div id="apInstBox"><label>Instruments (tick all that apply)</label>${instrumentPickerHtml("apInstruments", "")}</div>
+        <div id="apRoleBox" hidden><label>Role (tick all that apply)</label>${instrumentPickerHtml("apRoles", "", { base: SOCIAL_ROLES, placeholder: "Select roles\u2026" })}</div>
         <div class="row-2">
           <div><label>Type</label><select id="apKind"><option value="freelance" ${defaults.kind !== "core" ? "selected" : ""}>Freelance (called as needed)</option><option value="core" ${defaults.kind === "core" ? "selected" : ""}>Core (plays with you regularly)</option><option value="social" ${defaults.kind === "social" ? "selected" : ""}>Social media team (monthly salary)</option></select></div>
           <div><label>Base city</label><input id="apCity" placeholder="e.g. Kolkata" /></div>
@@ -5523,17 +5524,56 @@ function openAddPersonModal(onCreated, defaults = {}) {
           <div><label>Phone / WhatsApp</label><input id="apPhone" type="tel" /></div>
           <div><label>Email</label><input id="apEmail" type="email" /></div>
         </div>
-        ${hasAccountsAccess() ? `<div class="row-2" style="margin-top:8px;">
+        ${hasAccountsAccess() ? `<div class="row-2" id="apFeeRow" style="margin-top:8px;">
           <div><label>Local fee (\u20b9)</label><input id="apLocalFee" type="number" /></div>
           <div><label>Outstation fee (\u20b9)</label><input id="apOutFee" type="number" /></div>
         </div>` : ""}
+        ${hasAccountsAccess() && isAdmin ? `<div id="apSalaryBox" class="card" style="margin-top:10px; padding:10px 12px;" hidden>
+          <div class="section-label" style="margin-top:0;">💼 Salary</div>
+          <div class="sal-models">
+            <label class="sal-model"><input type="radio" name="apSalModel" value="fixed" checked /><span><b>Fixed</b><span class="muted small">A monthly salary</span></span></label>
+            <label class="sal-model"><input type="radio" name="apSalModel" value="fixed_event" /><span><b>Fixed + per event</b><span class="muted small">Plus an amount for each event they come to</span></span></label>
+          </div>
+          <div class="row-2">
+            <div><label>Monthly salary (₹)</label><input id="apSalMonthly" type="number" min="0" inputmode="numeric" placeholder="e.g. 20000" /></div>
+            <div id="apSalPerEventBox" style="visibility:hidden;"><label>Per event (₹)</label><input id="apSalPerEvent" type="number" min="0" inputmode="numeric" placeholder="e.g. 1500" /></div>
+          </div>
+          <label>Starts from</label><input id="apSalFrom" type="month" value="${todayYmd().slice(0, 7)}" />
+          <p class="muted small" style="margin:6px 0 0;">You can change it later under 💼 Salary & access on their card.</p>
+        </div>` : ""}
+        <label class="check-row" id="apOwnRoomRow" style="margin-top:10px;" hidden><input type="checkbox" id="apOwnRoom" /> Book a separate room for them when travelling (not double sharing)</label>
         ${isAdmin ? `<label style="margin-top:8px;">Notes (private)</label><input id="apNotes" placeholder="How you know them, availability\u2026" />` : ""}
         ${isAdmin ? idUploadFieldsHtml("ap") : ""}
-        <p class="muted small" style="margin-top:8px;">No login is created. You can give them one later from their card.</p>
+        ${isAdmin ? `<div class="card" style="margin-top:12px; padding:10px 12px;">
+          <label class="check-row" style="margin:0;"><input type="checkbox" id="apMakeLogin" /> <b>Create a login now</b> <span class="muted small">— they see their events, travel and pay</span></label>
+          <div id="apLoginBox" class="row-2" style="margin-top:8px;" hidden>
+            <div><label>Username</label><input id="apUsername" autocomplete="off" placeholder="e.g. divya" /></div>
+            <div><label>Password</label><div class="password-field"><input id="apPassword" type="password" autocomplete="new-password" placeholder="Choose a password" /><button type="button" class="password-toggle" data-toggle-for="apPassword">Show</button></div></div>
+          </div>
+        </div>` : `<p class="muted small" style="margin-top:8px;">No login is created. You can give them one later from their card.</p>`}
       </div>
       <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Cancel</button><button class="btn-primary" id="apSave">Add</button></div>
     </div></div>`;
   wireInstrumentPicker(root, "apInstruments");
+  wireInstrumentPicker(root, "apRoles");
+  wirePasswordToggles(root);
+  const isSoc = () => root.querySelector("#apKind").value === "social";
+  const syncKind = () => {
+    const soc = isSoc();
+    root.querySelector("#apInstBox").hidden = soc;
+    root.querySelector("#apRoleBox").hidden = !soc;
+    if (root.querySelector("#apFeeRow")) root.querySelector("#apFeeRow").hidden = soc;
+    if (root.querySelector("#apSalaryBox")) root.querySelector("#apSalaryBox").hidden = !soc;
+    root.querySelector("#apOwnRoomRow").hidden = !soc;
+    const ml = root.querySelector("#apMakeLogin");
+    if (ml && !ml.dataset.touched) { ml.checked = soc; root.querySelector("#apLoginBox").hidden = !soc; }
+  };
+  root.querySelector("#apKind").addEventListener("change", syncKind);
+  root.querySelector("#apMakeLogin")?.addEventListener("change", (e) => { e.target.dataset.touched = "1"; root.querySelector("#apLoginBox").hidden = !e.target.checked; });
+  root.querySelectorAll('input[name="apSalModel"]').forEach((r) => r.addEventListener("change", () => { root.querySelector("#apSalPerEventBox").style.visibility = root.querySelector('input[name="apSalModel"]:checked').value === "fixed_event" ? "visible" : "hidden"; }));
+  root.querySelector("#apName").addEventListener("input", (e) => { const u = root.querySelector("#apUsername"); if (u && !u.dataset.touched) u.value = e.target.value.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9._-]/g, ""); });
+  root.querySelector("#apUsername")?.addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
+  syncKind();
   const close = () => (root.innerHTML = "");
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#cancelModal").addEventListener("click", close);
@@ -5542,15 +5582,26 @@ function openAddPersonModal(onCreated, defaults = {}) {
     const btn = e.currentTarget; if (btn.disabled) return;
     const name = root.querySelector("#apName").value.trim();
     if (!name) return alert("Enter a name first.");
+    const soc = isSoc(), makeLogin = !!root.querySelector("#apMakeLogin")?.checked;
+    const username = (root.querySelector("#apUsername")?.value || "").trim(), password = root.querySelector("#apPassword")?.value || "";
+    if (makeLogin && (!username || !password)) return alert("Enter a username and password for the login, or untick \"Create a login now\".");
+    const salModel = root.querySelector('input[name="apSalModel"]:checked')?.value || "fixed";
+    const salMonthly = root.querySelector("#apSalMonthly")?.value || "", salPerEvent = root.querySelector("#apSalPerEvent")?.value || "";
+    if (soc && salModel === "fixed_event" && salMonthly && !(Number(salPerEvent) > 0)) return alert("Enter the amount for each event, or choose Fixed.");
     btn.disabled = true;
     try {
       const r = await api("/api/team", { method: "POST", body: JSON.stringify({
-        name, instruments: readInstrumentPicker(root, "apInstruments"), kind: root.querySelector("#apKind").value,
+        name, instruments: readInstrumentPicker(root, soc ? "apRoles" : "apInstruments"), kind: root.querySelector("#apKind").value,
         baseCity: root.querySelector("#apCity").value, phone: root.querySelector("#apPhone").value, email: root.querySelector("#apEmail").value,
-        localFee: root.querySelector("#apLocalFee")?.value || null, outstationFee: root.querySelector("#apOutFee")?.value || null,
+        localFee: soc ? null : root.querySelector("#apLocalFee")?.value || null, outstationFee: soc ? null : root.querySelector("#apOutFee")?.value || null,
         notes: root.querySelector("#apNotes")?.value,
       }) });
-      if (isAdmin) { const failed = await uploadPickedIds("ap", r.id); if (failed) alert(`${failed} ID file(s) didn't upload \u2014 you can add them from the person's card.`); }
+      const problems = [];
+      if (soc && salMonthly !== "") await api(`/api/team/${r.id}/salary`, { method: "POST", body: JSON.stringify({ model: salModel, monthly: salMonthly, perEvent: salPerEvent, from: root.querySelector("#apSalFrom").value }) }).catch((e) => problems.push("Salary: " + e.message));
+      if (soc && root.querySelector("#apOwnRoom").checked) await api(`/api/team/${r.id}`, { method: "PATCH", body: JSON.stringify({ ownRoom: true }) }).catch((e) => problems.push("Room: " + e.message));
+      if (makeLogin) await api("/api/users", { method: "POST", body: JSON.stringify({ existingTeamId: r.id, username, password, accessLevel: "performer", isPerformer: false }) }).catch((e) => problems.push("Login: " + e.message + " — add it from their card."));
+      if (isAdmin) { const failed = await uploadPickedIds("ap", r.id); if (failed) problems.push(`${failed} ID file(s) didn't upload \u2014 you can add them from the person's card.`); }
+      if (problems.length) alert(`${name} was added, but:\n\n${problems.join("\n")}`);
       close();
       TEAM = await api("/api/team");
       if (onCreated) await onCreated(r.id);
@@ -5736,16 +5787,17 @@ function openAddLoginForMemberModal(member) {
 
 const BASE_INSTRUMENTS = ["Vocals", "Keyboard", "Tabla", "Drummer", "Bass Guitar", "Guitar", "Flute", "Octopad", "Dholak", "Violin", "Harmonium", "Percussion", "Photographer", "Sound Engineer"];
 // Pick-from-a-list instrument chooser (avoids spelling variants breaking the filters).
-function instrumentPickerHtml(id, current) {
+const SOCIAL_ROLES = ["Content creator", "Video editor", "Photographer", "Videographer", "Social media manager", "Graphic designer", "Reels / shorts editor", "Copywriter"];
+function instrumentPickerHtml(id, current, opt = {}) {
   const cur = String(current || "").split(/,|&| and /i).map((x) => x.replace(/ player$/i, "").trim()).filter(Boolean);
   const all = new Map();
-  [...BASE_INSTRUMENTS, ...(TEAM || []).flatMap((m) => String(m.instruments || "").split(",").map((x) => x.trim()).filter(Boolean)), ...cur]
+  [...(opt.base ? opt.base : [...BASE_INSTRUMENTS, ...(TEAM || []).filter((m) => m.kind !== "social").flatMap((m) => String(m.instruments || "").split(",").map((x) => x.trim()).filter(Boolean))]), ...cur]
     .forEach((i) => { if (!/^(admin|manager)$/i.test(i) && !all.has(i.toLowerCase())) all.set(i.toLowerCase(), i); });
   const sel = new Set(cur.map((x) => x.toLowerCase()));
   const opts = [...all.values()].sort((a, b) => a.localeCompare(b));
-  const label = cur.length ? cur.join(", ") : "Select instruments\u2026";
+  const ph = opt.placeholder || "Select instruments\u2026", label = cur.length ? cur.join(", ") : ph;
   return `<details class="inst-dd" id="${id}Dd" style="border:1px solid #E5D3B3; border-radius:12px; background:#fff; margin:4px 0 8px;">
-    <summary id="${id}Sum" style="cursor:pointer; padding:10px 14px; list-style:none; display:flex; justify-content:space-between; gap:8px;"><span id="${id}Label">${label.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span><span>\u25be</span></summary>
+    <summary id="${id}Sum" style="cursor:pointer; padding:10px 14px; list-style:none; display:flex; justify-content:space-between; gap:8px;"><span id="${id}Label" data-ph="${ph}">${label.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span><span>\u25be</span></summary>
     <div style="border-top:1px solid #EFE3CC; padding:8px 14px; max-height:240px; overflow:auto;">
       <div id="${id}" class="inst-picker">${opts.map((i) => `<label class="check-row" style="margin:6px 0; display:flex; gap:10px; align-items:center;"><input type="checkbox" class="inst-cb" value="${i.replace(/"/g, "&quot;")}" ${sel.has(i.toLowerCase()) ? "checked" : ""} style="width:auto;" /> ${i.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</label>`).join("")}</div>
       <div style="display:flex; gap:6px; margin-top:8px;"><input id="${id}Other" placeholder="Not in the list? Type it here" style="flex:1;" /><button type="button" class="btn-ghost" id="${id}Add">+ Add</button></div>
@@ -5753,7 +5805,7 @@ function instrumentPickerHtml(id, current) {
 }
 function wireInstrumentPicker(root, id) {
   const box = root.querySelector("#" + id), inp = root.querySelector("#" + id + "Other");
-  const refresh = () => { const v = [...box.querySelectorAll(".inst-cb:checked")].map((c) => c.value).join(", "); root.querySelector("#" + id + "Label").textContent = v || "Select instruments\u2026"; };
+  const refresh = () => { const v = [...box.querySelectorAll(".inst-cb:checked")].map((c) => c.value).join(", "); const lab = root.querySelector("#" + id + "Label"); lab.textContent = v || lab.dataset.ph || "Select instruments\u2026"; };
   box.addEventListener("change", refresh);
   root.querySelector("#" + id + "Add").addEventListener("click", () => {
     const v = inp.value.trim().replace(/\s+/g, " ");
@@ -5828,8 +5880,8 @@ function openEditMemberModal(member, linkedUser) {
               <label class="check-row"><input type="checkbox" id="emIsPerformer" ${linkedUser.is_performer ? "checked" : ""} /> Also a performer (sees own assigned events, artist fee, and accept/decline)</label>
             </div>
           ` : ""}
-          <label>Instruments / role (tick all that apply \u2014 used by the filters)</label>
-          ${instrumentPickerHtml("emInstruments", member.instruments || member.specialty || member.role)}
+          <label>${member.kind === "social" ? "Role (tick all that apply)" : "Instruments / role (tick all that apply \u2014 used by the filters)"}</label>
+          ${instrumentPickerHtml("emInstruments", member.instruments || member.specialty || member.role, member.kind === "social" ? { base: SOCIAL_ROLES, placeholder: "Select roles\u2026" } : {})}
           ${(() => { const cur = String(member.instruments || member.specialty || member.role || "").toLowerCase(); const r = String(member.role || ""); return r && !cur.includes(r.toLowerCase()) ? `<label>Title (optional, e.g. Manager)</label><input id="emRole" value="${r.replace(/"/g, "&quot;")}" />` : ""; })()}
           <div class="row-2">
             <div><label>Type</label><select id="emKind"><option value="core" ${!["freelance", "social"].includes(member.kind) ? "selected" : ""}>Core (plays with you regularly)</option><option value="freelance" ${member.kind === "freelance" ? "selected" : ""}>Freelance (called as needed)</option><option value="social" ${member.kind === "social" ? "selected" : ""}>Social media team (monthly salary)</option></select></div>
@@ -5837,7 +5889,8 @@ function openEditMemberModal(member, linkedUser) {
           </div>
           ${CURRENT_USER?.accessLevel === "admin" ? `<label>Notes (private)</label><input id="emNotes" value="${String(member.notes || "").replace(/"/g, "&quot;")}" placeholder="Fee expectation, how you know them\u2026" />` : ""}
           ${CURRENT_USER?.accessLevel === "admin" ? `<div id="emIdSection" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">Loading ID cards…</div></div><div id="emHistory" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">Loading events…</div></div>` : ""}
-          ${hasAccountsAccess() ? `
+          ${hasAccountsAccess() && member.kind === "social" ? `<p class="muted small" id="emSalaryNote" style="margin-top:8px;">💼 Pay is set under <b>Salary & access</b> on their card.</p>` : ""}
+          ${hasAccountsAccess() && member.kind !== "social" ? `
           <div class="row-2" style="margin-top:8px;">
             <div><label>Local fee (₹)</label><input id="emLocalFee" type="number" value="${member.local_fee || ""}" placeholder="e.g. 3000" /></div>
             <div><label>Outstation fee (₹)</label><input id="emOutstationFee" type="number" value="${member.outstation_fee || ""}" placeholder="e.g. 5000" /></div>
