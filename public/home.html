@@ -601,6 +601,45 @@
     .hero h1{font-size:clamp(34px,10vw,48px);}
   }
   :focus-visible{outline:2px solid var(--terracotta); outline-offset:3px;}
+
+  /* ---- dark "stage" sections: the same warm night as /musical-pheras and /bhajan-jamming ----
+     The page opens dark (hero), has one dark band in the middle (reels) and closes dark (call to action + footer).
+     Everything people read or fill in stays on cream. */
+  :root{--night:#22140D; --night-2:#2E1B12; --on-dark:#F3DCC4;}
+  .hero{background:radial-gradient(ellipse at 50% 0%, #6B2A12 0%, #3A1A0C 42%, var(--night) 78%); color:var(--cream); overflow:hidden;}
+  .hero .tag, .dark-band .tag{border-color:var(--marigold); color:var(--marigold);}
+  .hero h1 .c1{color:#F08A4B;}
+  .hero h1 .c2{color:#4FC3C2;}
+  .hero h1 .c3{color:#FF6FA3; text-shadow:0 0 28px rgba(230,70,127,.45);}
+  .hero p.lede{color:var(--on-dark);}
+  .hero .btn-text{color:var(--cream);}
+  .hero-about p{color:var(--on-dark);}
+  .hero-about .mission-line{color:var(--cream);}
+  .hero-about .about-byline{color:var(--marigold);}
+  .hero .photo-slot img{border-color:#4A2C1E; box-shadow:0 18px 44px rgba(0,0,0,.5);}
+  .marquee{margin-top:0;}
+  .hero{padding-bottom:84px;}
+  @media (max-width:760px){ .hero{padding-bottom:60px;} }
+  .dark-band{background:var(--night); color:var(--cream);}
+  .dark-band h2{color:var(--cream);}
+  .dark-band .stats-note, .dark-band p{color:var(--on-dark);}
+  .dark-band .contact-btn{background:transparent; border-color:#6A4530; color:var(--cream);}
+  .dark-band .contact-btn:hover{border-color:var(--marigold);}
+  .dark-band .scroll-arrow{background:var(--night-2); border-color:#6A4530; color:var(--cream);}
+  .dark-band .reel-track::-webkit-scrollbar-thumb{background:#4A2C1E;}
+  .cta-band{background:radial-gradient(ellipse at 50% 100%, #7A1F45 0%, #3D1426 40%, var(--night) 78%);}
+  .cta-band .tag{border-color:var(--marigold) !important; color:var(--marigold) !important;}
+  .cta-band .btn-primary{background:var(--terracotta); color:var(--cream);}
+  .cta-band .btn-primary:hover{background:var(--ember);}
+  footer{background:var(--night); color:var(--cream); border-top:1px solid #3A2418;}
+  footer .foot-tag, footer .foot-copy{color:#B99A82;}
+  footer .foot-email{color:#B99A82;}
+  footer .foot-email a{color:var(--marigold);}
+  /* the menu bar turns dark while it sits over a dark section */
+  nav.on-dark{color:var(--cream);}
+  nav.on-dark .nav-links a, nav.on-dark .brand span, nav.on-dark .mobile-menu-btn{color:var(--cream);}
+  nav.on-dark .nav-login-link{color:var(--on-dark) !important;}
+  nav.on-dark.scrolled{background:rgba(34,20,13,.82); box-shadow:0 1px 0 #3A2418;}
 </style>
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RBT3KFN0J"></script>
@@ -844,7 +883,7 @@
   </div>
 </section>
 
-<section class="reels reveal">
+<section class="reels dark-band reveal">
   <div class="wrap">
     <span class="tag">SEE US LIVE</span>
     <h2 style="margin-top:14px; font-size:clamp(28px,4vw,42px);">Follow along.</h2>
@@ -1009,7 +1048,18 @@
 <script>
   document.getElementById('yr').textContent = new Date().getFullYear();
   const nav = document.getElementById('siteNav');
-  window.addEventListener('scroll', () => nav.classList.toggle('scrolled', window.scrollY > 20));
+  // Menu bar: frosted once you scroll, and light-on-dark while it sits over a dark section.
+  const darkParts = () => document.querySelectorAll('.hero, .dark-band, .cta-band, footer');
+  function navState() {
+    nav.classList.toggle('scrolled', window.scrollY > 20);
+    const y = nav.getBoundingClientRect().bottom - 4;
+    let dark = false;
+    darkParts().forEach((el) => { const r = el.getBoundingClientRect(); if (r.top <= y && r.bottom >= y) dark = true; });
+    nav.classList.toggle('on-dark', dark);
+  }
+  window.addEventListener('scroll', navState, { passive: true });
+  window.addEventListener('resize', navState);
+  navState();
 
   // Mobile hamburger menu
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
