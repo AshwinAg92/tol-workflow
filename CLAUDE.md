@@ -38,6 +38,7 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Accounts → 🧾 Expenses is the expense register (category "expense" only: event costs + general/trip costs; artist fees, salaries, claims stay in Team Manager). `expenses.exp_type` (travel/local/stay/food/equipment/other) is guessed from the words when not given (guessExpType server + guessExpTypeClient). 🧮 Quote vs spent: `leads.travel_budget` (money field, on the combo main) vs costs whose type matches the rate inclusions (travel→travel, local_transfers→local, hotel→stay, food→food).
 - A nav link is added whenever a new website section is added. Gallery captions show only what the admin wrote. India map uses real geocoding only.
 - Lead form: email optional, WhatsApp separate from phone, confirmed dates blocked with a graceful alternative.
+- Every message the CRM prepares (WhatsApp, share sheet) uses an editable template: add it to `TEMPLATE_META` (label, description naming the button, placeholders, default) and build the text with `tplText(key, vars)`. Never hard-code fixed wording. Long messages assembled from data (travel plan, pre-event confirmation, requirements, contact lists) are edited in their own window before sending.
 
 ## Domain notes
 - Leads: `first_name` (may be several words; used in greetings via `leadFirstName()`), `last_name`, `name` = full display name. Old leads may have only `name`.

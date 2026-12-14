@@ -557,6 +557,8 @@ const PERMISSION_SECTIONS = NAV.filter((n) => n.id !== "today" && n.id !== "team
 
 // Fills a {placeholder} template with values — any placeholder with no matching value
 // is left as an empty string rather than showing the raw {token} in the sent message.
+// A message from Settings → Messages (falls back to the built-in wording).
+function tplText(key, vars) { return fillTemplate(MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default, vars); }
 function fillTemplate(tpl, vars) {
   return (tpl || "").replace(/\{(\w+)\}/g, (_, key) => (vars[key] !== undefined && vars[key] !== null ? vars[key] : ""));
 }
@@ -5342,7 +5344,7 @@ async function openArtistLinkModal(member) {
     const url = `${location.origin}/me/${info.token}`;
     const first = (member.name || "").split(" ")[0];
     const loginLine = info.username ? `\n\nYou can also log in to the full app here: ${location.origin}/login (username: ${info.username})` : "";
-    const msg = `Hi ${first}, here is your personal Together, Out Loud link — your upcoming events, travel plan, tickets and payment status, all in one place. Please save it:\n${url}${loginLine}`;
+    const msg = tplText("artist_link", { firstName: first, link: url, loginLine });
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:480px; max-width:96vw;">
         <div class="modal-head"><h3>My-events link — ${escH(member.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
@@ -7139,7 +7141,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
               if (!d || !x.token) return "";
               if (d.length === 10) d = "91" + d;
               const where = lead.city ? ` in ${lead.city}` : "";
-              const msg = `Hi ${String(x.name).split(" ")[0]}, a gentle reminder 🙏 Please confirm if you can play the ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${where}, so we can lock the line-up.\n\nAccept or decline here: ${window.location.origin}/confirm.html?token=${x.token}`;
+              const msg = tplText("lineup_reminder", { firstName: String(x.name).split(" ")[0], experience: packageName(lead.event_type), date: fmtDate(lead.date), cityClause: where, link: `${window.location.origin}/confirm.html?token=${x.token}` });
               return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;
             };
             const lineupGuests = [];
@@ -7376,7 +7378,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     row.querySelector(".contact-wa-btn").addEventListener("click", (e) => {
       const { name, phone } = rowInfo(e.currentTarget);
       if (!phone) return alert("Add a phone number first.");
-      goWhatsApp(`https://wa.me/${phone}?text=${encodeURIComponent(`Hi${name ? ` ${name.split(" ")[0]}` : ""}, regarding ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${eventWhere() ? ` at ${eventWhere()}` : ""} — Together, Out Loud.`)}`);
+      goWhatsApp(`https://wa.me/${phone}?text=${encodeURIComponent(tplText("contact_hello", { nameClause: name ? ` ${name.split(" ")[0]}` : "", experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: eventWhere() ? ` at ${eventWhere()}` : "" }))}`);
     });
     row.querySelectorAll(".contact-rider-btn").forEach((btn) => btn.addEventListener("click", () => {
       const { name, phone } = rowInfo(btn);
@@ -7384,7 +7386,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       const doc = riderDocs[Number(btn.dataset.rider)];
       if (!doc) return;
       const label = doc.notes || doc.original_name;
-      const msg = `Hi${name ? ` ${name.split(" ")[0]}` : ""}, sharing the ${label} for ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${eventWhere() ? ` at ${eventWhere()}` : ""}${lead.soundcheck_time ? `. Sound check: ${fmtTimeHM(lead.soundcheck_time)}` : ""}${lead.event_time ? `. Event time: ${fmtTimeHM(lead.event_time)}` : ""}.\n\n📎 ${label}: ${window.location.origin + doc.url}\n\nPlease go through it and let us know if anything needs a change.\n\nTogether, Out Loud`;
+      const msg = tplText("contact_rider", { nameClause: name ? ` ${name.split(" ")[0]}` : "", label, experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: eventWhere() ? ` at ${eventWhere()}` : "", soundcheckClause: lead.soundcheck_time ? `. Sound check: ${fmtTimeHM(lead.soundcheck_time)}` : "", eventTimeClause: lead.event_time ? `. Event time: ${fmtTimeHM(lead.event_time)}` : "", link: window.location.origin + doc.url });
       goWhatsApp(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`);
     }));
   }
@@ -7613,7 +7615,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       if (!m) return;
       const waDigits = (m.phone || "").replace(/\D/g, "");
       if (!waDigits) return;
-      let waMsg = `Hi ${m.name}, confirming your performance for ${lead.name} — ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${lead.venue ? ` at ${lead.venue}` : lead.city ? ` in ${lead.city}` : ""}.${lead.event_time ? ` Event time: ${lead.event_time}.` : ""}${lead.soundcheck_time ? ` Sound check: ${lead.soundcheck_time}.` : ""}${lead.pcs ? ` Band size for this event: ${lead.pcs} pcs.` : ""} Let us know if you have any questions!` + drumLineFor(m, lead);
+      let waMsg = tplText("manager_confirmation", { managerName: m.name, clientName: lead.name, experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: lead.venue ? ` at ${lead.venue}` : lead.city ? ` in ${lead.city}` : "", eventTimeClause: lead.event_time ? ` Event time: ${lead.event_time}.` : "", soundcheckClause: lead.soundcheck_time ? ` Sound check: ${lead.soundcheck_time}.` : "", pcsClause: lead.pcs ? ` Band size for this event: ${lead.pcs} pcs.` : "" }) + drumLineFor(m, lead);
       const includeContact = root.querySelector(`.include-client-contact-checkbox[data-team-id="${m.id}"]`)?.checked;
       if (includeContact) {
         waMsg += `\n\nClient contact: ${lead.name}${lead.phone ? `, ${lead.phone}` : ""}`;
@@ -7981,11 +7983,11 @@ async function openRegistrationLinkModal() {
       try { await navigator.clipboard.writeText(url); e.currentTarget.textContent = "✓ Copied"; } catch { prompt("Copy this link:", url); }
     });
     root.querySelector("#regSocialWaBtn")?.addEventListener("click", () => {
-      const msg = `Hi! Please fill in this short form with your details and upload your ID so we can add you to the Together, Out Loud social media team:\n\n${linkOf(info.token)}?team=social\n\nThank you!`;
+      const msg = tplText("join_social", { link: `${linkOf(info.token)}?team=social` });
       goWhatsApp(`https://wa.me/?text=${encodeURIComponent(msg)}`);
     });
     root.querySelector("#regWaBtn")?.addEventListener("click", () => {
-      const msg = `Hi! Please fill in this short form with your details and upload your ID so we can add you to the Together, Out Loud team:\n\n${linkOf(info.token)}\n\nThank you!`;
+      const msg = tplText("join_team", { link: linkOf(info.token) });
       goWhatsApp(`https://wa.me/?text=${encodeURIComponent(msg)}`);
     });
   }
@@ -8057,7 +8059,7 @@ async function openClientPageModal(leadId) {
   try { await load(); } catch (err) { return alert(err.message); }
   const when = (iso) => { try { return new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
   const url = () => (info.token ? `${location.origin}/event/${info.token}` : "");
-  const waText = () => `Hi ${leadFirstName(lead)},\n\nHere's your event page for *${dates.map((d) => `${packageName(d.event_type)} on ${fmtDate(d.date)}`).join(" and ")}*:\n${url()}\n\nIt has your event details and our tech rider. Please fill in the venue, timings and an on-site contact there — and message us any time on the same page.\n\nTogether, Out Loud`;
+  const waText = () => tplText("client_page", { firstName: leadFirstName(lead), events: dates.map((d) => `${packageName(d.event_type)} on ${fmtDate(d.date)}`).join(" and "), link: url() });
   const people = () => Agreement.gather([lead, ...dates.filter((d) => d.id !== lead.id)]);
   const clientContact = () => Agreement.clientOf(people());
   const close = () => { root.innerHTML = ""; };
@@ -8488,7 +8490,7 @@ async function openTravelShareModal(leadId) {
       const live = data.shares.find((x) => !x.revoked && new Date(x.expiresAt) > new Date());
       const phone = normPhone(root.querySelector("#tsPhone").value);
       if (!live || !phone) return alert("Add the client's WhatsApp number first.");
-      const text = `Hi, we've replied to you on your travel details link:\n${window.location.origin}/trip/${live.token}`;
+      const text = tplText("travel_reply", { link: `${window.location.origin}/trip/${live.token}` });
       window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, "_blank");
     });
     wireThreadList();
@@ -11031,7 +11033,7 @@ async function openWrapUpModal(leadId) {
     e.currentTarget.disabled = true;
     try {
       const link = await feedbackLinkFor({ id: w.leadId });
-      const text = `Hi ${w.firstName || "there"}, hope you're doing well! 🙏 If you have 30 seconds, we'd love to hear how your ${w.occasion} felt for you — just tap a face here: ${link}\n\nPrakriti, Ashwin & the Together, Out Loud band`;
+      const text = tplText("feedback_nudge", { firstName: w.firstName || "there", occasion: w.occasion, link });
       goWhatsApp(`https://wa.me/${w.phone.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
     } catch (err) { alert(err.message); }
     e.currentTarget.disabled = false;
@@ -11489,7 +11491,8 @@ function teamPayEntryHtml(e, { name = false } = {}) {
 }
 function teamPaySummary(a, lines, p, stillOwed) {
   const first = a.name.split(" ")[0], list = lines.map(({ i, amount }) => `• ${teamPayItemLabel(i).title}: ${inr(amount)}${amount < i.amount ? ` (part of ${inr(i.amount)})` : ""}`);
-  const text = `Hi ${first}, we've sent you ${inr(p.amount)} by ${p.mode} on ${fmtDate(p.paidOn)}${p.reference ? ` (ref ${p.reference})` : ""}.${list.length ? `\n\nThis covers:\n${list.join("\n")}` : ""}${p.extra > 0 ? `\n\nAdvance, adjusted against your next dues: ${inr(p.extra)}` : ""}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}\n\nThank you for playing with Together, Out Loud 🎶`;
+  const text = tplText("artist_paid", { firstName: first, amount: inr(p.amount), mode: p.mode, date: fmtDate(p.paidOn), refClause: p.reference ? ` (ref ${p.reference})` : "",
+    details: `${list.length ? `\n\nThis covers:\n${list.join("\n")}` : ""}${p.extra > 0 ? `\n\nAdvance, adjusted against your next dues: ${inr(p.extra)}` : ""}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}` });
   goWhatsApp(`https://wa.me/${(a.phone || "").replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
 }
 function wireTeamPayEntries(box, entries, data, after) {
@@ -11711,7 +11714,7 @@ function openAdvanceModal(data, artistId) {
         <p class="small" style="margin:4px 0;">${r.advance > 0 ? `<b>${inr(r.advance)}</b> is held as an advance and comes off their next dues.` : "It all went against what was already due."}${amount - r.advance > 0 && r.advance > 0 ? ` ${inr(amount - r.advance)} cleared what was due.` : ""}</p>
         <p class="muted small">${escH(mode)} · ${fmtDate(day)}. ${escH(first)} can see it in their app.</p>
         ${digits ? `<button class="btn-primary" id="avWa">💬 Send ${escH(first)} a message</button>` : ""}<button class="btn-ghost" id="avDone" style="margin-top:8px;">Done</button></div>`;
-      root.querySelector("#avWa")?.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(`Hi ${first}, we have sent you ${inr(amount)} as an advance by ${mode} on ${fmtDate(day)}. It will be adjusted against your upcoming dues.\n\nThank you, Together, Out Loud 🎶`)}`));
+      root.querySelector("#avWa")?.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(tplText("artist_advance", { firstName: first, amount: inr(amount), mode, date: fmtDate(day) }))}`));
       root.querySelector("#avDone").addEventListener("click", close);
     } catch (err) { btn.disabled = false; draw(); alert(err.message); }
   });
@@ -13562,7 +13565,7 @@ function openBankDetailsModal(lead) {
   const first = leadFirstName(lead) || "there";
   const m = "final_amount" in lead ? eventMoney(lead) : null;
   const dueLine = m && m.balance > 0 ? `\n\nBalance due: ${inr(m.balance)}${lead.balance_due_date ? ` (by ${fmtDate(lead.balance_due_date)})` : ""}.` : "";
-  const message = `Hi ${first}, here are our payment details for your event on ${fmtDate(lead.date)}:\n\n${bank}${dueLine}\n\nPlease share a screenshot once it's done. Thank you!\n— Together, Out Loud`;
+  const message = tplText("bank_details_message", { firstName: first, date: fmtDate(lead.date), bankDetails: bank, dueLine });
   const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
@@ -15285,6 +15288,84 @@ const TEMPLATE_META = {
     description: "Sent with \"💬 Remind on WhatsApp\" in Accounts → Events and \"💬 Remind client\" on an event's Money tab, when a balance is still due.",
     placeholders: ["firstName", "balance", "occasion", "eventDate", "dueClause", "dueDate"],
     default: "Hi {firstName}, hope you're doing well! 🙏 A gentle reminder that the balance of {balance} for your {occasion} on {eventDate} {dueClause}. Please let us know once it's done. Thank you!\n\nTogether, Out Loud",
+  },
+  artist_link: {
+    label: "Artist — personal link",
+    description: "Sent with \"🟢 Send on WhatsApp\" in an artist's My-events link window (Team Manager → Artists). {loginLine} adds the login line when they have a login.",
+    placeholders: ["firstName", "link", "loginLine"],
+    default: "Hi {firstName}, here is your personal Together, Out Loud link — your upcoming events, travel plan, tickets and payment status, all in one place. Please save it:\n{link}{loginLine}",
+  },
+  lineup_reminder: {
+    label: "Artist — reminder to accept a gig",
+    description: "Sent with the reminder button next to anyone on the line-up who hasn't accepted or declined yet. Place only, never the client.",
+    placeholders: ["firstName", "experience", "date", "cityClause", "link"],
+    default: "Hi {firstName}, a gentle reminder 🙏 Please confirm if you can play the {experience} on {date}{cityClause}, so we can lock the line-up.\n\nAccept or decline here: {link}",
+  },
+  manager_confirmation: {
+    label: "Manager — event confirmation",
+    description: "Sent with 💬 next to the event's manager in the Team window. Drum details, the client's contact (if ticked) and the accept link are added after it.",
+    placeholders: ["managerName", "clientName", "experience", "date", "whereClause", "eventTimeClause", "soundcheckClause", "pcsClause"],
+    default: "Hi {managerName}, confirming your performance for {clientName} — {experience} on {date}{whereClause}.{eventTimeClause}{soundcheckClause}{pcsClause} Let us know if you have any questions!",
+  },
+  artist_paid: {
+    label: "Artist — payment sent",
+    description: "Sent with the message button after paying an artist in Team Manager. {details} is what the payment covers, any advance and what's still to come.",
+    placeholders: ["firstName", "amount", "mode", "date", "refClause", "details"],
+    default: "Hi {firstName}, we've sent you {amount} by {mode} on {date}{refClause}.{details}\n\nThank you for playing with Together, Out Loud 🎶",
+  },
+  artist_advance: {
+    label: "Artist — advance sent",
+    description: "Sent with \"💬 Send … a message\" after giving an artist an advance in Team Manager.",
+    placeholders: ["firstName", "amount", "mode", "date"],
+    default: "Hi {firstName}, we have sent you {amount} as an advance by {mode} on {date}. It will be adjusted against your upcoming dues.\n\nThank you, Together, Out Loud 🎶",
+  },
+  join_team: {
+    label: "Invite to join the team",
+    description: "Sent with \"💬 Share on WhatsApp\" when adding a new artist — they fill in their details and ID.",
+    placeholders: ["link"],
+    default: "Hi! Please fill in this short form with your details and upload your ID so we can add you to the Together, Out Loud team:\n\n{link}\n\nThank you!",
+  },
+  join_social: {
+    label: "Invite to join the social media team",
+    description: "Same as above, for a social media team member.",
+    placeholders: ["link"],
+    default: "Hi! Please fill in this short form with your details and upload your ID so we can add you to the Together, Out Loud social media team:\n\n{link}\n\nThank you!",
+  },
+  contact_hello: {
+    label: "Event contact — hello",
+    description: "Sent with 💬 next to an on-site contact (coordinator, sound manager…) in the event's details.",
+    placeholders: ["nameClause", "experience", "date", "whereClause"],
+    default: "Hi{nameClause}, regarding {experience} on {date}{whereClause} — Together, Out Loud.",
+  },
+  contact_rider: {
+    label: "Event contact — tech rider",
+    description: "Sent when sharing a tech rider with an on-site contact (usually the sound manager).",
+    placeholders: ["nameClause", "label", "experience", "date", "whereClause", "soundcheckClause", "eventTimeClause", "link"],
+    default: "Hi{nameClause}, sharing the {label} for {experience} on {date}{whereClause}{soundcheckClause}{eventTimeClause}.\n\n📎 {label}: {link}\n\nPlease go through it and let us know if anything needs a change.\n\nTogether, Out Loud",
+  },
+  client_page: {
+    label: "Client — event page link",
+    description: "Sent with \"💬 Send to client on WhatsApp\" in the event's Client page window.",
+    placeholders: ["firstName", "events", "link"],
+    default: "Hi {firstName},\n\nHere's your event page for *{events}*:\n{link}\n\nIt has your event details and our tech rider. Please fill in the venue, timings and an on-site contact there — and message us any time on the same page.\n\nTogether, Out Loud",
+  },
+  bank_details_message: {
+    label: "Client — bank details",
+    description: "Sent with \"💬 Send bank details\" in 💳 Bank details & UPI QR on an event. {bankDetails} comes from Settings → Pricing & payments; {dueLine} adds the balance due.",
+    placeholders: ["firstName", "date", "bankDetails", "dueLine"],
+    default: "Hi {firstName}, here are our payment details for your event on {date}:\n\n{bankDetails}{dueLine}\n\nPlease share a screenshot once it's done. Thank you!\n— Together, Out Loud",
+  },
+  travel_reply: {
+    label: "Client — we replied on the travel link",
+    description: "Sent with \"💬 Tell client on WhatsApp\" in the travel details window.",
+    placeholders: ["link"],
+    default: "Hi, we've replied to you on your travel details link:\n{link}",
+  },
+  feedback_nudge: {
+    label: "Client — feedback reminder",
+    description: "Sent with \"Send a gentle reminder\" in an event's wrap-up, when the client hasn't given feedback yet.",
+    placeholders: ["firstName", "occasion", "link"],
+    default: "Hi {firstName}, hope you're doing well! 🙏 If you have 30 seconds, we'd love to hear how your {occasion} felt for you — just tap a face here: {link}\n\nPrakriti, Ashwin & the Together, Out Loud band",
   },
   document_share: {
     label: "Document share message",
