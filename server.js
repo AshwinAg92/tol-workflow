@@ -4714,7 +4714,7 @@ app.get("/api/leads/:id/profit", requireAuth, requireSection("accounts"), async 
     billed: await one("SELECT COALESCE(SUM(amount), 0) AS n FROM payments WHERE lead_id = ANY($1) AND type = 'client_reimbursement'", [ids]),
     missingFees: await one(`SELECT COUNT(*) AS n FROM event_assignments ea WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND NOT (ea.team_id = ANY($2::text[]))
       AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.lead_id = ea.lead_id AND e.team_id = ea.team_id AND e.category = 'artist_fee')`, [liveIds, founders]),
-    pendingClaims: await one("SELECT COALESCE(SUM(amount), 0) AS n FROM expenses WHERE lead_id = ANY($1) AND approved = 0", [liveIds]),
+    pendingClaims: await one("SELECT COALESCE(SUM(amount), 0) AS n FROM expenses WHERE lead_id = ANY($1) AND approved = 0 AND denied_at IS NULL", [liveIds]),
     dates: live.length, over: live.every((l) => l.date < todayIST()),
   });
 });
@@ -5722,7 +5722,7 @@ app.get("/api/my/reimbursements", requireAuth, async (req, res) => {
 // Admin-only: all reimbursements awaiting approval, across every artist/event.
 app.get("/api/reimbursements/pending", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const { rows } = await pool.query(
-    "SELECT * FROM expenses WHERE category = 'reimbursement' AND approved = 0 ORDER BY created_at ASC"
+    "SELECT * FROM expenses WHERE category = 'reimbursement' AND approved = 0 AND denied_at IS NULL ORDER BY created_at ASC"
   );
   res.json(await attachReceiptInfo(rows));
 });
@@ -5736,7 +5736,7 @@ app.post("/api/reimbursements/:id/approve", requireAuth, requireSection("account
   const nowPaid = paid ? 1 : 0;
   const amt = amount !== undefined && amount !== null && amount !== "" ? Number(amount) : Number(exp.amount);
   await pool.query(`
-    UPDATE expenses SET approved = 1, amount = $1, paid = $2, payment_date = $3, payment_mode = $4, paid_amount = $6 WHERE id = $5
+    UPDATE expenses SET approved = 1, amount = $1, paid = $2, payment_date = $3, payment_mode = $4, paid_amount = $6, denied_at = NULL, denied_by = NULL, deny_reason = NULL WHERE id = $5
   `, [
     amt,
     nowPaid,
@@ -5749,6 +5749,56 @@ app.post("/api/reimbursements/:id/approve", requireAuth, requireSection("account
   const updated = (await pool.query("SELECT * FROM expenses WHERE id = $1", [exp.id])).rows[0];
   res.json(updated);
   logActivity(req, `Approved reimbursement: ${exp.head} — ₹${Number(updated.amount).toLocaleString("en-IN")}${nowPaid ? " (paid)" : ""}${billToClient ? " — billed to the client" : ""}`, exp.lead_id);
+});
+
+// Admin: every claim — waiting, approved and denied — so any of them can be looked at again and changed.
+// (Bonuses and "amount owed" rows are the admin's own entries, not claims, so they stay out.)
+const CLAIM_ONLY = "category = 'reimbursement' AND head NOT LIKE 'Amount owed%' AND head NOT LIKE 'Bonus%'";
+app.get("/api/reimbursements/all", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const { rows } = await pool.query(`SELECT e.*, (SELECT p.status FROM payments p WHERE p.expense_id = e.id LIMIT 1) AS billed_status
+    FROM expenses e WHERE ${CLAIM_ONLY} ORDER BY e.created_at DESC`);
+  res.json(await attachReceiptInfo(rows));
+});
+const claimLocked = (e) => Number(e.paid) === 1 || Number(e.paid_amount || 0) > 0 || !!e.payout_id;
+// Deny: the claim stays on record as denied (it can be approved later); it's never owed or paid.
+app.post("/api/reimbursements/:id/deny", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const exp = (await pool.query(`SELECT * FROM expenses WHERE id = $1 AND ${CLAIM_ONLY}`, [req.params.id])).rows[0];
+  if (!exp) return res.status(404).json({ error: "Claim not found" });
+  if (claimLocked(exp)) return res.status(400).json({ error: "This claim has already been paid (fully or in part). Undo the payment in Team Manager → Payments made first." });
+  const reason = String((req.body || {}).reason || "").trim().slice(0, 300) || null;
+  await unbillExpense(exp.id);
+  await pool.query("UPDATE expenses SET approved = 0, denied_at = $2, denied_by = $3, deny_reason = $4 WHERE id = $1", [exp.id, new Date().toISOString(), await actorName(req.user), reason]);
+  res.json((await pool.query("SELECT * FROM expenses WHERE id = $1", [exp.id])).rows[0]);
+  logActivity(req, `Denied reimbursement: ${exp.head} — ₹${Number(exp.amount).toLocaleString("en-IN")}${reason ? ` (${reason})` : ""}`, exp.lead_id);
+});
+// Edit a claim: what it was for, and the amount (while nothing of it has been paid).
+app.patch("/api/reimbursements/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const exp = (await pool.query(`SELECT * FROM expenses WHERE id = $1 AND ${CLAIM_ONLY}`, [req.params.id])).rows[0];
+  if (!exp) return res.status(404).json({ error: "Claim not found" });
+  const b = req.body || {};
+  const notes = b.notes !== undefined ? (String(b.notes).trim().slice(0, 500) || null) : exp.notes;
+  let amount = Number(exp.amount);
+  if (b.amount !== undefined && Math.round(Number(b.amount)) !== amount) {
+    if (claimLocked(exp)) return res.status(400).json({ error: "The amount can't change after it's been paid. Undo the payment in Team Manager → Payments made first." });
+    amount = Math.round(Number(b.amount));
+    if (!(amount > 0)) return res.status(400).json({ error: "Enter a valid amount" });
+  }
+  const reason = b.denyReason !== undefined ? (String(b.denyReason).trim().slice(0, 300) || null) : exp.deny_reason;
+  await pool.query("UPDATE expenses SET notes = $2, amount = $3, deny_reason = $4 WHERE id = $1", [exp.id, notes, amount, reason]);
+  // Still billed to the client and not yet paid by them: the bill follows the new amount and wording.
+  await pool.query("UPDATE payments SET amount = $2 WHERE expense_id = $1 AND status = 'due'", [exp.id, amount]);
+  res.json((await pool.query("SELECT * FROM expenses WHERE id = $1", [exp.id])).rows[0]);
+  logActivity(req, `Edited claim: ${exp.head} — ₹${amount.toLocaleString("en-IN")}${notes ? ` (${notes})` : ""}`, exp.lead_id);
+});
+// Approved claim back to waiting (before anything is paid).
+app.post("/api/reimbursements/:id/unapprove", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const exp = (await pool.query(`SELECT * FROM expenses WHERE id = $1 AND ${CLAIM_ONLY}`, [req.params.id])).rows[0];
+  if (!exp) return res.status(404).json({ error: "Claim not found" });
+  if (claimLocked(exp)) return res.status(400).json({ error: "This claim has already been paid (fully or in part). Undo the payment in Team Manager → Payments made first." });
+  await unbillExpense(exp.id);
+  await pool.query("UPDATE expenses SET approved = 0, denied_at = NULL, denied_by = NULL, deny_reason = NULL WHERE id = $1", [exp.id]);
+  res.json({ ok: true });
+  logActivity(req, `Claim moved back to waiting: ${exp.head}`, exp.lead_id);
 });
 
 // Admin rejects a reimbursement request outright — just removes it.
@@ -5937,7 +5987,7 @@ app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, 
         AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.lead_id = ea.lead_id AND e.team_id = ea.team_id AND e.category = 'artist_fee')
       ORDER BY l.date ASC`).then((r) => r.rows),
     pool.query("SELECT team_id, local_fee, outstation_fee, effective_from FROM team_fee_history ORDER BY effective_from DESC, created_at DESC").then((r) => r.rows),
-    pool.query("SELECT COUNT(*)::int AS n FROM expenses WHERE category = 'reimbursement' AND approved = 0").then((r) => r.rows[0].n),
+    pool.query("SELECT COUNT(*)::int AS n FROM expenses WHERE category = 'reimbursement' AND approved = 0 AND denied_at IS NULL").then((r) => r.rows[0].n),
   ]);
   const byId = Object.fromEntries(members.map((m) => [m.id, m]));
   // The rate in force on the event's date: local when the event is in the artist's base city.
@@ -7818,7 +7868,7 @@ async function buildArtistPortal(p) {
     const row = p.rows.find((r) => r.confirm_token === e.confirmToken);
     e.claims = claimRows.filter((c) => row && c.lead_id === row.lead_id).map((c) => ({
       amount: Number(c.amount), what: c.notes || "", at: String(c.created_at).slice(0, 10), receipts: (c.receipts || []).length,
-      status: c.withheld_by ? "withheld" : !c.approved ? "waiting" : c.paid ? "paid" : Number(c.paid_amount) > 0 ? "part paid" : "approved", paidSoFar: Number(c.paid_amount || 0), paidOn: c.payment_date || null,
+      status: c.withheld_by ? "withheld" : c.denied_at ? "denied" : !c.approved ? "waiting" : c.paid ? "paid" : Number(c.paid_amount) > 0 ? "part paid" : "approved", paidSoFar: Number(c.paid_amount || 0), paidOn: c.payment_date || null,
     }));
   }
   const login = (await pool.query("SELECT username FROM users WHERE team_id = $1 LIMIT 1", [p.member.id])).rows[0];
@@ -8249,7 +8299,7 @@ app.post("/api/public/me/:token/claims", upload.single("file"), async (req, res)
   const what = String(req.body.what || "").trim().slice(0, 200);
   if (!what) return res.status(400).json({ error: "Say what it was for — e.g. cab to the venue." });
   if (req.file && !RECEIPT_MIMES.test(req.file.mimetype || "")) return res.status(400).json({ error: "Please attach a photo (JPG/PNG) or a PDF of the slip." });
-  const waiting = (await pool.query("SELECT COUNT(*)::int AS c FROM expenses WHERE category = 'reimbursement' AND team_id = $1 AND approved = 0", [p.member.id])).rows[0].c;
+  const waiting = (await pool.query("SELECT COUNT(*)::int AS c FROM expenses WHERE category = 'reimbursement' AND team_id = $1 AND approved = 0 AND denied_at IS NULL", [p.member.id])).rows[0].c;
   if (waiting >= 20) return res.status(400).json({ error: "You have a lot of claims waiting — please wait for Team TOL to check them first." });
   const id = uuid(), now = new Date().toISOString();
   await pool.query(`INSERT INTO expenses (id, lead_id, team_id, head, amount, paid, notes, created_at, category, approved, requested_by)

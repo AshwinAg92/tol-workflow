@@ -204,7 +204,7 @@
         ${e.status === "accepted" ? `<div class="muted" style="margin-top:6px;">Need to make a change? Please contact Team Together, Out Loud directly.</div>` : ""}
         <textarea data-note="${i}" placeholder="Note for the organizer (optional) — e.g. running a bit late">${esc(e.note || "")}</textarea>
         <button class="save" data-save="${i}">Save note</button>` : "";
-      const STATUS = { waiting: ["p-pending", "Waiting for approval"], approved: ["p-accepted", "Approved"], paid: ["p-paid", "Paid"], "part paid": ["p-accepted", "Part paid"], withheld: ["p-declined", "Withheld — check-in"] };
+      const STATUS = { waiting: ["p-pending", "Waiting for approval"], approved: ["p-accepted", "Approved"], paid: ["p-paid", "Paid"], "part paid": ["p-accepted", "Part paid"], withheld: ["p-declined", "Withheld — check-in"], denied: ["p-declined", "Not approved"] };
       const claims = e.status === "declined" ? "" : `<div class="sec">Reimbursements</div>
         ${(e.claims || []).map((c) => `<div class="claim"><div><b>₹${c.amount.toLocaleString("en-IN")}</b> — ${esc(c.what)}<div class="muted">${esc(fmtDate(c.at))}${c.receipts ? " · 📎 slip attached" : " · no slip"}</div></div><span class="pill ${STATUS[c.status][0]}" style="align-self:flex-start;">${STATUS[c.status][1]}${c.status === "part paid" ? " · ₹" + c.paidSoFar.toLocaleString("en-IN") : ""}${c.status === "paid" && c.paidOn ? " · " + esc(fmtDate(c.paidOn)) : ""}</span></div>`).join("")}
         ${openClaim === i ? `<form class="claim-form" data-claim-form="${i}">

@@ -7256,7 +7256,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center;">
                   <div>
                     <div>${r.head.replace(/^Reimbursement — /, "")} <span class="muted small">— ${inr(r.amount)}</span></div>
-                    <div class="muted small" style="color:${r.approved ? "#1C7A80" : "#B6752C"};">${reimbStatusLabel[r.approved]}${r.notes ? ` · ${r.notes}` : ""}${(r.receipts || []).length ? ` · 📎 ${r.receipts.length} receipt${r.receipts.length > 1 ? "s" : ""}` : ` · no receipt`}</div>
+                    <div class="muted small" style="color:${r.denied_at ? "#A6432B" : r.approved ? "#1C7A80" : "#B6752C"};">${r.denied_at ? "Denied" : reimbStatusLabel[r.approved]}${r.notes ? ` · ${r.notes}` : ""}${(r.receipts || []).length ? ` · 📎 ${r.receipts.length} receipt${r.receipts.length > 1 ? "s" : ""}` : ` · no receipt`}</div>
                   </div>
                 </div>
               `).join("")}
@@ -7494,8 +7494,9 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     } catch (err) { alert(err.message); btn.disabled = false; }
   }));
   root.querySelectorAll(".ra-reject").forEach((btn) => btn.addEventListener("click", async () => {
-    if (!confirm("Reject and delete this reimbursement request?")) return;
-    try { await api(`/api/reimbursements/${btn.dataset.id}`, { method: "DELETE" }); openAssignTeamModal(leadId); } catch (err) { alert(err.message); }
+    const reason = prompt("Deny this claim? It stays in Team Manager → Claims → Denied, and can be approved later.\n\nReason (optional, for your records):", "");
+    if (reason === null) return;
+    try { await api(`/api/reimbursements/${btn.dataset.id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }); openAssignTeamModal(leadId); } catch (err) { alert(err.message); }
   }));
   root.querySelector("#reimbTeamId").addEventListener("change", (e) => {
     root.querySelector("#reimbArtistName").style.display = e.target.value === "__other__" ? "block" : "none";
@@ -11488,27 +11489,51 @@ function wireArtistSearch(input, list, people, onPick) {
 
 // Reimbursement claims waiting for a decision. Approve = owed to the artist (on their ledger, paid from To pay);
 // deny = removed. The artist picker narrows the list.
+// Claims: every claim — waiting, approved and denied — each one can be opened again and changed.
+const claimState = (c) => (c.withheld_by ? "withheld" : c.denied_at ? "denied" : !c.approved ? "waiting" : Number(c.paid) === 1 ? "paid" : Number(c.paid_amount || 0) > 0 ? "part paid" : "approved");
+const claimLockedC = (c) => Number(c.paid) === 1 || Number(c.paid_amount || 0) > 0 || !!c.payout_id;
+const CLAIM_PILL = { waiting: ["Waiting", "#B6752C"], approved: ["Approved · to pay", "#1C7A80"], "part paid": ["Part paid", "#1C7A80"], paid: ["Paid", "#3F7D4E"], withheld: ["Withheld — check-in", "#A6432B"], denied: ["Denied", "#A6432B"] };
 function drawTeamClaims(box, claims, reload) {
-  const v = teamPayView, shown = claims.filter((c) => !v.artist || c.team_id === v.artist);
+  const v = teamPayView;
+  v.claimsView = v.claimsView || "waiting";
+  const forArtist = claims.filter((c) => !v.artist || c.team_id === v.artist);
+  const groupOf = (c) => { const s = claimState(c); return s === "waiting" ? "waiting" : s === "denied" ? "denied" : "approved"; };
+  const counts = { waiting: 0, approved: 0, denied: 0, all: forArtist.length };
+  forArtist.forEach((c) => counts[groupOf(c)]++);
+  const shown = forArtist.filter((c) => v.claimsView === "all" || groupOf(c) === v.claimsView)
+    .sort((a, b) => (v.claimsView === "waiting" ? String(a.created_at).localeCompare(String(b.created_at)) : String(b.created_at).localeCompare(String(a.created_at))));
   const who = (c) => (TEAM.find((m) => m.id === c.team_id) || {}).name || String(c.head || "").replace(/^Reimbursement — /, "");
   const slips = (c) => (c.receipts || []).length ? c.receipts.map((x, i) => /^image\//.test(x.mime || "") ? `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener" title="Open full size"><img src="/api/reimbursement-receipts/${x.id}/file" alt="Slip ${i + 1}" class="slip-thumb" loading="lazy" /></a>` : `<a href="/api/reimbursement-receipts/${x.id}/file" target="_blank" rel="noopener">📎 Receipt ${i + 1}</a>`).join(" ") : `<span style="color:#B6752C;">⚠ No slip attached</span>`;
   const eventOf = (c) => { const l = LEADS.find((x) => x.id === c.lead_id); return l ? [l.name, l.city, l.date ? fmtDate(l.date) : ""].filter(Boolean).join(" · ") : "Not tied to an event"; };
-  box.innerHTML = shown.length ? shown.map((c) => `
+  const day = (iso) => (iso ? fmtDate(String(iso).slice(0, 10)) : "");
+  const approveBox = (c, label) => `
+    <label class="muted small" style="display:flex; align-items:center; gap:6px;">Approve ₹<input type="number" class="tc-amt" min="1" inputmode="numeric" value="${c.amount}" style="width:100px;" aria-label="Amount to approve" /></label>
+    ${c.lead_id ? `<label class="small" style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" class="tc-bill" style="width:auto;" /> Client pays this back</label>` : ""}
+    <span class="tp-claim-btns"><button class="btn-ghost tc-edit">✏️ Edit</button><button class="btn-primary tc-ok">${label}</button>${claimState(c) === "waiting" ? `<button class="btn-ghost tc-no">Deny</button>` : ""}</span>`;
+  const actions = (c) => {
+    const s = claimState(c);
+    if (s === "waiting") return approveBox(c, "Approve");
+    if (s === "denied") return approveBox(c, "Approve after all");
+    const locked = claimLockedC(c);
+    return `<span class="muted small">${locked ? `Paid${c.payment_date ? ` ${day(c.payment_date)}` : ""} — the amount can only change after undoing the payment in Payments made.` : "On the artist's ledger, waiting to be paid."}${c.billed_status ? ` · billed to the client (${escH(c.billed_status)})` : ""}</span>
+      <span class="tp-claim-btns"><button class="btn-ghost tc-edit">✏️ Edit</button>${locked ? "" : `<button class="btn-ghost tc-unapprove">Back to waiting</button><button class="btn-ghost tc-no">Deny</button>`}</span>`;
+  };
+  box.innerHTML = `
+    <div class="tc-filters" role="tablist" style="padding:0 0 12px;">${[["waiting", "Waiting"], ["approved", "Approved"], ["denied", "Denied"], ["all", "All"]].map(([k, l]) => `<button type="button" data-clv="${k}" class="${v.claimsView === k ? "on" : ""}">${l} (${counts[k]})</button>`).join("")}</div>
+    ${shown.length ? shown.map((c) => { const s = claimState(c), pill = CLAIM_PILL[s] || [s, "#6B4488"]; return `
     <div class="card tp-claim" data-id="${escH(c.id)}">
-      <div class="tp-claim-head"><b>${escH(who(c))}</b><span class="mono">${inr(c.amount)}</span></div>
-      <div>${escH(c.notes || "Expense")}</div>
-      <div class="muted small">${escH(eventOf(c))} · claimed ${c.created_at ? fmtDate(String(c.created_at).slice(0, 10)) : ""}${c.requested_by && c.requested_by !== who(c) ? ` by ${escH(c.requested_by)}` : ""}</div>
+      <div class="tp-claim-head"><b>${escH(who(c))} <span class="perf-pill" style="color:${pill[1]}; font-weight:600; font-size:12px;">${escH(pill[0])}</span></b><span class="mono">${inr(c.amount)}</span></div>
+      <div class="tc-what">${escH(c.notes || "Expense")}</div>
+      <div class="muted small">${escH(eventOf(c))} · claimed ${day(c.created_at)}${c.requested_by && c.requested_by !== who(c) ? ` by ${escH(c.requested_by)}` : ""}</div>
+      ${s === "denied" ? `<div class="small" style="color:#A6432B; margin-top:4px;">Denied ${day(c.denied_at)}${c.denied_by ? ` by ${escH(c.denied_by)}` : ""}${c.deny_reason ? ` — ${escH(c.deny_reason)}` : ""}</div>` : ""}
       <div class="small" style="margin-top:6px;">${slips(c)}</div>
-      <div class="tp-claim-act">
-        <label class="muted small" style="display:flex; align-items:center; gap:6px;">Approve ₹<input type="number" class="tc-amt" min="1" inputmode="numeric" value="${c.amount}" style="width:100px;" aria-label="Amount to approve" /></label>
-        ${c.lead_id ? `<label class="small" style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" class="tc-bill" style="width:auto;" /> Client pays this back</label>` : ""}
-        <span class="tp-claim-btns"><button class="btn-primary tc-ok">Approve</button><button class="btn-ghost tc-no">Deny</button></span>
-      </div>
-    </div>`).join("")
-    : `<div class="card"><p class="muted" style="margin:0;">${claims.length ? `No claims from ${escH((TEAM.find((m) => m.id === v.artist) || {}).name || "this artist")} waiting. ${claims.length} from others.` : "No claims waiting. Artists claim from their own app or link, and you get a notification when one comes in."}</p></div>`;
+      <div class="tp-claim-act">${actions(c)}</div>
+    </div>`; }).join("")
+    : `<div class="card"><p class="muted" style="margin:0;">${v.claimsView === "waiting" ? `No claims waiting${v.artist ? ` from ${escH((TEAM.find((m) => m.id === v.artist) || {}).name || "this artist")}` : ""}. Artists claim from their own app or link, and you get a notification when one comes in.` : "None here."}</p></div>`}`;
+  box.querySelectorAll("[data-clv]").forEach((b) => b.addEventListener("click", () => { v.claimsView = b.dataset.clv; drawTeamClaims(box, claims, reload); }));
   box.querySelectorAll(".tp-claim").forEach((card) => {
-    const c = claims.find((x) => x.id === card.dataset.id), q = (s) => card.querySelector(s);
-    q(".tc-ok").addEventListener("click", async (e) => {
+    const c = claims.find((x) => x.id === card.dataset.id), q = (sel) => card.querySelector(sel);
+    q(".tc-ok")?.addEventListener("click", async (e) => {
       const amount = Math.round(Number(q(".tc-amt").value));
       if (!(amount > 0)) return alert("Enter the amount to approve.");
       e.currentTarget.disabled = true;
@@ -11517,17 +11542,42 @@ function drawTeamClaims(box, claims, reload) {
         reload();
       } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
     });
-    q(".tc-no").addEventListener("click", async (e) => {
-      if (!confirm(`Deny ${who(c)}'s claim of ${inr(c.amount)} for "${c.notes || "expense"}"? It is removed and not paid.`)) return;
+    q(".tc-no")?.addEventListener("click", async (e) => {
+      const reason = prompt(`Deny ${who(c)}'s claim of ${inr(c.amount)} for "${c.notes || "expense"}"?\nIt stays in Claims → Denied, and you can approve it later.\n\nReason (optional, for your records):`, "");
+      if (reason === null) return;
       e.currentTarget.disabled = true;
-      try { await api(`/api/reimbursements/${c.id}`, { method: "DELETE" }); reload(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+      try { await api(`/api/reimbursements/${c.id}/deny`, { method: "POST", body: JSON.stringify({ reason }) }); reload(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    });
+    q(".tc-unapprove")?.addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api(`/api/reimbursements/${c.id}/unapprove`, { method: "POST" }); reload(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    });
+    q(".tc-edit")?.addEventListener("click", () => {
+      const locked = claimLockedC(c), denied = claimState(c) === "denied";
+      q(".tp-claim-act").innerHTML = `
+        <div style="display:grid; gap:8px; width:100%;">
+          <label class="muted small">What it was for<input type="text" class="ce-notes" value="${escH(c.notes || "")}" maxlength="500" /></label>
+          <label class="muted small">Amount ₹<input type="number" class="ce-amt" min="1" inputmode="numeric" value="${c.amount}" ${locked ? "disabled" : ""} style="max-width:160px;" />${locked ? ` <span class="muted small">— paid already; undo the payment to change it</span>` : ""}</label>
+          ${denied ? `<label class="muted small">Why it was denied<input type="text" class="ce-reason" value="${escH(c.deny_reason || "")}" maxlength="300" /></label>` : ""}
+          <span class="tp-claim-btns"><button class="btn-ghost ce-cancel">Cancel</button><button class="btn-primary ce-save">Save</button></span>
+        </div>`;
+      q(".ce-cancel").addEventListener("click", () => drawTeamClaims(box, claims, reload));
+      q(".ce-save").addEventListener("click", async (e) => {
+        const body = { notes: q(".ce-notes").value };
+        if (!locked) body.amount = Math.round(Number(q(".ce-amt").value));
+        if (!locked && !(body.amount > 0)) return alert("Enter a valid amount.");
+        if (denied) body.denyReason = q(".ce-reason").value;
+        e.currentTarget.disabled = true;
+        try { await api(`/api/reimbursements/${c.id}`, { method: "PATCH", body: JSON.stringify(body) }); reload(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+      });
     });
   });
 }
 
 async function renderTeamPay(main) {
   main.innerHTML = `<div class="view-head"><div><h2>Team Manager</h2><p class="muted">Your team, their pay, claims and messages, in one place.</p></div></div><p class="muted">Loading…</p>`;
-  const [data, claims, chats] = await Promise.all([api("/api/team-pay"), api("/api/reimbursements/pending").catch(() => []), api("/api/chat/threads").catch(() => null)]);
+  const [data, allClaims, chats] = await Promise.all([api("/api/team-pay"), api("/api/reimbursements/all").catch(() => []), api("/api/chat/threads").catch(() => null)]);
+  const claims = allClaims.filter((c) => claimState(c) === "waiting"); // the ones waiting for a decision
   const chatUnread = chats ? chats.threads.reduce((t, x) => t + (x.unread || 0), 0) : 0;
   if (currentTab !== "teampay") return;
   const month = data.today.slice(0, 7);
@@ -11637,7 +11687,7 @@ async function renderTeamPay(main) {
     main.querySelector("#tpToPay").hidden = tab !== "pay";
     main.querySelectorAll("[data-tpt]").forEach((b) => { const on = b.dataset.tpt === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     if (onMade) drawTeamPayments(main.querySelector("#tpMade"), data, reload);
-    else if (tab === "claims") drawTeamClaims(main.querySelector("#tpClaims"), claims, reload);
+    else if (tab === "claims") drawTeamClaims(main.querySelector("#tpClaims"), allClaims, reload);
     else if (tab === "team") { const tb = main.querySelector("#tpTeam"); if (!tb.dataset.drawn) { tb.dataset.drawn = "1"; renderTeam(tb, "team", { embedded: true }); } }
     else if (tab === "chat") { drawTeamChat(main.querySelector("#tpChat"), { chats: chatsOnce, onUnread: (n) => { const c = main.querySelector("#tpChatCount"); if (c) { c.textContent = n; c.hidden = !n; } } }); chatsOnce = null; }
     else {
@@ -11659,7 +11709,7 @@ async function renderTeamPay(main) {
     show();
   });
   main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtistQ").value = ""; show(); });
-  main.querySelector("#tpOpenClaims")?.addEventListener("click", () => { teamPayView.tab = "claims"; show(); window.scrollTo(0, 0); });
+  main.querySelector("#tpOpenClaims")?.addEventListener("click", () => { teamPayView.tab = "claims"; teamPayView.claimsView = "waiting"; show(); window.scrollTo(0, 0); });
   show();
   main.querySelector("#tpRefresh").addEventListener("click", () => renderMain());
   main.querySelector("#tpAdvance").addEventListener("click", () => openAdvanceModal(data, teamPayView.artist));
@@ -17314,7 +17364,7 @@ function openPerformerEvent(leadId) {
 
           ${e.status !== "declined" ? `<div class="section-label">Reimbursements</div>
           <div class="card perf-detail">
-            ${(e.claims || []).map((c) => `<div style="display:flex; justify-content:space-between; gap:8px;"><span><b>${inr(c.amount)}</b> — ${perfEsc(c.what)}<span class="muted small"> · ${c.receipts ? "📎 slip" : "no slip"}</span></span><span class="perf-pill" style="color:${c.status === "paid" ? "#1C7A80" : c.status === "waiting" ? "#B6752C" : "#6B4488"};">${{ waiting: "Waiting for approval", approved: "Approved", "part paid": `Part paid · ${inr(c.paidSoFar)}`, paid: "Paid", withheld: "Withheld — check-in" }[c.status] || c.status}</span></div>`).join("")}
+            ${(e.claims || []).map((c) => `<div style="display:flex; justify-content:space-between; gap:8px;"><span><b>${inr(c.amount)}</b> — ${perfEsc(c.what)}<span class="muted small"> · ${c.receipts ? "📎 slip" : "no slip"}</span></span><span class="perf-pill" style="color:${c.status === "paid" ? "#1C7A80" : c.status === "waiting" ? "#B6752C" : c.status === "denied" ? "#A6432B" : "#6B4488"};">${{ waiting: "Waiting for approval", approved: "Approved", "part paid": `Part paid · ${inr(c.paidSoFar)}`, paid: "Paid", withheld: "Withheld — check-in", denied: "Not approved" }[c.status] || c.status}</span></div>`).join("")}
             ${claimOpen ? `<div class="perf-claim">
               <input type="number" id="clAmt" inputmode="numeric" placeholder="Amount you spent ₹" />
               <input id="clWhat" maxlength="200" placeholder="What for — e.g. cab to the venue" style="margin-top:6px;" />

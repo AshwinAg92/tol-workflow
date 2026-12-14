@@ -1104,6 +1104,10 @@ async function setup() {
   await pool.query(`CREATE INDEX IF NOT EXISTS artist_ratings_ratee ON artist_ratings (ratee_team_id)`);
   // A reimbursement held back by an applied penalty (the penalty's id); not owed while set.
   await pool.query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS withheld_by TEXT`);
+  // A denied claim stays on record (approved = 0 + denied_at) instead of being deleted.
+  await pool.query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS denied_at TEXT`);
+  await pool.query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS denied_by TEXT`);
+  await pool.query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deny_reason TEXT`);
   // When check-ins and ratings started — nothing before this is ever marked missed or asked for.
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('checkin_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
   await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('ratings_launch', $1, $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
