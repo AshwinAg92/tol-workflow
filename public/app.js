@@ -511,7 +511,7 @@ const NAV = [
   { id: "leads", label: "Leads" },
   { id: "quotation", label: "Quotation" },
   { id: "accounts", label: "Accounts" },
-  { id: "teampay", label: "Team Pay" },
+  { id: "teampay", label: "Team Manager" },
   { id: "tasks", label: "Chats" },
   { id: "calendar", label: "Calendar" },
   { id: "panchang", label: "Wedding Dates" },
@@ -3129,13 +3129,46 @@ async function renderLeadsLog(main, skipRefresh) {
 function stageOptionsFor(l) {
   return CONFIG.stages.filter((st) => (st !== "Completed" || st === l.stage) && (hasAccountsAccess() || !["Confirmed", "Tentative"].includes(st) || st === l.stage));
 }
+// A confirmed (or completed) event changes status only after two deliberate steps: tick "I'm sure", then the button.
+// Sits above any open window, so the event window underneath stays as it was if you back out.
+function confirmStageChange(lead, newStage) {
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <div class="modal-overlay stage-guard" style="z-index:3000;">
+        <div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="sgTitle" style="max-width:440px;">
+          <div class="modal-head"><h3 id="sgTitle">⚠️ Change a ${escH(lead.stage.toLowerCase())} event?</h3></div>
+          <div class="modal-body">
+            <p style="margin-top:0;"><b>${escH(lead.name)}</b><br><span class="muted small">${escH([fmtDate(lead.date), packageName(lead.event_type), lead.city].filter(Boolean).join(" · "))}</span></p>
+            <div class="stage-guard-move"><span class="stage-pill" style="color:${STAGE_COLOR[lead.stage] || "inherit"};">${escH(lead.stage)}</span><span aria-hidden="true">→</span><span class="stage-pill" style="color:${STAGE_COLOR[newStage] || "inherit"};">${escH(newStage)}</span></div>
+            <p class="muted small">This event is ${escH(lead.stage.toLowerCase())}. Changing its status can take it off the calendar and the team's schedule. If you didn't mean to, press Keep as it is.</p>
+            <label class="stage-guard-tick"><input type="checkbox" id="sgSure" /> Yes, I want to change this event to ${escH(newStage)}</label>
+            <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px; flex-wrap:wrap;">
+              <button type="button" class="btn-ghost" id="sgKeep">Keep as it is</button>
+              <button type="button" class="btn-primary" id="sgGo" disabled>Change to ${escH(newStage)}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(host);
+    const end = (ok) => { host.remove(); document.removeEventListener("keydown", onKey, true); resolve(ok); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); end(false); } };
+    document.addEventListener("keydown", onKey, true);
+    const sure = host.querySelector("#sgSure"), go = host.querySelector("#sgGo");
+    sure.addEventListener("change", () => { go.disabled = !sure.checked; });
+    go.addEventListener("click", () => sure.checked && end(true));
+    host.querySelector("#sgKeep").addEventListener("click", () => end(false));
+    host.querySelector(".stage-guard").addEventListener("click", (e) => { if (e.target.classList.contains("stage-guard")) end(false); });
+    host.querySelector("#sgKeep").focus();
+  });
+}
 async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {} } = {}) {
   if (!lead || newStage === lead.stage) return done();
   const leadId = lead.id;
+  if (["Confirmed", "Completed"].includes(lead.stage) && !(await confirmStageChange(lead, newStage))) return done();
   // Completed events are locked — the only thing the server allows is moving the stage away from
   // Completed, alone, to "reopen" it. Sent as a plain single-field PATCH.
   if (lead.stage === "Completed") {
-    if (!confirm(`Reopen "${lead.name}" by moving it back to ${newStage}? You can re-confirm it properly afterward if needed.`)) return done();
     busy();
     try { await api(`/api/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ stage: newStage }) }); await refreshLeads(); }
     catch (err) { alert(err.message); }
@@ -5085,6 +5118,8 @@ async function renderTeam(main, subTab = "team") {
 // login) — changes are staged locally and only sent on "Save changes" so a
 // stray tap doesn't silently commit a status change.
 // The rate that applies on a given date: the latest revision whose "applicable from" date has arrived.
+// A Combo (Bhajan Jamming & Musical Pheras) is one booking but two shows for the artists: they're paid for both.
+const artistShows = (eventType) => (eventType === "jam_pheras_both" ? 2 : 1);
 function feeRateOn(m, date) {
   const h = (m.fee_history || []).find((f) => f.effective_from <= (date || "9999-12-31"));
   return h ? { local: h.local_fee, out: h.outstation_fee } : { local: m.local_fee, out: m.outstation_fee };
@@ -5288,7 +5323,7 @@ async function openTeamMemberEventsModal(member) {
   body.innerHTML = statsHtml
     + `<div class="section-label">Upcoming (${upcoming.length})</div>`
     + (upcoming.length === 0 ? `<p class="muted small">No upcoming events for ${member.name}.</p>` : upcoming.map((e) => rowHtml(e)).join(""))
-    + `<div class="section-label" style="justify-content:space-between;">Past events (${past.length})${canPay && past.length ? `<button class="btn-ghost" id="memberOpenTeamPay" style="font-size:12px; padding:4px 10px;">Pay or correct in Team Pay</button>` : ""}</div>`
+    + `<div class="section-label" style="justify-content:space-between;">Past events (${past.length})${canPay && past.length ? `<button class="btn-ghost" id="memberOpenTeamPay" style="font-size:12px; padding:4px 10px;">Pay or correct in Team Manager</button>` : ""}</div>`
     + (past.length === 0 ? `<p class="muted small">No past events yet.</p>` : past.map((e) => rowHtml(e, false)).join(""));
   body.querySelector("#memberOpenTeamPay")?.addEventListener("click", () => { close(); openTeamPayFor(member.id); });
   body.querySelectorAll(".member-open-event").forEach((b) => b.addEventListener("click", () => { close(); openEvent(b.dataset.leadId, "team"); }));
@@ -6081,13 +6116,13 @@ async function openLeadPaymentsModal(leadId) {
     const grandTotal = total + totalReimbursements;
     const balance = grandTotal - received;
     const allReceipts = [...feePayments, ...reimbursementsReceived].sort((p, q) => String(p.payment_date || "").localeCompare(String(q.payment_date || "")));
-    // A reimbursement an artist paid: the client owes it to us, and we owe it to the artist (Team Pay, with their fee).
+    // A reimbursement an artist paid: the client owes it to us, and we owe it to the artist (Team Manager, with their fee).
     const reimbRow = (p) => {
       const ex = p.expense_id ? expenses.find((e) => e.id === p.expense_id && e.category === "reimbursement") : null;
       const artist = ex ? (TEAM.find((m) => m.id === ex.team_id)?.name || "the artist") : "";
       const owed = !ex ? "" : ex.paid ? `<span style="color:#1C7A80;">paid back to ${escH(artist)} ✓</span>`
         : Number(ex.paid_amount) > 0 ? `${inr(ex.paid_amount)} of ${inr(ex.amount)} paid back to ${escH(artist)}`
-        : `<span style="color:#B6752C;">owed to ${escH(artist)} in Team Pay</span>`;
+        : `<span style="color:#B6752C;">owed to ${escH(artist)} in Team Manager</span>`;
       if (editingReimbId === p.id) {
         const what = String(p.notes || "").replace(/\s*\(paid by [^)]*\)\s*$/, "");
         // The current payer stays in the list even if they've since left the line-up.
@@ -6204,7 +6239,7 @@ async function openLeadPaymentsModal(leadId) {
           <option value="">Team TOL</option>
           ${payerList.map((m) => `<option value="${escH(m.id)}">${escH(m.name)}</option>`).join("")}
         </select>
-        <div class="muted small" style="margin-top:3px;">${payerList.length ? "Pick the artist who paid — we pay them back in Team Pay, with their fee." : "No artists on this event's line-up yet."}</div>
+        <div class="muted small" style="margin-top:3px;">${payerList.length ? "Pick the artist who paid — we pay them back in Team Manager, with their fee." : "No artists on this event's line-up yet."}</div>
       </div>
       <button class="btn-primary full" id="lpAddBtn" style="margin-top:10px;">Add</button>
     `;
@@ -6687,7 +6722,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   }
   // Anything logged against this event that isn't an artist fee — travel,
   // venue rental, decor, etc. — shown as its own list in the modal.
-  // …plus anything a team member paid from their own pocket (owed back to them through Team Pay).
+  // …plus anything a team member paid from their own pocket (owed back to them through Team Manager).
   const otherExpenses = leadExpenses.filter((e) => !e.team_id || e.category === "reimbursement");
   const lineupIds = new Set(assignments.filter((a) => a.status !== "declined").map((a) => a.team_id));
   const payerOptions = [...TEAM].sort((a, b) => (lineupIds.has(b.id) - lineupIds.has(a.id)) || a.name.localeCompare(b.name));
@@ -6695,7 +6730,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   const expenseStatusHtml = (e) => {
     const member = e.category === "reimbursement" ? (TEAM.find((m) => m.id === e.team_id)?.name || e.head.replace(/^Reimbursement — /, "")) : "";
     const pay = member
-      ? `${/^Amount owed/.test(e.head || "") ? "Owed to" : /^Bonus/.test(e.head || "") ? "Bonus to" : "Paid by"} <b>${escH(member)}</b> · ${e.paid ? `<span style="color:var(--success);">${/^Bonus/.test(e.head || "") ? `given${e.payment_mode ? ` by ${e.payment_mode}` : ""}` : "paid back"}${e.payment_date ? ` ${fmtDate(e.payment_date)}` : ""}</span>` : Number(e.paid_amount) > 0 ? `${inr(e.paid_amount)} of ${inr(e.amount)} paid back` : `<span style="color:#B6752C;">owed to them in Team Pay</span>`}`
+      ? `${/^Amount owed/.test(e.head || "") ? "Owed to" : /^Bonus/.test(e.head || "") ? "Bonus to" : "Paid by"} <b>${escH(member)}</b> · ${e.paid ? `<span style="color:var(--success);">${/^Bonus/.test(e.head || "") ? `given${e.payment_mode ? ` by ${e.payment_mode}` : ""}` : "paid back"}${e.payment_date ? ` ${fmtDate(e.payment_date)}` : ""}</span>` : Number(e.paid_amount) > 0 ? `${inr(e.paid_amount)} of ${inr(e.amount)} paid back` : `<span style="color:#B6752C;">owed to them in Team Manager</span>`}`
       : `${e.paid ? `Paid${e.payment_mode ? ` · ${e.payment_mode}` : ""}` : "Pending"}`;
     const bill = e.billed_status ? ` · 🔁 Client pays back · ${e.billed_status === "due" ? `<span style="color:#B6752C;">due</span>` : `<span style="color:var(--success);">received ✓</span>`}` : "";
     return pay + bill;
@@ -6908,7 +6943,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 const clash = !a ? busyClash(travelCtx.busy, m.id, lead) : null;
                 const isLocalEvent = m.base_city && lead.city && m.base_city.trim().toLowerCase() === lead.city.trim().toLowerCase();
                 const rateOnDate = feeRateOn(m, lead.date); // the rate that applies on the event's date (revisions respected)
-                const suggestedFee = isLocalEvent ? rateOnDate.local : rateOnDate.out;
+                const shows = artistShows(lead.event_type), oneShow = isLocalEvent ? rateOnDate.local : rateOnDate.out;
+                const suggestedFee = oneShow ? Number(oneShow) * shows : oneShow;
                 // The fee stays out of sight: it opens with ✏️ Fee, or by itself for someone just ticked.
                 const isFounder = ((teamPayData && teamPayData.founders) || []).includes(m.id);
                 const feeOpen = teamListMemo.leadId === leadId && teamListMemo.feeOpen === m.id;
@@ -6941,7 +6977,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                     ${isAdmin && !isFounder ? `<div class="tp-fee-edit" data-team-id="${m.id}" ${a && feeOpen ? "" : "hidden"}>
                       <span class="small">Fee for this event ₹</span>
                       <input type="number" min="0" inputmode="numeric" class="member-fee-input" data-team-id="${m.id}" placeholder="Fee" value="${existingFee ? existingFee.amount : (suggestedFee || "")}" ${feeLocked ? "disabled" : ""} />
-                      ${feeLocked ? `<span class="muted small">Already paid — change it in Team Pay.</span>` : a ? `<button class="btn-primary tp-fee-save" data-team-id="${m.id}">Save</button>${!existingFee ? `<span class="muted small">Not set yet${suggestedFee ? ` · usual rate ${inr(suggestedFee)}` : ""}</span>` : ""}` : ""}
+                      ${feeLocked ? `<span class="muted small">Already paid — change it in Team Manager.</span>` : a ? `<button class="btn-primary tp-fee-save" data-team-id="${m.id}">Save</button>${!existingFee ? `<span class="muted small">Not set yet${suggestedFee ? ` · usual rate ${shows > 1 ? `${inr(oneShow)} × ${shows} shows (combo)` : inr(suggestedFee)}` : ""}</span>` : ""}` : ""}
                     </div>` : ""}
                     ${!isAdmin && CURRENT_USER?.teamId === m.id && existingFee ? `<div class="muted small tp-row-extra">Your fee: ${inr(existingFee.amount)}${existingFee.paid ? " · Paid" : " · Pending"}</div>` : ""}
                     ${a && a.note ? `<div class="muted small tp-row-extra">📝 ${a.note}</div>` : ""}
@@ -6952,12 +6988,12 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           `;
           })()}
           <p class="muted small" style="margin-top:4px;">Not every artist uses their own login — use the status dropdown to record their response yourself.</p>
-          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Tap ✏️ Fee next to an artist to set or change their fee for this event. Payments are in Team Pay.</p>` : ""}
+          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Tap ✏️ Fee next to an artist to set or change their fee for this event. Payments are in Team Manager.</p>` : ""}
           <button class="btn-ghost full" id="addMemberInlineBtn" style="margin-top:10px;">+ Add a new person to the team list</button>
 
           ${isAdmin ? `
             ${teamPayData ? (() => {
-              // Everyone owed something for this event (founders aren't), from the same figures as Team Pay.
+              // Everyone owed something for this event (founders aren't), from the same figures as Team Manager.
               const rows = teamPayData.artists.flatMap((a) => a.items.filter((i) => i.leadId === leadId).map((i) => ({ a, i })));
               const noFee = (teamPayData.needsFee || []).filter((n) => n.leadId === leadId);
               if (!rows.length && !noFee.length) return "";
@@ -6970,7 +7006,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                   ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
                 </div>`).join("")}
                 ${noFee.map((n) => `<div class="tp-ev-row"><span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small" style="color:var(--danger);">Fee not set — enter it in the Team tab</span></span></div>`).join("")}
-                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn-ghost" id="evBonus" style="padding:7px 12px; font-size:13px;">🎁 Give a bonus</button><button class="btn-ghost" id="evOpenTeamPay" style="padding:7px 12px; font-size:13px;">All artists in Team Pay ›</button></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn-ghost" id="evBonus" style="padding:7px 12px; font-size:13px;">🎁 Give a bonus</button><button class="btn-ghost" id="evOpenTeamPay" style="padding:7px 12px; font-size:13px;">All artists in Team Manager ›</button></div>
               </div>`;
             })() : ""}
             <div class="card ev-card" data-tab="money" id="evExpenses">
@@ -7011,7 +7047,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                     <button class="btn-primary ra-approve" data-id="${r.id}" style="padding:5px 12px; font-size:12.5px;">Approve</button>
                     <button class="icon-btn ra-reject" data-id="${r.id}">${ICON_X}</button>
                   </div>
-                  <div class="muted small" style="margin-top:4px;">Approved claims are owed to them in Team Pay.</div>
+                  <div class="muted small" style="margin-top:4px;">Approved claims are owed to them in Team Manager.</div>
                 </div>`).join("")}
             </div>
           ` : ""}
@@ -7250,7 +7286,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const id = btn.dataset.id, q = (c) => root.querySelector(`.${c}[data-id="${id}"]`);
     btn.disabled = true;
     try {
-      // Approved = owed to them; paid (in full or in parts) from Team Pay.
+      // Approved = owed to them; paid (in full or in parts) from Team Manager.
       await api(`/api/reimbursements/${id}/approve`, { method: "POST", body: JSON.stringify({ amount: q("ra-amount").value, paid: false, billToClient: !!q("ra-bill")?.checked }) });
       openAssignTeamModal(leadId);
     } catch (err) { alert(err.message); btn.disabled = false; }
@@ -9509,7 +9545,7 @@ async function renderPanchang(main) {
 }
 
 // ---------- Accounts ----------
-// Artist fees and artist reimbursements are paid in Team Pay, not from the Accounts expense list.
+// Artist fees and artist reimbursements are paid in Team Manager, not from the Accounts expense list.
 const isTeamPayRow = (e) => !!e.team_id && (e.category === "artist_fee" || e.category === "reimbursement");
 const ACCT_PHONE_BATCH = 15;
 const ACCT_PHONE_TXNS = 10;
@@ -9593,7 +9629,7 @@ async function renderAccounts(main) {
 
     ${(() => {
       const owedToArtists = expenses.filter((e) => !e.paid && isTeamPayRow(e));
-      return `<div class="card" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🎵 Everything to do with artists (fees, reimbursement claims, advances, payments and ledgers) is in <b>Team Pay</b>${owedToArtists.length ? ` — ${owedToArtists.length} unpaid, ${inr(owedToArtists.reduce((s, e) => s + e.amount, 0))}` : ""}.</span><button class="btn-ghost" id="acctOpenTeamPay">Open Team Pay</button></div>`;
+      return `<div class="card" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🎵 Everything to do with artists (fees, reimbursement claims, advances, payments and ledgers) is in <b>Team Manager</b>${owedToArtists.length ? ` — ${owedToArtists.length} unpaid, ${inr(owedToArtists.reduce((s, e) => s + e.amount, 0))}` : ""}.</span><button class="btn-ghost" id="acctOpenTeamPay">Open Team Manager</button></div>`;
     })()}
     <div class="section-label">Pending expenses (not yet paid)${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length ? ` — ${expenses.filter((e) => !e.paid && !isTeamPayRow(e)).length}` : ""}</div>
     <div class="card" style="margin-bottom:20px;"><div id="expenseRows"></div></div>
@@ -10461,12 +10497,208 @@ async function openArtistLedger(teamId, opts = {}) {
   const sendTo = m ? { first: String(m.name).split(" ")[0], digits: d.length === 10 ? "91" + d : d } : null;
   try { openLedgerModal(await api(`/api/team-pay/ledger/${encodeURIComponent(teamId)}`), { sendTo, ...opts }); } catch (err) { alert(err.message); }
 }
-// ---------- Team Pay ----------
+// ---------- Team Manager → Chat ----------
+// One inbox for everything the team writes: each person's own chat with us ("dm:<teamId>") and each event's group chat
+// ("ev:<leadId>"). List on the left, conversation on the right; on a phone, one at a time.
+const teamChatView = { thread: null, filter: "all", q: "" };
+let teamChatTimer = null;
+const tcAvatarColors = ["#C1602B", "#1C7A80", "#8A5FA8", "#B6752C", "#E6467F", "#3F7D4E", "#5A6FB0", "#A6432B"];
+function tcAvatar(name, isEvent) {
+  if (isEvent) return `<span class="tc-av tc-av-ev" aria-hidden="true">🎵</span>`;
+  const n = String(name || "?").trim(), ini = n.split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "?";
+  let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `<span class="tc-av" style="background:${tcAvatarColors[h % tcAvatarColors.length]};" aria-hidden="true">${escH(ini)}</span>`;
+}
+function tcWhen(iso, long) {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date(), same = d.toDateString() === now.toDateString();
+  const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  if (long) return time;
+  if (same) return time;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() ? { year: "2-digit" } : {}) });
+}
+function tcDay(iso) {
+  const d = new Date(iso), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+// Message text: escaped, line breaks kept, links clickable.
+const tcText = (s) => escH(s).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, "<br>");
+
+async function drawTeamChat(box, { chats, onUnread } = {}) {
+  if (teamChatTimer) { clearInterval(teamChatTimer); teamChatTimer = null; }
+  let data = chats;
+  try { if (!data) data = await api("/api/chat/threads"); } catch (err) { box.innerHTML = `<div class="card"><p class="muted">Couldn't load chats: ${escH(err.message)}</p></div>`; return; }
+  let threads = data.threads || [], people = data.people || [], msgs = [], sending = false;
+  const v = teamChatView;
+  box.innerHTML = `
+    <div class="tc-wrap${v.thread ? " tc-open" : ""}">
+      <aside class="tc-side">
+        <div class="tc-side-head">
+          <b>Chats</b>
+          <button type="button" class="tc-new" id="tcNew" title="New message">✏️ <span>New</span></button>
+        </div>
+        <div class="tc-search"><input type="search" id="tcQ" placeholder="Search people or events" autocomplete="off" value="${escH(v.q)}" /></div>
+        <div class="tc-filters" role="tablist">${[["all", "All"], ["unread", "Unread"], ["dm", "People"], ["event", "Events"]].map(([k, l]) => `<button type="button" data-tcf="${k}" class="${v.filter === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="tc-people" id="tcPeople" hidden></div>
+        <div class="tc-list" id="tcList"></div>
+      </aside>
+      <section class="tc-main" id="tcMain"></section>
+    </div>`;
+  const wrap = box.querySelector(".tc-wrap"), listEl = box.querySelector("#tcList"), mainEl = box.querySelector("#tcMain");
+  const unreadTotal = () => threads.reduce((s, t) => s + (t.unread || 0), 0);
+  const drawList = () => {
+    const q = v.q.trim().toLowerCase();
+    const shown = threads.filter((t) => (v.filter === "all" || (v.filter === "unread" ? t.unread > 0 : t.type === v.filter))
+      && (!q || `${t.title} ${t.sub || ""}`.toLowerCase().includes(q)));
+    listEl.innerHTML = shown.length ? shown.map((t) => `
+      <button type="button" class="tc-item${t.id === v.thread ? " on" : ""}${t.unread ? " unread" : ""}" data-thread="${escH(t.id)}">
+        ${tcAvatar(t.title, t.type === "event")}
+        <span class="tc-item-main">
+          <span class="tc-item-top"><b>${escH(t.title)}</b><span class="tc-time">${escH(tcWhen(t.last && t.last.at))}</span></span>
+          <span class="tc-item-sub">${t.type === "event" ? `<span class="tc-tag">Event</span>` : ""}${escH(t.sub || "")}</span>
+          <span class="tc-item-last"><span>${t.last ? `${t.last.mine ? "You: " : t.type === "event" ? `${escH(String(t.last.by || "").split(" ")[0])}: ` : ""}${escH(String(t.last.body || "").replace(/\s+/g, " ").slice(0, 90))}` : ""}</span>${t.unread ? `<span class="tc-badge">${t.unread}</span>` : ""}</span>
+        </span>
+      </button>`).join("")
+      : `<div class="tc-empty-list">${threads.length ? "Nothing matches." : "No messages yet. When an artist writes from their home screen or an event chat, it shows up here."}</div>`;
+    listEl.querySelectorAll("[data-thread]").forEach((b) => b.addEventListener("click", () => openThread(b.dataset.thread)));
+    if (onUnread) onUnread(unreadTotal());
+  };
+  const threadOf = (id) => threads.find((t) => t.id === id) || (() => {
+    if (id.startsWith("dm:")) { const p = people.find((x) => x.id === id.slice(3)); if (p) return { id, type: "dm", key: p.id, title: p.name, sub: p.sub, unread: 0, phone: (TEAM.find((m) => m.id === p.id) || {}).phone || "" }; }
+    return null;
+  })();
+  const msgUrl = (t) => (t.type === "event" ? `/api/my/events/${encodeURIComponent(t.key)}/messages` : `/api/chat/dm/${encodeURIComponent(t.key)}`);
+  const drawMsgs = (stick) => {
+    const area = mainEl.querySelector("#tcMsgs"); if (!area) return;
+    const t = threadOf(v.thread);
+    const near = area.scrollHeight - area.scrollTop - area.clientHeight < 80;
+    let lastDay = "", lastWho = "", html = "";
+    msgs.forEach((m) => {
+      const day = tcDay(m.created_at);
+      if (day !== lastDay) { html += `<div class="tc-day"><span>${escH(day)}</span></div>`; lastDay = day; lastWho = ""; }
+      const mine = !!m.from_admin, who = m.author_name || "";
+      const showName = !mine && t && t.type === "event" && who !== lastWho;
+      html += `<div class="tc-msg ${mine ? "mine" : "theirs"}${who === lastWho ? " cont" : ""}"><div class="tc-bubble">${showName ? `<div class="tc-by">${escH(who)}</div>` : ""}${mine && t && t.type === "event" && who !== lastWho ? `<div class="tc-by tc-by-me">${escH(who)}</div>` : ""}<div class="tc-body">${tcText(m.body)}</div><div class="tc-meta">${escH(tcWhen(m.created_at, true))}${mine ? " ✓" : ""}</div></div></div>`;
+      lastWho = who;
+    });
+    area.innerHTML = html || `<div class="tc-empty-thread">${t && t.type === "event" ? "No messages in this event chat yet." : `No messages with ${escH(t ? t.title.split(" ")[0] : "them")} yet. Say hello 👋`}</div>`;
+    if (stick || near) area.scrollTop = area.scrollHeight;
+  };
+  const loadMsgs = async (stick) => {
+    const t = threadOf(v.thread); if (!t) return;
+    try { const got = await api(msgUrl(t)); if (v.thread !== t.id) return; const changed = got.length !== msgs.length || (got.length && msgs.length && got[got.length - 1].id !== msgs[msgs.length - 1].id); msgs = got; if (changed || stick) drawMsgs(stick); }
+    catch { /* keep what's on screen */ }
+  };
+  const markRead = (t) => {
+    if (!t || !t.unread) return;
+    t.unread = 0; drawList();
+    api("/api/chat/read", { method: "POST", body: JSON.stringify({ thread: t.id }) }).catch(() => {});
+  };
+  const drawMain = () => {
+    const t = v.thread && threadOf(v.thread);
+    wrap.classList.toggle("tc-open", !!t);
+    if (!t) {
+      mainEl.innerHTML = `<div class="tc-blank"><div class="tc-blank-icon">💬</div><b>Your team chats</b><p class="muted small">Pick a chat on the left, or start a new one with ✏️ New. Artists get your reply as a notification and can answer from their home screen.</p></div>`;
+      return;
+    }
+    const lead = t.type === "event" ? LEADS.find((l) => l.id === t.key) : null;
+    const phone = String(t.phone || "").replace(/\D/g, "");
+    mainEl.innerHTML = `
+      <header class="tc-head">
+        <button type="button" class="tc-back" id="tcBack" aria-label="Back to chats">‹</button>
+        ${tcAvatar(t.title, t.type === "event")}
+        <span class="tc-head-main"><b>${escH(t.title)}</b><span class="muted small">${t.type === "event" ? `Event group chat · ${escH(t.sub || "")}` : escH(t.sub || "Direct message")}</span></span>
+        <span class="tc-head-acts">
+          ${phone ? `<a class="tc-act" href="https://wa.me/${phone.length === 10 ? "91" + phone : phone}" target="_blank" rel="noopener" title="WhatsApp">🟢 <span>WhatsApp</span></a>` : ""}
+          ${t.type === "dm" ? `<button type="button" class="tc-act" id="tcLedger" title="Ledger">📒 <span>Ledger</span></button>` : ""}
+          ${lead ? `<button type="button" class="tc-act" id="tcOpenEvent" title="Open event">📂 <span>Event</span></button>` : ""}
+        </span>
+      </header>
+      <div class="tc-msgs" id="tcMsgs"><div class="tc-empty-thread">Loading…</div></div>
+      <form class="tc-compose" id="tcForm">
+        <textarea id="tcInput" rows="1" placeholder="${t.type === "event" ? "Message everyone on this event…" : `Message ${escH(t.title.split(" ")[0])}…`}" aria-label="Message"></textarea>
+        <button type="submit" class="tc-send" id="tcSend" aria-label="Send">➤</button>
+      </form>
+      <div class="tc-hint muted small">Enter to send · Shift+Enter for a new line${t.type === "event" ? " · artists see the venue and city only" : ""}</div>`;
+    mainEl.querySelector("#tcBack").addEventListener("click", () => { v.thread = null; drawMain(); drawList(); });
+    mainEl.querySelector("#tcLedger")?.addEventListener("click", () => openArtistLedger(t.key));
+    mainEl.querySelector("#tcOpenEvent")?.addEventListener("click", () => openEvent(t.key));
+    const input = mainEl.querySelector("#tcInput"), form = mainEl.querySelector("#tcForm");
+    const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; };
+    input.addEventListener("input", grow);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = input.value.trim(); if (!body || sending) return;
+      sending = true; mainEl.querySelector("#tcSend").disabled = true;
+      try {
+        const sent = await api(msgUrl(t), { method: "POST", body: JSON.stringify({ body }) });
+        input.value = ""; grow();
+        msgs.push({ ...sent, from_admin: true });
+        drawMsgs(true);
+        const now = new Date().toISOString();
+        let row = threads.find((x) => x.id === t.id);
+        if (!row) { row = { ...t, count: 0 }; threads.unshift(row); }
+        row.last = { body, at: sent.created_at || now, mine: true, by: sent.author_name }; row.unread = 0;
+        threads.sort((a, b) => String(b.last.at).localeCompare(String(a.last.at)));
+        drawList();
+      } catch (err) { alert(err.message || "Couldn't send"); }
+      finally { sending = false; const b = mainEl.querySelector("#tcSend"); if (b) b.disabled = false; input.focus(); }
+    });
+    msgs = [];
+    loadMsgs(true);
+    markRead(threads.find((x) => x.id === t.id));
+    if (window.matchMedia("(min-width: 861px)").matches) input.focus();
+  };
+  const openThread = (id) => { v.thread = id; drawList(); drawMain(); };
+  // New message: pick a person.
+  const peopleEl = box.querySelector("#tcPeople");
+  box.querySelector("#tcNew").addEventListener("click", () => {
+    if (!peopleEl.hidden) { peopleEl.hidden = true; return; }
+    const draw = (q) => {
+      const s = String(q || "").trim().toLowerCase();
+      const list = people.filter((p) => !s || `${p.name} ${p.sub}`.toLowerCase().includes(s)).slice(0, 40);
+      peopleEl.innerHTML = `<input type="search" id="tcPeopleQ" placeholder="Who do you want to message?" autocomplete="off" value="${escH(q || "")}" />${list.map((p) => `<button type="button" class="tc-person" data-pid="${escH(p.id)}">${tcAvatar(p.name)}<span><b>${escH(p.name)}</b><span class="muted small">${escH(p.sub || "")}</span></span></button>`).join("") || `<div class="muted small" style="padding:8px;">No one by that name.</div>`}`;
+      const qi = peopleEl.querySelector("#tcPeopleQ");
+      qi.addEventListener("input", () => { const pos = qi.selectionStart; draw(qi.value); const n = peopleEl.querySelector("#tcPeopleQ"); n.focus(); n.setSelectionRange(pos, pos); });
+      peopleEl.querySelectorAll("[data-pid]").forEach((b) => b.addEventListener("click", () => { peopleEl.hidden = true; openThread("dm:" + b.dataset.pid); }));
+    };
+    draw(""); peopleEl.hidden = false; peopleEl.querySelector("#tcPeopleQ").focus();
+  });
+  box.querySelector("#tcQ").addEventListener("input", (e) => { v.q = e.target.value; drawList(); });
+  box.querySelectorAll("[data-tcf]").forEach((b) => b.addEventListener("click", () => {
+    v.filter = b.dataset.tcf; box.querySelectorAll("[data-tcf]").forEach((x) => x.classList.toggle("on", x === b)); drawList();
+  }));
+  drawList(); drawMain();
+  // Live: the open chat every 5 s, the list every 15 s, only while this screen is showing.
+  let tick = 0;
+  teamChatTimer = setInterval(async () => {
+    if (!document.body.contains(box) || box.hidden) { if (!document.body.contains(box)) { clearInterval(teamChatTimer); teamChatTimer = null; } return; }
+    if (document.hidden) return;
+    tick++;
+    if (v.thread) { await loadMsgs(false); const t = threads.find((x) => x.id === v.thread); if (t && t.unread) markRead(t); }
+    if (tick % 3 === 0) {
+      try {
+        const fresh = await api("/api/chat/threads");
+        threads = fresh.threads || threads; people = fresh.people || people;
+        const open = threads.find((x) => x.id === v.thread);
+        if (open && open.unread) { open.unread = 0; api("/api/chat/read", { method: "POST", body: JSON.stringify({ thread: open.id }) }).catch(() => {}); }
+        drawList();
+      } catch { /* try again next time */ }
+    }
+  }, 5000);
+}
+
+// ---------- Team Manager ----------
 // What each artist is owed (events already done), what's coming up, and paying any mix of it in
 // one go. Fees on events still to come can be ticked too, to pay an advance.
 let teamPayOpenArtist = null;
 
-// Pay an artist from inside an event: their Team Pay sheet with just this event ticked, then back here.
+// Pay an artist from inside an event: their Team Manager sheet with just this event ticked, then back here.
 async function payArtistForEvent(teamId, leadId, backTab = "money") {
   let data;
   try { data = await api("/api/team-pay"); } catch (err) { return alert(err.message); }
@@ -10487,11 +10719,11 @@ function teamPayItemLabel(i) {
   if (i.kind === "due") return { title: `Amount owed${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "bonus") return { title: `🎁 Bonus${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "reimbursement") return { title: `Reimbursement${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
-  return { title: `${fmtDate(i.date)} · ${i.place}`, sub: [packageName(i.eventType), i.stage === "Cancelled" ? "cancelled event" : ""].filter(Boolean).join(" · ") };
+  return { title: `${fmtDate(i.date)} · ${i.place}`, sub: [packageName(i.eventType), i.shows > 1 ? `${i.shows} shows for the artists` : "", i.stage === "Cancelled" ? "cancelled event" : ""].filter(Boolean).join(" · ") };
 }
 
-// ---- Payments made: one list for Team Pay's "Payments made" tab, an artist's history and their pay sheet.
-// Each entry is a Team Pay payment, or something marked paid by hand on the event.
+// ---- Payments made: one list for Team Manager's "Payments made" tab, an artist's history and their pay sheet.
+// Each entry is a Team Manager payment, or something marked paid by hand on the event.
 function teamPayEntries(a) {
   const covered = (p) => (p.covers && p.covers.length
     ? p.covers.map((c) => ({ i: a.items.find((x) => x.id === c.expenseId), amount: c.amount })).filter((x) => x.i)
@@ -10570,7 +10802,7 @@ function wireTeamPayEntries(box, entries, data, after) {
     });
   });
 }
-// What's on screen in Team Pay: kept while you move around.
+// What's on screen in Team Manager: kept while you move around.
 const teamPayView = { tab: "pay", artist: "", period: "month", from: "", to: "", mode: "" };
 function teamPayRange(v, today) {
   const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)), pad = (n) => String(n).padStart(2, "0");
@@ -10823,8 +11055,9 @@ function drawTeamClaims(box, claims, reload) {
 }
 
 async function renderTeamPay(main) {
-  main.innerHTML = `<div class="view-head"><div><h2>Team Pay</h2><p class="muted">What each artist is owed, and paying them in one go.</p></div></div><p class="muted">Loading…</p>`;
-  const [data, claims] = await Promise.all([api("/api/team-pay"), api("/api/reimbursements/pending").catch(() => [])]);
+  main.innerHTML = `<div class="view-head"><div><h2>Team Manager</h2><p class="muted">Artists' pay, claims and messages, in one place.</p></div></div><p class="muted">Loading…</p>`;
+  const [data, claims, chats] = await Promise.all([api("/api/team-pay"), api("/api/reimbursements/pending").catch(() => []), api("/api/chat/threads").catch(() => null)]);
+  const chatUnread = chats ? chats.threads.reduce((t, x) => t + (x.unread || 0), 0) : 0;
   if (currentTab !== "teampay") return;
   const month = data.today.slice(0, 7);
   if (teamPayView.artist && !TEAM.some((m) => m.id === teamPayView.artist)) teamPayView.artist = "";
@@ -10854,7 +11087,7 @@ async function renderTeamPay(main) {
   });
   const owedTotal = owing.reduce((s, a) => s + a.owedNow, 0);
   const upcomingTotal = data.artists.reduce((s, a) => s + a.upcoming, 0);
-  // Money actually sent this month (part payments included), plus anything marked paid by hand outside Team Pay.
+  // Money actually sent this month (part payments included), plus anything marked paid by hand outside Team Manager.
   const made = data.artists.flatMap(teamPayEntries), madeThisMonth = made.filter((e) => (e.date || "").startsWith(month));
   const paidThisMonth = madeThisMonth.reduce((s, e) => s + e.amount, 0), paidEver = made.reduce((s, e) => s + e.amount, 0);
   const artistRow = (a) => {
@@ -10870,7 +11103,7 @@ async function renderTeamPay(main) {
   };
   main.innerHTML = `
     <div class="view-head">
-      <div><h2>Team Pay</h2><p class="muted">What each artist is owed, and paying them in one go.</p></div>
+      <div><h2>Team Manager</h2><p class="muted">Artists' pay, claims and messages, in one place.</p></div>
       <div class="dash-head-actions"><button class="btn-primary dash-head-btn" id="tpAdvance" title="Pay an artist before their dues">💸 <span class="btn-label">Pay advance</span></button><button class="btn-ghost dash-head-btn" id="tpRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div>
     </div>
     <div class="today-stats">
@@ -10879,11 +11112,12 @@ async function renderTeamPay(main) {
       <button type="button" class="card dash-stat dash-stat-click tp-stat" id="tpPaidStat"><div class="muted">Paid this month</div><div class="mono big" style="color:var(--success);">${inr(paidThisMonth)}</div><div class="muted small">${inr(paidEver)} paid in all · see payments ›</div></button>
     </div>
     <div class="tp-bar">
-      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button><button type="button" role="tab" data-tpt="claims">Claims${claims.length ? ` <span class="tp-tab-count">${claims.length}</span>` : ""}</button></div>
+      <div class="tp-tabs" role="tablist"><button type="button" role="tab" data-tpt="pay">To pay</button><button type="button" role="tab" data-tpt="made">Payments made</button><button type="button" role="tab" data-tpt="claims">Claims${claims.length ? ` <span class="tp-tab-count">${claims.length}</span>` : ""}</button><button type="button" role="tab" data-tpt="chat">💬 Chat<span class="tp-tab-count" id="tpChatCount"${chatUnread ? "" : " hidden"}>${chatUnread}</span></button></div>
       <span class="tp-artist-pick"><span class="tp-search"><input type="search" id="tpArtistQ" placeholder="🔍 All artists — type a name" autocomplete="off" aria-label="Artist" role="combobox" aria-expanded="false" aria-controls="tpArtistList" value="${escH((TEAM.find((m) => m.id === teamPayView.artist) || {}).name || "")}" /><div class="tp-search-list" id="tpArtistList" role="listbox" hidden></div></span><button type="button" class="btn-ghost" id="tpLedgerOpen" title="Open this artist's ledger to view or send">📒 Ledger</button></span>
     </div>
     <div id="tpMade" hidden></div>
     <div id="tpClaims" hidden></div>
+    <div id="tpChat" hidden></div>
     <div id="tpToPay">
     ${claims.length ? `<div class="card" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"><span>🧾 ${claims.length} reimbursement claim${claims.length > 1 ? "s" : ""} waiting for you to approve or deny. Approved claims go on the artist's ledger and show up here to pay.</span><button class="btn-ghost" id="tpOpenClaims">Check claims</button></div>` : ""}
     ${doubles.length ? `<div class="card" style="margin-bottom:14px; border-color:var(--danger);"><b>⚠ The same fee is entered twice</b>${doubles.map((d) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;"><span>${escH(d.name)} · ${fmtDate(d.date)} · ${escH(d.place)} <span class="muted small">${d.amounts.map(inr).join(" + ")}</span></span><button class="btn-ghost tp-dup" data-id="${escH(d.id)}">Remove the extra ${inr(d.amount)}</button></div>`).join("")}</div>` : ""}
@@ -10892,7 +11126,7 @@ async function renderTeamPay(main) {
         <div class="today-section-head"><b>✏️ Fee not set</b><span class="muted small">artists on a booked event with no fee</span><span class="today-count">${data.needsFee.length}</span></div>
         ${data.needsFee.map((n, k) => `
           <div class="tp-fee-row" data-artist="${escH(n.teamId)}">
-            <span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small">${escH(`${fmtDate(n.date)} · ${n.place} · ${packageName(n.eventType)}`)}</span></span>
+            <span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small">${escH(`${fmtDate(n.date)} · ${n.place} · ${packageName(n.eventType)}${n.shows > 1 ? ` · ${n.shows} shows` : ""}`)}</span></span>
             <span class="tp-fee-set"><input type="number" min="1" inputmode="numeric" class="tp-fee-input" data-k="${k}" placeholder="Fee ₹" value="${n.suggested || ""}" /><button class="btn-ghost tp-fee-save" data-k="${k}">Save</button></span>
           </div>`).join("")}
       </div>` : ""}
@@ -10910,14 +11144,19 @@ async function renderTeamPay(main) {
     </div>`;
   // Saving a correction redraws everything, at the same place on the page.
   const reload = async () => { const y = main.scrollTop, wy = window.scrollY; await renderTeamPay(main); main.scrollTop = y; window.scrollTo(0, wy); };
+  let chatsOnce = chats; // first draw uses what was just loaded; later ones fetch fresh
   const show = () => {
-    const tab = ["made", "claims"].includes(teamPayView.tab) ? teamPayView.tab : "pay", onMade = tab === "made";
+    const tab = ["made", "claims", "chat"].includes(teamPayView.tab) ? teamPayView.tab : "pay", onMade = tab === "made";
     main.querySelector("#tpMade").hidden = !onMade;
+    main.querySelector("#tpChat").hidden = tab !== "chat";
+    main.querySelector(".today-stats").hidden = tab === "chat";
+    main.querySelector("#tpLedgerOpen").hidden = tab === "chat";
     main.querySelector("#tpClaims").hidden = tab !== "claims";
     main.querySelector("#tpToPay").hidden = tab !== "pay";
     main.querySelectorAll("[data-tpt]").forEach((b) => { const on = b.dataset.tpt === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     if (onMade) drawTeamPayments(main.querySelector("#tpMade"), data, reload);
     else if (tab === "claims") drawTeamClaims(main.querySelector("#tpClaims"), claims, reload);
+    else if (tab === "chat") { drawTeamChat(main.querySelector("#tpChat"), { chats: chatsOnce, onUnread: (n) => { const c = main.querySelector("#tpChatCount"); if (c) { c.textContent = n; c.hidden = !n; } } }); chatsOnce = null; }
     else {
       main.querySelectorAll("#tpToPay [data-artist-id], #tpToPay .tp-fee-row[data-artist]").forEach((r) => { r.style.display = mine({ id: r.dataset.artistId || r.dataset.artist }) ? "" : "none"; });
       main.querySelectorAll("#tpToPay .tp-up-row").forEach((r) => { r.style.display = !teamPayView.artist || r.dataset.artists.split(",").includes(teamPayView.artist) ? "" : "none"; });
@@ -10932,6 +11171,7 @@ async function renderTeamPay(main) {
   wireArtistSearch(main.querySelector("#tpArtistQ"), main.querySelector("#tpArtistList"), pickable, (id) => {
     teamPayView.artist = id;
     if (id && teamPayView.period === "month") teamPayView.period = "all";
+    if (teamPayView.tab === "chat" && id) teamChatView.thread = "dm:" + id; // picking someone on Chat opens their chat
     show();
   });
   main.querySelector("#tpPaidStat").addEventListener("click", () => { Object.assign(teamPayView, { tab: "made", artist: "", period: "month", mode: "" }); main.querySelector("#tpArtistQ").value = ""; show(); });
@@ -10966,7 +11206,7 @@ async function renderTeamPay(main) {
 }
 
 // Every payment made to one artist: date, amount, how, and what each one covered (part payments shown as such),
-// plus anything marked paid by hand outside Team Pay. Read-only; paying and undoing happen in the pay sheet.
+// plus anything marked paid by hand outside Team Manager. Read-only; paying and undoing happen in the pay sheet.
 async function openArtistPaymentHistory(teamId, opts = {}) {
   const root = document.getElementById("modalRoot");
   const member = TEAM.find((m) => m.id === teamId);
@@ -11161,7 +11401,7 @@ function openArtistPayModal(artist, data, opts = {}) {
       alert(err.message);
     }
   });
-  // Correcting a paid amount reloads Team Pay with this artist open, so every total is redrawn.
+  // Correcting a paid amount reloads Team Manager with this artist open, so every total is redrawn.
   const reopen = () => { if (opts.onClose) return close(); teamPayOpenArtist = artist.id; root.innerHTML = ""; renderMain(); };
   q("#tpHistoryBtn").addEventListener("click", () => openArtistPaymentHistory(artist.id, (() => { let changed = false; return { onChange: () => { changed = true; }, onClose: () => (changed ? reopen() : openArtistPayModal(artist, data, opts)) }; })()));
   q("#tpLedgerBtn").addEventListener("click", () => openArtistLedger(artist.id, { onClose: () => openArtistPayModal(artist, data, opts) }));
@@ -11262,6 +11502,7 @@ async function renderDashboard(main) {
       <div class="card" style="margin-bottom:16px;">
         <div class="section-label">✉️ Message admin</div>
         <p class="muted small" style="margin-top:-4px;">Not about a specific event? Send a quick note here instead.</p>
+        <div class="pm-thread" data-my-thread></div>
         <textarea id="generalMsgInput" rows="2" placeholder="e.g. Running late today, can we talk about next month's schedule..." style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
         <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
           <button class="btn-primary" id="sendGeneralMsgBtn">Send</button>
@@ -11286,6 +11527,7 @@ async function renderDashboard(main) {
                 <button class="btn-primary" data-resolve-cancel="${n.assignment_id}" data-approve="true" style="padding:5px 10px; font-size:12px;">Approve</button>
                 <button class="btn-ghost" data-resolve-cancel="${n.assignment_id}" data-approve="false" style="padding:5px 10px; font-size:12px;">Reject</button>
               ` : ""}
+              ${/Reply in Team Manager → Chat/.test(n.message) && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-primary" data-open-chat="1" style="padding:5px 10px; font-size:12px;">💬 Reply</button>` : ""}
               <button class="icon-btn" aria-label="Remove" data-dismiss-admin-notif="${n.id}">${ICON_X}</button>
             </div>
           </div>
@@ -11494,6 +11736,7 @@ async function renderDashboard(main) {
       renderMain();
     });
   });
+  main.querySelectorAll("[data-open-chat]").forEach((btn) => btn.addEventListener("click", () => { teamPayView.tab = "chat"; teamChatView.thread = null; teamChatView.filter = "all"; openTeamPayFor(null); }));
   main.querySelectorAll("[data-dismiss-admin-notif]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await api(`/api/admin/notifications/${btn.dataset.dismissAdminNotif}`, { method: "DELETE" });
@@ -11534,6 +11777,7 @@ async function renderDashboard(main) {
       renderTodaysActivityCard(main, activity, newFlashIds);
     }, 20000);
   }
+  fillMyThread(main);
   const generalMsgBtn = main.querySelector("#sendGeneralMsgBtn");
   if (generalMsgBtn) {
     generalMsgBtn.addEventListener("click", async () => {
@@ -11544,6 +11788,7 @@ async function renderDashboard(main) {
       try {
         await api("/api/messages/general", { method: "POST", body: JSON.stringify({ body }) });
         input.value = "";
+        fillMyThread(main);
         const note = main.querySelector("#generalMsgSentNote");
         note.style.display = "inline";
         setTimeout(() => { note.style.display = "none"; }, 2000);
@@ -15875,7 +16120,7 @@ const perfEventByLead = (leadId) => perfAllEvents().find((e) => e.leadId === lea
 const perfTime = (e) => [e.soundcheckTime ? `Sound check ${fmtTimeHM(e.soundcheckTime)}` : "", e.eventTime ? `Event ${fmtTimeHM(e.eventTime)}` : ""].filter(Boolean).join(" · ");
 const perfLegWhen = (l) => [l.departureAt ? fmtDate(l.departureAt) : "", l.departureTime ? fmtTimeHM(l.departureTime) : ""].filter(Boolean).join(" ");
 const perfMaps = (e) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([e.venue, e.city].filter(Boolean).join(", "))}`;
-const perfMoneyLabel = (i) => i.kind === "fee" ? `Fee · ${i.place || "event"}${i.date ? ` · ${fmtDate(i.date)}` : ""}`
+const perfMoneyLabel = (i) => i.kind === "fee" ? `Fee${i.shows > 1 ? ` (${i.shows} shows)` : ""} · ${i.place || "event"}${i.date ? ` · ${fmtDate(i.date)}` : ""}`
   : i.kind === "due" ? `Amount owed${i.what ? ` · ${i.what}` : ""}${i.place ? ` · ${i.place}` : ""}`
   : i.kind === "bonus" ? `🎁 Bonus${i.place ? ` · ${i.place}` : ""}${i.what ? ` · ${i.what}` : ""}`
   : `Reimbursement${i.what ? ` · ${i.what}` : ""}${i.place ? ` · ${i.place}` : ""}`;
@@ -16222,6 +16467,7 @@ function renderPerformerTabContent() {
       <div class="card">
         <div class="section-label">✉️ Message the team</div>
         <p class="muted small" style="margin-top:-4px;">About a specific event? Use 💬 Event chat inside the event instead.</p>
+        <div class="pm-thread" data-my-thread></div>
         <textarea id="generalMsgInput" rows="2" placeholder="e.g. Can we talk about next month's schedule…" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
         <div style="display:flex; align-items:center; gap:8px; margin-top:8px;"><button class="btn-primary" id="sendGeneralMsgBtn">Send</button><span class="muted small" id="generalMsgSentNote" style="display:none; color:#1C7A80;">Sent ✓</span></div>
       </div>`;
@@ -16237,17 +16483,28 @@ function renderPerformerTabContent() {
       performerData.notifications = [];
       renderPerformerTabBar(); renderPerformerTabContent();
     });
+    fillMyThread(body);
     body.querySelector("#sendGeneralMsgBtn").addEventListener("click", async (e) => {
       const btn = e.currentTarget, input = body.querySelector("#generalMsgInput"), msgBody = input.value.trim();
       if (!msgBody) return;
       btn.disabled = true;
       try {
         await api("/api/messages/general", { method: "POST", body: JSON.stringify({ body: msgBody }) });
-        input.value = ""; const note = body.querySelector("#generalMsgSentNote"); note.style.display = "inline"; setTimeout(() => { note.style.display = "none"; }, 2000);
+        input.value = ""; fillMyThread(body); const note = body.querySelector("#generalMsgSentNote"); note.style.display = "inline"; setTimeout(() => { note.style.display = "none"; }, 2000);
       } catch (err) { alert(err.message); } finally { btn.disabled = false; }
     });
     wireRows();
   }
+}
+
+// A team member's own chat with us: what they wrote and our replies (from Team Manager → Chat), above the message box.
+async function fillMyThread(scope) {
+  const box = scope && scope.querySelector("[data-my-thread]");
+  if (!box) return;
+  let rows;
+  try { rows = await api("/api/my/messages"); } catch { return; }
+  box.innerHTML = rows.slice(-30).map((m) => `<div class="pm-msg ${m.from_admin ? "them" : "me"}">${m.from_admin ? `<b class="small">${escH(m.author_name)}</b><br>` : ""}${escH(m.body).replace(/\n/g, "<br>")}<div class="pm-meta">${fmtDateTime(m.created_at)}</div></div>`).join("");
+  box.scrollTop = box.scrollHeight;
 }
 
 async function perfRespond(assignmentId, value) {
@@ -16565,8 +16822,8 @@ async function openEventChat(leadId, leadName) {
       ? `<p class="muted small">No messages yet — say hello.</p>`
       : msgs.map((m) => `
           <div style="margin-bottom:8px;">
-            <div class="muted small"><strong>${m.author_name}</strong> · ${new Date(m.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
-            <div>${m.body}</div>
+            <div class="muted small"><strong>${escH(m.author_name)}</strong> · ${new Date(m.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
+            <div>${tcText(m.body)}</div>
           </div>
         `).join("");
     container.scrollTop = container.scrollHeight;

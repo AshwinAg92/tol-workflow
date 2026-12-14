@@ -1661,6 +1661,58 @@ Warmly,
   } catch (err) {
     console.error("Testimonial name cleanup failed:", err.message);
   }
+  // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
+  await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (
+    id TEXT PRIMARY KEY, team_id TEXT, user_id TEXT, from_admin BOOLEAN NOT NULL DEFAULT false,
+    author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`);
+  await pool.query("CREATE INDEX IF NOT EXISTS team_messages_team_idx ON team_messages (team_id, created_at)");
+  await pool.query("CREATE TABLE IF NOT EXISTS chat_reads (thread TEXT PRIMARY KEY, read_at TEXT NOT NULL)");
+  await pool.query("ALTER TABLE event_messages ADD COLUMN IF NOT EXISTS from_admin BOOLEAN NOT NULL DEFAULT false");
+  if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'team_chat_v1'")).rows.length) {
+    await pool.query(`UPDATE event_messages SET from_admin = true WHERE author_name IN (
+      SELECT u.username FROM users u WHERE u.access_level = 'admin' UNION SELECT t.name FROM users u JOIN team t ON t.id = u.team_id WHERE u.access_level = 'admin')`);
+    // Messages sent before there was a chat lived only as notifications ('Name: "text"'): bring them into each person's chat.
+    const unesc = (s) => String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const team = (await pool.query("SELECT id, name FROM team")).rows;
+    const users = (await pool.query("SELECT id, username, team_id FROM users WHERE access_level <> 'admin'")).rows;
+    const notes = (await pool.query("SELECT id, message, created_at FROM admin_notifications WHERE audience = 'admin' ORDER BY created_at")).rows;
+    let moved = 0;
+    for (const x of notes) {
+      const m = /^(.+?): &quot;([\s\S]*)&quot;$/.exec(x.message || "");
+      if (!m) continue;
+      const name = unesc(m[1]);
+      const t = team.find((p) => p.name === name), u = users.find((p) => p.username === name || (t && p.team_id === t.id));
+      if (!t && !u) continue;
+      await pool.query("INSERT INTO team_messages (id, team_id, user_id, from_admin, author_name, body, created_at) VALUES ($1,$2,$3,false,$4,$5,$6) ON CONFLICT (id) DO NOTHING",
+        ["gm_" + x.id, t ? t.id : (u.team_id || null), u ? u.id : null, name, unesc(m[2]), x.created_at]);
+      moved++;
+    }
+    // "Unread" starts a month back, so old event chatter isn't all flagged as new.
+    await pool.query("INSERT INTO chat_reads (thread, read_at) VALUES ('_baseline', $1) ON CONFLICT (thread) DO NOTHING", [new Date(Date.now() - 30 * 86400e3).toISOString()]);
+    if (moved) console.log(`Team chat: ${moved} earlier message(s) moved into chats`);
+    await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('team_chat_v1', $1, $2) ON CONFLICT (key) DO NOTHING", [String(moved), new Date().toISOString()]);
+  }
+
+  // One-time: a Combo (Bhajan Jamming & Musical Pheras) is two shows for the artists. Unpaid fees still at one show's
+  // rate (the rate in force on the date, local or outstation) become two shows. Anything paid or already changed is left.
+  if (!(await pool.query("SELECT 1 FROM message_templates WHERE key = 'combo_two_shows_v1'")).rows.length) {
+    const rows = (await pool.query(`SELECT e.id, e.amount, e.team_id, l.date, l.city, l.name AS lead_name, t.name, t.base_city, t.local_fee, t.outstation_fee
+      FROM expenses e JOIN leads l ON l.id = e.lead_id JOIN team t ON t.id = e.team_id
+      WHERE l.event_type = 'jam_pheras_both' AND l.stage <> 'Cancelled' AND e.category = 'artist_fee' AND e.paid = 0
+        AND COALESCE(e.paid_amount, 0) = 0 AND e.payout_id IS NULL`)).rows;
+    const done = [];
+    for (const r of rows) {
+      const h = (await pool.query("SELECT local_fee, outstation_fee FROM team_fee_history WHERE team_id = $1 AND effective_from <= $2 ORDER BY effective_from DESC, created_at DESC LIMIT 1", [r.team_id, r.date || "9999-12-31"])).rows[0] || r;
+      const local = r.base_city && r.city && r.base_city.trim().toLowerCase() === r.city.trim().toLowerCase();
+      const one = Number(local ? h.local_fee : h.outstation_fee);
+      if (!(one > 0) || Number(r.amount) !== one) continue;
+      await pool.query("UPDATE expenses SET amount = $1 WHERE id = $2", [one * 2, r.id]);
+      done.push(`${r.name} ${r.date}: ${one} -> ${one * 2}`);
+    }
+    if (done.length) console.log("Combo fees set to two shows: " + done.join(" | "));
+    await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('combo_two_shows_v1', $1, $2) ON CONFLICT (key) DO NOTHING", [JSON.stringify(done), new Date().toISOString()]);
+  }
+
   // Second pass, after every migration has run: now a failure is a real problem worth logging.
   for (const ddl of INDEX_DDL) { try { await pool.query(ddl); } catch (e) { console.error("Index skipped:", ddl, e.message); } }
 }
