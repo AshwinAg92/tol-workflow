@@ -6893,7 +6893,16 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             if (teamListMemo.leadId !== leadId) teamListMemo = { leadId, open: false, search: "" };
             const startExpanded = assignedCount === 0 || !!autoCheckTeamId || teamListMemo.open;
             // Who is actually playing: anyone who declined is left out (they're still in the Team members list below).
-            const lineupTeam = TEAM.filter((m) => byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ name: m.name, role: m.role, status: byTeamId[m.id].status, guest: false }));
+            const lineupTeam = TEAM.filter((m) => byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ id: m.id, name: m.name, role: m.role, phone: m.phone, status: byTeamId[m.id].status, token: byTeamId[m.id].confirm_token, guest: false }));
+            // A quick WhatsApp nudge for anyone who hasn't answered yet: their own accept/decline link, the place only (never the client).
+            const remindUrl = (x) => {
+              let d = String(x.phone || "").replace(/\D/g, "");
+              if (!d || !x.token) return "";
+              if (d.length === 10) d = "91" + d;
+              const where = lead.city ? ` in ${lead.city}` : "";
+              const msg = `Hi ${String(x.name).split(" ")[0]}, a gentle reminder 🙏 Please confirm if you can play the ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${where}, so we can lock the line-up.\n\nAccept or decline here: ${window.location.origin}/confirm.html?token=${x.token}`;
+              return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;
+            };
             const lineupGuests = [];
             const lineupAll = [...lineupTeam, ...lineupGuests];
             const chip = { accepted: ["#E3F4E5", "#1E6B2B", "Accepted"], declined: ["#FBE3DE", "#A6432B", "Declined"], pending: ["#FFF4E5", "#8A5A1F", "Awaiting"], cancel_requested: ["#FFF4E5", "#8A5A1F", "Cancel requested"] };
@@ -6902,7 +6911,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
               <div style="font-weight:700;">\ud83c\udfa4 Lineup for this event \u2014 ${lineupAll.length} ${lineupAll.length === 1 ? "person" : "people"}${lineupGuests.length ? ` <span class="muted small" style="font-weight:400;">(${lineupTeam.length} team + ${lineupGuests.length} guest)</span>` : ""}</div>
               ${lineupAll.length === 0 ? `<div class="muted small">Nobody added yet.</div>` : lineupAll.map((x) => { const c = chip[x.status] || chip.pending; return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; padding:4px 0; border-top:1px solid #F1E9DA;">
                 <span><b>${String(x.name).replace(/</g, "&lt;")}</b>${x.role ? ` <span class="muted small">\u00b7 ${String(x.role).replace(/</g, "&lt;")}</span>` : ""}${x.guest ? ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Guest</span>` : ""}</span>
-                <span class="small" style="background:${c[0]}; color:${c[1]}; border-radius:10px; padding:1px 9px; white-space:nowrap;">${c[2]}</span></div>`; }).join("")}
+                <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">${x.status === "pending" && remindUrl(x) ? `<button type="button" class="btn-ghost lineup-remind" data-url="${escH(remindUrl(x))}" title="Send ${escH(String(x.name).split(" ")[0])} a WhatsApp reminder to accept" style="padding:2px 9px; font-size:12px; min-height:0;">🔔 Remind</button>` : ""}<span class="small" style="background:${c[0]}; color:${c[1]}; border-radius:10px; padding:1px 9px; white-space:nowrap;">${c[2]}</span></span></div>`; }).join("")}
             </div>`;
             const travelCard = assignments.length || travelLegsAll.some((l) => l.lead_id === leadId) ? `
             <div class="card" style="margin:8px 0; padding:12px 14px;">
@@ -7347,6 +7356,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       }
     });
   });
+  root.querySelectorAll(".lineup-remind").forEach((btn) => btn.addEventListener("click", () => goWhatsApp(btn.dataset.url)));
   root.querySelectorAll(".manager-wa-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = TEAM.find((x) => x.id === btn.dataset.teamId);
