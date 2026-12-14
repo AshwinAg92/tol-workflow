@@ -884,3 +884,16 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tp-main-tabs button:hover { color:var(--ink); }
 .tp-main-tabs button.on { color:var(--terracotta); border-bottom-color:var(--terracotta); }
 .tp-bar[hidden] { display:none; }
+/* Social media team: salary model picker and the all-events schedule */
+.sal-models { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+.modal-body label.sal-model { display:flex; gap:8px; align-items:flex-start; border:1px solid var(--hairline); border-radius:10px; padding:10px; cursor:pointer; background:#fff; }
+.modal-body label.sal-model input { display:inline-block; width:auto; margin-top:3px; }
+.sal-model span { display:flex; flex-direction:column; }
+.sched-row { display:flex; gap:12px; align-items:flex-start; padding:10px 12px; margin-bottom:8px; }
+.sched-mine { border-color:var(--terracotta); background:#FFF7EE; }
+.sched-date { flex-shrink:0; width:44px; text-align:center; border-right:1px solid var(--hairline); padding-right:10px; }
+.sched-date b { display:block; font-size:20px; line-height:1.1; }
+.sched-date span { font-size:11.5px; color:var(--muted); }
+.sched-main { flex:1; min-width:0; }
+.sched-tag { flex-shrink:0; font-size:11.5px; font-weight:700; color:#fff; background:var(--terracotta); border-radius:999px; padding:2px 9px; }
+@media (max-width: 520px) { .sal-models { grid-template-columns:1fr; } }

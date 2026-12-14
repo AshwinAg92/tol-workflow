@@ -1661,6 +1661,14 @@ Warmly,
   } catch (err) {
     console.error("Testimonial name cleanup failed:", err.message);
   }
+  // ---- Social media team: a salaried member type, what they may see, and their pay plan ----
+  await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS access JSONB");
+  await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS own_room BOOLEAN NOT NULL DEFAULT false");
+  await pool.query(`CREATE TABLE IF NOT EXISTS salary_plans (
+    id TEXT PRIMARY KEY, team_id TEXT NOT NULL, model TEXT NOT NULL DEFAULT 'fixed', monthly INTEGER NOT NULL DEFAULT 0,
+    per_event INTEGER NOT NULL DEFAULT 0, effective_from TEXT NOT NULL, note TEXT, created_by TEXT, created_at TEXT NOT NULL)`);
+  await pool.query("CREATE INDEX IF NOT EXISTS salary_plans_team_idx ON salary_plans (team_id, effective_from)");
+
   // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
   await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (
     id TEXT PRIMARY KEY, team_id TEXT, user_id TEXT, from_admin BOOLEAN NOT NULL DEFAULT false,

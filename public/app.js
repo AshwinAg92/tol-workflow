@@ -4914,7 +4914,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       <div class="row-2" style="grid-template-columns:1fr 1fr 1fr;">
         <div><label>City</label><select id="teamCityFilter"></select></div>
         <div><label>Instrument</label><select id="teamInstFilter"></select></div>
-        <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="core">Core</option><option value="freelance">Freelance</option></select></div>
+        <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="core">Core</option><option value="freelance">Freelance</option><option value="social">Social media</option></select></div>
       </div>
     </div>
     <div id="dupBanner"></div>
@@ -4964,7 +4964,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
             <span class="muted small" data-person-caret="${m.id}">\u25b8</span>
             <span style="font-weight:600;">${escT(m.name)}</span>
-            ${m.kind === "freelance" ? `<span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:1px 7px; font-weight:600;">Freelance</span>` : `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:1px 7px; font-weight:600;">Core</span>`}
+            ${m.kind === "social" ? SOCIAL_BADGE : m.kind === "freelance" ? `<span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:1px 7px; font-weight:600;">Freelance</span>` : `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:1px 7px; font-weight:600;">Core</span>`}
             ${instList.map((i) => `<span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:1px 7px;">${escT(i)}</span>`).join("")}
           </div>
           <span class="muted small">${m.kind === "freelance" && !teamIdsWithLogin.has(m.id) ? "No login \u00b7 " : ""}${escT([m.phone, m.base_city].filter(Boolean).join(" \u00b7 "))}${m.activeShows.length ? ` \u00b7 ${m.activeShows.length} upcoming` : ""}</span>
@@ -4980,7 +4980,8 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
           <div style="margin-top:4px;"><span class="muted">Upcoming shows (${m.activeShows.length}):</span> ${m.activeShows.length ? m.activeShows.map((s2) => escT(s2.name)).join(", ") : "none"}</div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
             <button class="btn-ghost" data-view-events="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udcc5 Events</button>
-            ${hasAccountsAccess() && m.fee_history ? `<button class="btn-ghost" data-fee-history="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udcb0 Fee history</button>` : ""}
+            ${isSocial(m) && hasAccountsAccess() && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-salary="${m.id}" style="font-size:12px; padding:4px 9px;">💼 Salary & access</button>` : ""}
+            ${hasAccountsAccess() && m.fee_history && !isSocial(m) ? `<button class="btn-ghost" data-fee-history="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udcb0 Fee history</button>` : ""}
             ${hasAccountsAccess() && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-pay-history="${m.id}" style="font-size:12px; padding:4px 9px;">🧾 Payments</button>` : ""}
             ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-ratings-of="${m.id}" style="font-size:12px; padding:4px 9px;">⭐ Ratings</button>` : ""}
             ${canAssignTeam() ? `<button class="btn-ghost" data-artist-link="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udd17 My-events link</button>` : ""}
@@ -5001,12 +5002,13 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
     const feeBtn = card.querySelector(`[data-fee-history="${m.id}"]`);
     if (feeBtn) feeBtn.addEventListener("click", () => openFeeHistoryModal(m, () => renderTeam(main)));
     card.querySelector(`[data-pay-history="${m.id}"]`)?.addEventListener("click", () => openArtistPaymentHistory(m.id));
+    card.querySelector(`[data-salary="${m.id}"]`)?.addEventListener("click", () => openSalaryModal(m, async () => { TEAM = await api("/api/team"); }));
     card.querySelector(`[data-ratings-of="${m.id}"]`)?.addEventListener("click", () => openRatingsModal(m.id));
     const linkBtn = card.querySelector(`[data-artist-link="${m.id}"]`);
     if (linkBtn) linkBtn.addEventListener("click", () => openArtistLinkModal(m));
     card.dataset.search = [m.name, m.role, m.specialty, m.instruments, m.base_city, m.phone, m.email].filter(Boolean).join(" ").toLowerCase();
     card.dataset.city = m.base_city || "";
-    card.dataset.kind = m.kind === "freelance" ? "freelance" : "core";
+    card.dataset.kind = m.kind === "freelance" || m.kind === "social" ? m.kind : "core";
     card.dataset.inst = (m.instruments || m.specialty || m.role || "").split(/,|&| and /i).map((x) => x.trim().toLowerCase()).filter(Boolean).join("|");
     grid.appendChild(card);
   });
@@ -5129,6 +5131,103 @@ function feeRateOn(m, date) {
   return h ? { local: h.local_fee, out: h.outstation_fee } : { local: m.local_fee, out: m.outstation_fee };
 }
 // Fee history for one artist, with a form to revise the rate from a chosen date.
+
+// ---------- Social media team: salary plan, what they can see, travel ----------
+const SOCIAL_BADGE = `<span class="mono small" style="background:#FCE4EE; color:#A3245A; border-radius:4px; padding:0 6px; font-weight:600;">Social media</span>`;
+const isSocial = (m) => !!m && m.kind === "social";
+// The plan in force on a date (latest revision that has started), from what /api/team sends admins.
+const salaryPlanOnClient = (m, day) => (m && m.salary_plans || []).find((p) => p.effective_from <= (day || "9999-12-31")) || null;
+const salaryPlanText = (p) => !p ? "No salary plan yet" : `${inr(p.monthly)} a month${p.model === "fixed_event" ? ` + ${inr(p.per_event)} per event` : ""}`;
+async function openSalaryModal(member, onChange) {
+  const root = document.getElementById("modalRoot");
+  let data;
+  const load = async () => { data = await api(`/api/team/${member.id}/salary`); };
+  try { await load(); } catch (err) { return alert(err.message); }
+  const ymNow = data.today.slice(0, 7);
+  const monthName = (ym) => new Date(ym + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const draw = () => {
+    const cur = data.plans.find((p) => p.effective_from <= data.today) || null;
+    const model = (cur || {}).model || "fixed";
+    root.innerHTML = `
+      <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:580px; max-width:96vw;">
+        <div class="modal-head"><h3>💼 ${escH(data.name)} — salary & access</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          <div class="card" style="margin-bottom:12px;"><div class="muted small">Pay in force now</div><div style="font-weight:700; font-size:16px;">${escH(salaryPlanText(cur))}</div>
+            ${cur ? `<div class="muted small">${cur.model === "fixed_event" ? "The per-event amount is added as their fee when you put them on an event." : "Fixed salary — no fee for events."} Each month's salary shows in Team Manager → Payments once the month is over.</div>` : ""}</div>
+          <div class="section-label">${cur ? "Change the pay" : "Set the pay"}</div>
+          <div class="sal-models">
+            <label class="sal-model"><input type="radio" name="salModel" value="fixed" ${model === "fixed" ? "checked" : ""} /><span><b>Fixed</b><span class="muted small">A monthly salary</span></span></label>
+            <label class="sal-model"><input type="radio" name="salModel" value="fixed_event" ${model === "fixed_event" ? "checked" : ""} /><span><b>Fixed + per event</b><span class="muted small">Monthly salary plus an amount for each event they come to</span></span></label>
+          </div>
+          <div class="row-2">
+            <div><label>Monthly salary (₹)</label><input id="salMonthly" type="number" min="0" inputmode="numeric" value="${cur ? cur.monthly : ""}" placeholder="e.g. 20000" /></div>
+            <div id="salPerEventBox"><label>Per event (₹)</label><input id="salPerEvent" type="number" min="0" inputmode="numeric" value="${cur && cur.per_event ? cur.per_event : ""}" placeholder="e.g. 1500" /></div>
+          </div>
+          <div class="row-2">
+            <div><label>Applies from</label><input id="salFrom" type="month" value="${ymNow}" /></div>
+            <div><label>Note (optional)</label><input id="salNote" maxlength="200" placeholder="e.g. Joining salary" /></div>
+          </div>
+          <button class="btn-primary full" id="salSave" style="margin-top:10px;">Save pay</button>
+          <p class="muted small" style="margin-top:6px;">Months from then on take this pay (unpaid months only; paid months stay as they are).</p>
+          ${data.plans.length ? `<div class="section-label" style="margin-top:14px;">Pay history</div>${data.plans.map((p) => `
+            <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div><b>From ${escH(monthName(p.effective_from.slice(0, 7)))}</b>${p.effective_from > data.today ? ` <span class="tag" style="color:#B6752C;">upcoming</span>` : ""}
+                <div class="small">${escH(salaryPlanText(p))}</div><div class="muted small">${[p.note, p.created_by ? "by " + p.created_by : ""].filter(Boolean).map(escH).join(" · ")}</div></div>
+              <button class="btn-ghost" data-del-plan="${escH(p.id)}" style="font-size:12px; padding:4px 8px; color:#A6432B;">Remove</button>
+            </div>`).join("")}` : ""}
+          ${data.months.length ? `<div class="section-label" style="margin-top:14px;">Monthly salary</div>${data.months.map((x) => {
+            const st = x.paid ? `<span style="color:var(--success);">Paid${x.payment_date ? " " + fmtDate(x.payment_date) : ""}</span>` : Number(x.paid_amount) > 0 ? `${inr(x.paid_amount)} of ${inr(x.amount)} paid` : x.month < ymNow ? `<span style="color:var(--danger);">Due</span>` : `<span class="muted">This month</span>`;
+            return `<div class="dash-list-item" style="display:flex; justify-content:space-between; gap:8px;"><span>${escH(monthName(x.month))}</span><span class="mono">${inr(x.amount)} · ${st}</span></div>`; }).join("")}
+            <button class="btn-ghost" id="salOpenPay" style="margin-top:8px;">Pay in Team Manager ›</button>` : ""}
+          <div class="section-label" style="margin-top:16px;">What they can see</div>
+          <p class="muted small" style="margin-top:-4px;">Their own events, travel and pay are always there. Switch on more when you're ready.</p>
+          <label class="check-row"><input type="checkbox" class="sal-access" data-key="allEvents" ${data.access.allEvents ? "checked" : ""} /> All our upcoming events (date, place, timings, who's performing)</label>
+          <label class="check-row"><input type="checkbox" class="sal-access" data-key="clientNames" ${data.access.clientNames ? "checked" : ""} /> Client names</label>
+          <div class="section-label" style="margin-top:16px;">Travel</div>
+          <label class="check-row"><input type="checkbox" id="salOwnRoom" ${data.ownRoom ? "checked" : ""} /> Book a separate room for ${escH(data.name.split(" ")[0])} (not double sharing)</label>
+          <p class="muted small" id="salMsg" style="margin-top:8px;"></p>
+        </div>
+        <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
+      </div></div>`;
+    const close = () => { root.innerHTML = ""; if (onChange) onChange(); };
+    root.querySelector("#closeModal").addEventListener("click", close);
+    root.querySelector("#cancelModal").addEventListener("click", close);
+    root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+    const msg = root.querySelector("#salMsg");
+    const syncModel = () => { root.querySelector("#salPerEventBox").style.visibility = root.querySelector('input[name="salModel"]:checked').value === "fixed_event" ? "visible" : "hidden"; };
+    root.querySelectorAll('input[name="salModel"]').forEach((r) => r.addEventListener("change", syncModel)); syncModel();
+    root.querySelector("#salSave").addEventListener("click", async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        await api(`/api/team/${member.id}/salary`, { method: "POST", body: JSON.stringify({ model: root.querySelector('input[name="salModel"]:checked').value, monthly: root.querySelector("#salMonthly").value, perEvent: root.querySelector("#salPerEvent").value, from: root.querySelector("#salFrom").value, note: root.querySelector("#salNote").value }) });
+        await load(); draw();
+      } catch (err) { alert(err.message); btn.disabled = false; }
+    });
+    root.querySelectorAll("[data-del-plan]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm("Remove this pay revision? Unpaid months go back to the pay before it.")) return;
+      try { await api(`/api/team/${member.id}/salary/${b.dataset.delPlan}`, { method: "DELETE" }); await load(); draw(); } catch (err) { alert(err.message); }
+    }));
+    root.querySelector("#salOpenPay")?.addEventListener("click", () => { root.innerHTML = ""; teamPayView.tab = "pay"; openTeamPayFor(member.id); });
+    const saveMember = async (body, what) => {
+      msg.textContent = "Saving…";
+      try { await api(`/api/team/${member.id}`, { method: "PATCH", body: JSON.stringify(body) }); msg.textContent = `${what} saved ✓`; const t = TEAM.find((x) => x.id === member.id); if (t) Object.assign(t, body.access ? { access: body.access } : {}, body.ownRoom !== undefined ? { own_room: body.ownRoom } : {}); }
+      catch (err) { msg.textContent = ""; alert(err.message); }
+    };
+    root.querySelectorAll(".sal-access").forEach((c) => c.addEventListener("change", () => {
+      data.access[c.dataset.key] = c.checked;
+      saveMember({ access: data.access }, "Access");
+    }));
+    root.querySelector("#salOwnRoom").addEventListener("change", (e) => { data.ownRoom = e.target.checked; saveMember({ ownRoom: e.target.checked }, "Room"); });
+  };
+  draw();
+}
+// Rooms for a group staying together: double sharing, except anyone who gets their own room.
+function roomsNeeded(ids) {
+  const list = [...new Set(ids || [])], own = list.filter((id) => (TEAM.find((m) => m.id === id) || {}).own_room).length;
+  return own + Math.ceil((list.length - own) / 2);
+}
+const ownRoomNames = (ids) => [...new Set(ids || [])].map((id) => TEAM.find((m) => m.id === id)).filter((m) => m && m.own_room).map((m) => m.name.split(" ")[0]);
+
 async function openFeeHistoryModal(member, onChange) {
   const root = document.getElementById("modalRoot");
   let data;
@@ -5417,7 +5516,7 @@ function openAddPersonModal(onCreated, defaults = {}) {
         <label>Name *</label><input id="apName" />
         <label>Instruments (tick all that apply)</label>${instrumentPickerHtml("apInstruments", "")}
         <div class="row-2">
-          <div><label>Type</label><select id="apKind"><option value="freelance" ${defaults.kind !== "core" ? "selected" : ""}>Freelance (called as needed)</option><option value="core" ${defaults.kind === "core" ? "selected" : ""}>Core (plays with you regularly)</option></select></div>
+          <div><label>Type</label><select id="apKind"><option value="freelance" ${defaults.kind !== "core" ? "selected" : ""}>Freelance (called as needed)</option><option value="core" ${defaults.kind === "core" ? "selected" : ""}>Core (plays with you regularly)</option><option value="social" ${defaults.kind === "social" ? "selected" : ""}>Social media team (monthly salary)</option></select></div>
           <div><label>Base city</label><input id="apCity" placeholder="e.g. Kolkata" /></div>
         </div>
         <div class="row-2">
@@ -5733,7 +5832,7 @@ function openEditMemberModal(member, linkedUser) {
           ${instrumentPickerHtml("emInstruments", member.instruments || member.specialty || member.role)}
           ${(() => { const cur = String(member.instruments || member.specialty || member.role || "").toLowerCase(); const r = String(member.role || ""); return r && !cur.includes(r.toLowerCase()) ? `<label>Title (optional, e.g. Manager)</label><input id="emRole" value="${r.replace(/"/g, "&quot;")}" />` : ""; })()}
           <div class="row-2">
-            <div><label>Type</label><select id="emKind"><option value="core" ${member.kind !== "freelance" ? "selected" : ""}>Core (plays with you regularly)</option><option value="freelance" ${member.kind === "freelance" ? "selected" : ""}>Freelance (called as needed)</option></select></div>
+            <div><label>Type</label><select id="emKind"><option value="core" ${!["freelance", "social"].includes(member.kind) ? "selected" : ""}>Core (plays with you regularly)</option><option value="freelance" ${member.kind === "freelance" ? "selected" : ""}>Freelance (called as needed)</option><option value="social" ${member.kind === "social" ? "selected" : ""}>Social media team (monthly salary)</option></select></div>
             <div><label>Base city</label><input id="emBaseCity" value="${member.base_city || ""}" placeholder="e.g. Siliguri" /></div>
           </div>
           ${CURRENT_USER?.accessLevel === "admin" ? `<label>Notes (private)</label><input id="emNotes" value="${String(member.notes || "").replace(/"/g, "&quot;")}" placeholder="Fee expectation, how you know them\u2026" />` : ""}
@@ -6897,7 +6996,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             if (teamListMemo.leadId !== leadId) teamListMemo = { leadId, open: false, search: "" };
             const startExpanded = assignedCount === 0 || !!autoCheckTeamId || teamListMemo.open;
             // Who is actually playing: anyone who declined is left out (they're still in the Team members list below).
-            const lineupTeam = TEAM.filter((m) => byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ id: m.id, name: m.name, role: m.role, phone: m.phone, status: byTeamId[m.id].status, token: byTeamId[m.id].confirm_token, note: byTeamId[m.id].note, guest: false }));
+            const contentTeam = TEAM.filter((m) => isSocial(m) && byTeamId[m.id] && byTeamId[m.id].status !== "declined");
+            const lineupTeam = TEAM.filter((m) => !isSocial(m) && byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ id: m.id, name: m.name, role: m.role, phone: m.phone, status: byTeamId[m.id].status, token: byTeamId[m.id].confirm_token, note: byTeamId[m.id].note, guest: false }));
             // A quick WhatsApp nudge for anyone who hasn't answered yet: their own accept/decline link, the place only (never the client).
             const remindUrl = (x) => {
               let d = String(x.phone || "").replace(/\D/g, "");
@@ -6916,6 +7016,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
               ${lineupAll.length === 0 ? `<div class="muted small">Nobody added yet.</div>` : lineupAll.map((x) => { const c = chip[x.status] || chip.pending; return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; padding:4px 0; border-top:1px solid #F1E9DA;">
                 <span><b>${String(x.name).replace(/</g, "&lt;")}</b>${x.role ? ` <span class="muted small">\u00b7 ${String(x.role).replace(/</g, "&lt;")}</span>` : ""}${x.guest ? ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Guest</span>` : ""}${x.note ? `<br><span class="small" style="color:#5E4E42;">📝 “${escH(x.note)}” <a href="#" class="lineup-note-chat" data-team-id="${escH(x.id)}" style="color:var(--peacock);">Reply</a></span>` : ""}</span>
                 <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">${x.status === "pending" && remindUrl(x) ? `<button type="button" class="btn-ghost lineup-remind" data-url="${escH(remindUrl(x))}" title="Send ${escH(String(x.name).split(" ")[0])} a WhatsApp reminder to accept" style="padding:2px 9px; font-size:12px; min-height:0;">🔔 Remind</button>` : ""}<span class="small" style="background:${c[0]}; color:${c[1]}; border-radius:10px; padding:1px 9px; white-space:nowrap;">${c[2]}</span></span></div>`; }).join("")}
+              ${contentTeam.length ? `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; padding:6px 0 0; margin-top:4px; border-top:1px dashed #E8D5BC;"><span>📸 <b>Social media:</b> ${contentTeam.map((m) => `${escH(m.name)}${byTeamId[m.id].status === "accepted" ? " ✓" : " <span class='muted small'>(awaiting)</span>"}`).join(", ")}</span></div>` : ""}
             </div>`;
             const travelCard = assignments.length || travelLegsAll.some((l) => l.lead_id === leadId) ? `
             <div class="card" style="margin:8px 0; padding:12px 14px;">
@@ -6954,11 +7055,15 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                   soundcheckClause: isManager && lead.soundcheck_time ? ` Sound check: ${lead.soundcheck_time}.` : "",
                   pcsClause: isManager && lead.pcs ? ` Band size for this event: ${lead.pcs} pcs.` : "",
                 }) + drumLineFor(m, lead) + (confirmLink ? `\n\nAccept or decline here: ${confirmLink}` : "");
+                const waMsgFinal = isSocial(m)
+                  ? `Hi ${m.name.split(" ")[0]}, you're coming with us for the ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${lead.city ? ` in ${lead.city}` : ""} to cover it for our social media.${lead.event_time ? ` Event time: ${lead.event_time}.` : ""}${confirmLink ? `\n\nPlease confirm here: ${confirmLink}` : ""}`
+                  : waMsg;
                 const clash = !a ? busyClash(travelCtx.busy, m.id, lead) : null;
                 const isLocalEvent = m.base_city && lead.city && m.base_city.trim().toLowerCase() === lead.city.trim().toLowerCase();
                 const rateOnDate = feeRateOn(m, lead.date); // the rate that applies on the event's date (revisions respected)
-                const shows = artistShows(lead.event_type), oneShow = isLocalEvent ? rateOnDate.local : rateOnDate.out;
-                const suggestedFee = oneShow ? Number(oneShow) * shows : oneShow;
+                const shows = artistShows(lead.event_type), salPlan = isSocial(m) ? salaryPlanOnClient(m, lead.date) : null;
+                const oneShow = isSocial(m) ? (salPlan && salPlan.model === "fixed_event" ? salPlan.per_event : null) : isLocalEvent ? rateOnDate.local : rateOnDate.out;
+                const suggestedFee = isSocial(m) ? oneShow : oneShow ? Number(oneShow) * shows : oneShow;
                 // The fee stays out of sight: it opens with ✏️ Fee, or by itself for someone just ticked.
                 const isFounder = ((teamPayData && teamPayData.founders) || []).includes(m.id);
                 const feeOpen = teamListMemo.leadId === leadId && teamListMemo.feeOpen === m.id;
@@ -6969,7 +7074,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                       <label class="tp-row-who">
                         <input type="checkbox" class="assign-team-checkbox" data-team-id="${m.id}" ${(a || m.id === autoCheckTeamId) ? "checked" : ""} />
                         <span class="tp-row-name">
-                          <b>${m.name}</b>${m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : ""}
+                          <b>${m.name}</b>${m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : isSocial(m) ? " " + SOCIAL_BADGE : ""}
                           <span class="muted">${m.instruments || m.role ? ` · ${m.instruments || m.role}` : ""}${m.base_city ? ` · 📍 ${m.base_city}` : ""}</span>
                           ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : ""}
                         </span>
@@ -6982,7 +7087,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                         </select>
                         ${waDigits ? (isManager
                           ? `<button class="btn-ghost tp-ic manager-wa-btn" data-team-id="${m.id}" title="WhatsApp ${m.name}">💬</button>`
-                          : `<a class="btn-ghost tp-ic" href="https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}" title="WhatsApp ${m.name}">💬</a>`) : ""}
+                          : `<a class="btn-ghost tp-ic" href="https://wa.me/${waDigits}?text=${encodeURIComponent(waMsgFinal)}" title="WhatsApp ${m.name}">💬</a>`) : ""}
                         <button class="btn-ghost tp-ic copy-confirm-link-btn" data-confirm-link="${confirmLink}" title="Copy ${m.name.split(" ")[0]}'s link">🔗</button>
                         ${isAdmin && !isFounder ? `<button class="btn-ghost tp-ic tp-fee-toggle" data-team-id="${m.id}" title="Fee for this event">✏️ Fee</button>` : ""}
                       </span>` : ""}
@@ -6991,7 +7096,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                     ${isAdmin && !isFounder ? `<div class="tp-fee-edit" data-team-id="${m.id}" ${a && feeOpen ? "" : "hidden"}>
                       <span class="small">Fee for this event ₹</span>
                       <input type="number" min="0" inputmode="numeric" class="member-fee-input" data-team-id="${m.id}" placeholder="Fee" value="${existingFee ? existingFee.amount : (suggestedFee || "")}" ${feeLocked ? "disabled" : ""} />
-                      ${feeLocked ? `<span class="muted small">Already paid — change it in Team Manager.</span>` : a ? `<button class="btn-primary tp-fee-save" data-team-id="${m.id}">Save</button>${!existingFee ? `<span class="muted small">Not set yet${suggestedFee ? ` · usual rate ${shows > 1 ? `${inr(oneShow)} × ${shows} shows (combo)` : inr(suggestedFee)}` : ""}</span>` : ""}` : ""}
+                      ${feeLocked ? `<span class="muted small">Already paid — change it in Team Manager.</span>` : a ? `<button class="btn-primary tp-fee-save" data-team-id="${m.id}">Save</button>${!existingFee ? `<span class="muted small">${isSocial(m) ? (salPlan && salPlan.model === "fixed_event" ? `Not set yet · per-event amount ${inr(salPlan.per_event)}` : "On a fixed salary — no fee needed") : `Not set yet${suggestedFee ? ` · usual rate ${shows > 1 ? `${inr(oneShow)} × ${shows} shows (combo)` : inr(suggestedFee)}` : ""}`}</span>` : ""}` : ""}
                     </div>` : ""}
                     ${!isAdmin && CURRENT_USER?.teamId === m.id && existingFee ? `<div class="muted small tp-row-extra">Your fee: ${inr(existingFee.amount)}${existingFee.paid ? " · Paid" : " · Pending"}</div>` : ""}
                     ${a && a.note ? `<div class="muted small tp-row-extra">📝 ${a.note}</div>` : ""}
@@ -8630,7 +8735,7 @@ async function openTravelPlanModal(leadId) {
         <div><label>Check-out</label><input type="date" id="stOut" value="${e(edit ? ymd(edit.arrival_at) : "")}" /></div>
       </div>
       <div class="row-2"><div><label>Status</label><select id="stStatus">${Object.entries(TRAVEL_STATUS_LABELS).map(([id, label]) => `<option value="${id}" ${(edit ? edit.status : "not_booked") === id ? "selected" : ""}>${label}</option>`).join("")}</select></div><div><label>Booking ref (optional)</label><input id="stRef" value="${e(edit ? edit.booking_ref : "")}" /></div></div>
-      <div class="row-2"><div><label>Rooms</label><input id="stRooms" type="number" min="1" inputmode="numeric" placeholder="${Math.ceil(((edit || last).members || []).length / 2) || ""} (double sharing)" value="${e(edit ? edit.rooms : "")}" /></div>
+      <div class="row-2"><div><label>Rooms</label><input id="stRooms" type="number" min="1" inputmode="numeric" placeholder="${roomsNeeded(((edit || last).members || []).map((x) => x.teamId)) || ""} (double sharing${ownRoomNames(((edit || last).members || []).map((x) => x.teamId)).length ? `, own room: ${ownRoomNames(((edit || last).members || []).map((x) => x.teamId)).join(", ")}` : ""})" value="${e(edit ? edit.rooms : "")}" /></div>
         <div><label>Meals at the hotel</label><div class="st-meals">${["breakfast", "lunch", "dinner"].map((m) => `<label class="check-row"><input type="checkbox" class="st-meal" value="${m}" ${edit && String(edit.meals || "").split(",").includes(m) ? "checked" : ""} /> ${m[0].toUpperCase() + m.slice(1)}</label>`).join("")}</div></div></div>
       <label>Note for the client (optional)</label><input id="stNote" maxlength="300" placeholder="e.g. Early check-in needed, rooms near each other" value="${e(edit ? edit.stay_note : "")}" />
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn-primary" id="stSave">${edit ? "Update stay" : "Save stay"}</button><button class="btn-ghost" id="nlCancel">Cancel</button></div>
@@ -10732,6 +10837,7 @@ function openTeamPayFor(artistId) {
 }
 
 function teamPayItemLabel(i) {
+  if (i.kind === "salary") return { title: `💼 Salary · ${new Date(String(i.notes || "") + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`, sub: "Monthly salary" };
   if (i.kind === "due") return { title: `Amount owed${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "bonus") return { title: `🎁 Bonus${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "reimbursement") return { title: `Reimbursement${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
@@ -16150,7 +16256,7 @@ const perfEventByLead = (leadId) => perfAllEvents().find((e) => e.leadId === lea
 const perfTime = (e) => [e.soundcheckTime ? `Sound check ${fmtTimeHM(e.soundcheckTime)}` : "", e.eventTime ? `Event ${fmtTimeHM(e.eventTime)}` : ""].filter(Boolean).join(" · ");
 const perfLegWhen = (l) => [l.departureAt ? fmtDate(l.departureAt) : "", l.departureTime ? fmtTimeHM(l.departureTime) : ""].filter(Boolean).join(" ");
 const perfMaps = (e) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([e.venue, e.city].filter(Boolean).join(", "))}`;
-const perfMoneyLabel = (i) => i.kind === "fee" ? `Fee${i.shows > 1 ? ` (${i.shows} shows)` : ""} · ${i.place || "event"}${i.date ? ` · ${fmtDate(i.date)}` : ""}`
+const perfMoneyLabel = (i) => i.kind === "salary" ? `💼 Salary · ${i.what || ""}` : i.kind === "fee" ? `Fee${i.shows > 1 ? ` (${i.shows} shows)` : ""} · ${i.place || "event"}${i.date ? ` · ${fmtDate(i.date)}` : ""}`
   : i.kind === "due" ? `Amount owed${i.what ? ` · ${i.what}` : ""}${i.place ? ` · ${i.place}` : ""}`
   : i.kind === "bonus" ? `🎁 Bonus${i.place ? ` · ${i.place}` : ""}${i.what ? ` · ${i.what}` : ""}`
   : `Reimbursement${i.what ? ` · ${i.what}` : ""}${i.place ? ` · ${i.place}` : ""}`;
@@ -16236,7 +16342,7 @@ function perfEventRow(e) {
   const d = new Date(e.date + "T00:00:00");
   return `<button type="button" class="perf-row" data-open-event="${perfEsc(e.leadId)}">
     <span class="perf-date"><b>${d.getDate()}</b><span>${d.toLocaleDateString("en-IN", { month: "short" })}</span></span>
-    <span class="perf-row-main"><b>${perfEsc(e.place)}</b><span class="muted small">${perfEsc(e.experience)}${perfTime(e) ? ` · ${perfEsc(perfTime(e))}` : ""}${e.tentative ? " · tentative" : ""}</span></span>
+    <span class="perf-row-main"><b>${perfEsc(e.place)}${e.clientName ? ` · ${perfEsc(e.clientName)}` : ""}</b><span class="muted small">${perfEsc(e.experience)}${perfTime(e) ? ` · ${perfEsc(perfTime(e))}` : ""}${e.tentative ? " · tentative" : ""}</span></span>
     <span class="perf-pill" style="color:${color};">${label}</span>
   </button>`;
 }
@@ -16292,7 +16398,8 @@ function renderPerformerTabBar() {
     { id: "money", label: "Money" },
   ] : [
     { id: "home", label: "Home" },
-    { id: "events", label: "Events", badge: pending },
+    { id: "events", label: portal.kind === "social" ? "My events" : "Events", badge: pending },
+    ...(portal.schedule ? [{ id: "schedule", label: "All events" }] : []),
     { id: "money", label: "Money" },
     { id: "messages", label: "Messages", badge: notifications.length + announcements.length },
     ...(tasks.length ? [{ id: "tasks", label: "Tasks", badge: tasks.filter((t) => !t.done).length }] : []),
@@ -16421,6 +16528,25 @@ function renderPerformerTabContent() {
     return;
   }
 
+  // Everything coming up for the band (when allowed): plan content and travel around it.
+  if (performerTab === "schedule" && portal.schedule) {
+    const mine = new Set((portal.upcoming || []).map((e) => e.leadId));
+    const byMonth = {};
+    portal.schedule.forEach((e) => (byMonth[String(e.date).slice(0, 7)] ||= []).push(e));
+    body.innerHTML = `<p class="muted small" style="margin-top:0;">Every confirmed event coming up. The ones you're going to are marked.</p>` + (portal.schedule.length ? Object.entries(byMonth).map(([ym, list]) => `
+      <div class="section-label" style="margin-top:14px;">${new Date(ym + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })} · ${list.length} event${list.length === 1 ? "" : "s"}</div>
+      ${list.map((e) => `<div class="card sched-row${mine.has(e.leadId) ? " sched-mine" : ""}">
+        <div class="sched-date"><b>${new Date(e.date + "T00:00:00").getDate()}</b><span>${new Date(e.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" })}</span></div>
+        <div class="sched-main"><b>${perfEsc(e.place)}${e.clientName ? ` · ${perfEsc(e.clientName)}` : ""}</b>
+          <div class="muted small">${perfEsc(packageName(e.eventType))}${e.eventTime ? ` · ${perfEsc(fmtTimeHM(e.eventTime))}` : ""}${e.soundcheckTime ? ` · soundcheck ${perfEsc(fmtTimeHM(e.soundcheckTime))}` : ""}</div>
+          ${e.lineup.length ? `<div class="small" style="margin-top:3px;">🎤 ${e.lineup.map(perfEsc).join(", ")}</div>` : ""}
+          ${e.content.length ? `<div class="small">📸 ${e.content.map(perfEsc).join(", ")}</div>` : ""}
+        </div>
+        ${mine.has(e.leadId) ? `<span class="sched-tag">You're going</span>` : ""}
+      </div>`).join("")}`).join("") : `<p class="muted small">No confirmed events coming up.</p>`);
+    return;
+  }
+
   if (performerTab === "money") {
     const owed = money.items.filter((i) => i.due && i.left > 0);
     const later = money.items.filter((i) => !i.due && i.left > 0);
@@ -16439,7 +16565,7 @@ function renderPerformerTabContent() {
       </div>
       <div class="section-label">Owed to you now</div>
       <div class="card" style="margin-bottom:14px;">${owed.length ? owed.map(line).join("") : `<p class="muted small" style="margin:0;">Nothing owed right now. 🎉</p>`}</div>
-      ${later.length ? `<div class="section-label">Coming up — after the events</div><div class="card" style="margin-bottom:14px;">${later.map(line).join("")}</div>` : ""}
+      ${later.length ? `<div class="section-label">${later.some((i) => i.kind === "salary") ? "Coming up" : "Coming up — after the events"}</div><div class="card" style="margin-bottom:14px;">${later.map(line).join("")}</div>` : ""}
       ${money.ledger ? `<button class="btn-ghost" id="perfLedger" style="margin:0 0 14px;">📒 Ledger — opening and closing balance</button>` : ""}
       <div class="section-label">Payments you've received</div>
       <div class="card">${money.history.length ? money.history.map((h) => `
