@@ -5164,20 +5164,20 @@ async function openSalaryModal(member, onChange) {
             <div id="salPerEventBox"><label>Per event (₹)</label><input id="salPerEvent" type="number" min="0" inputmode="numeric" value="${cur && cur.per_event ? cur.per_event : ""}" placeholder="e.g. 1500" /></div>
           </div>
           <div class="row-2">
-            <div><label>Applies from</label><input id="salFrom" type="month" value="${ymNow}" /></div>
+            <div><label>${data.plans.length ? "Applies from" : "Joining date"}</label><input id="salFrom" type="date" value="${data.plans.length ? data.today : (data.plans[0] || {}).effective_from || data.today}" /></div>
             <div><label>Note (optional)</label><input id="salNote" maxlength="200" placeholder="e.g. Joining salary" /></div>
           </div>
           <button class="btn-primary full" id="salSave" style="margin-top:10px;">Save pay</button>
-          <p class="muted small" style="margin-top:6px;">Months from then on take this pay (unpaid months only; paid months stay as they are).</p>
+          <p class="muted small" style="margin-top:6px;">This pay applies from that date. A part month is paid for its days only. Paid months stay as they are.</p>
           ${data.plans.length ? `<div class="section-label" style="margin-top:14px;">Pay history</div>${data.plans.map((p) => `
             <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <div><b>From ${escH(monthName(p.effective_from.slice(0, 7)))}</b>${p.effective_from > data.today ? ` <span class="tag" style="color:#B6752C;">upcoming</span>` : ""}
+              <div><b>From ${p.effective_from.endsWith("-01") ? escH(monthName(p.effective_from.slice(0, 7))) : fmtDate(p.effective_from)}</b>${p === data.plans[data.plans.length - 1] ? ` <span class="muted small">· joined</span>` : ""}${p.effective_from > data.today ? ` <span class="tag" style="color:#B6752C;">upcoming</span>` : ""}
                 <div class="small">${escH(salaryPlanText(p))}</div><div class="muted small">${[p.note, p.created_by ? "by " + p.created_by : ""].filter(Boolean).map(escH).join(" · ")}</div></div>
               <button class="btn-ghost" data-del-plan="${escH(p.id)}" style="font-size:12px; padding:4px 8px; color:#A6432B;">Remove</button>
             </div>`).join("")}` : ""}
           ${data.months.length ? `<div class="section-label" style="margin-top:14px;">Monthly salary</div>${data.months.map((x) => {
             const st = x.paid ? `<span style="color:var(--success);">Paid${x.payment_date ? " " + fmtDate(x.payment_date) : ""}</span>` : Number(x.paid_amount) > 0 ? `${inr(x.paid_amount)} of ${inr(x.amount)} paid` : x.month < ymNow ? `<span style="color:var(--danger);">Due</span>` : `<span class="muted">This month</span>`;
-            return `<div class="dash-list-item" style="display:flex; justify-content:space-between; gap:8px;"><span>${escH(monthName(x.month))}</span><span class="mono">${inr(x.amount)} · ${st}</span></div>`; }).join("")}
+            return `<div class="dash-list-item" style="display:flex; justify-content:space-between; gap:8px;"><span>${escH(monthName(x.month))}${(/\(([^)]*days)\)/.exec(x.head || "") || [])[1] ? ` <span class="muted small">(${escH(/\(([^)]*days)\)/.exec(x.head)[1])})</span>` : ""}</span><span class="mono">${inr(x.amount)} · ${st}</span></div>`; }).join("")}
             <button class="btn-ghost" id="salOpenPay" style="margin-top:8px;">Pay in Team Manager ›</button>` : ""}
           <div class="section-label" style="margin-top:16px;">What they can see</div>
           <p class="muted small" style="margin-top:-4px;">Their own events, travel and pay are always there. Switch on more when you're ready.</p>
@@ -5535,7 +5535,8 @@ function openAddPersonModal(onCreated, defaults = {}) {
             <div><label>Monthly salary (₹)</label><input id="apSalMonthly" type="number" min="0" inputmode="numeric" placeholder="e.g. 20000" /></div>
             <div id="apSalPerEventBox" style="visibility:hidden;"><label>Per event (₹)</label><input id="apSalPerEvent" type="number" min="0" inputmode="numeric" placeholder="e.g. 1500" /></div>
           </div>
-          <label>Starts from</label><input id="apSalFrom" type="month" value="${todayYmd().slice(0, 7)}" />
+          <label>Joining date</label><input id="apSalFrom" type="date" value="${todayYmd()}" />
+          <p class="muted small" style="margin:4px 0 0;">The first month is paid for the days from this date (e.g. joining on 11 Nov pays 20 of 30 days).</p>
           <p class="muted small" style="margin:6px 0 0;">You can change it later under 💼 Salary & access on their card.</p>
         </div>` : ""}
         ${isAdmin ? `<label style="margin-top:8px;">Notes (private)</label><input id="apNotes" placeholder="How you know them, availability\u2026" />` : ""}
@@ -10899,7 +10900,7 @@ function openTeamPayFor(artistId) {
 }
 
 function teamPayItemLabel(i) {
-  if (i.kind === "salary") return { title: `💼 Salary · ${new Date(String(i.notes || "") + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`, sub: "Monthly salary" };
+  if (i.kind === "salary") return { title: `💼 Salary · ${new Date(String(i.notes || "") + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`, sub: i.salaryPart ? `Monthly salary · ${i.salaryPart}` : "Monthly salary" };
   if (i.kind === "due") return { title: `Amount owed${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "bonus") return { title: `🎁 Bonus${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "reimbursement") return { title: `Reimbursement${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
@@ -16510,6 +16511,15 @@ function renderPerformerTabContent() {
             <div class="perf-need-btns"><button class="btn-ghost" data-open-event="${perfEsc(e.leadId)}">See it</button></div>
           </div>`).join("")}
         </div>` : ""}
+      ${(() => {
+        const recentN = (notifications || []).filter((n) => n.created_at >= new Date(Date.now() - 30 * 86400000).toISOString());
+        const tidyN = (m) => String(m || "").replace(/(\d{4}-\d{2}-\d{2})/g, (d) => fmtDate(d)).replace(/\s*— check My Events\.?/i, ".");
+        return `<div style="display:flex; justify-content:space-between; align-items:center;"><div class="section-label">🔔 Updates${recentN.length ? ` (${recentN.length})` : ""}</div>${(notifications || []).length ? `<button class="link small" id="perfAllUpdates">See all ›</button>` : ""}</div>
+        <div class="card perf-updates" style="margin-bottom:16px;">
+          ${recentN.slice(0, 4).map((n) => `<div class="dash-list-item"><div>${perfEsc(tidyN(n.message))}</div><div class="muted small">${fmtDateTime(n.created_at)}</div></div>`).join("") || `<p class="muted small" style="margin:0;">No new updates. New events, changes and messages from the team show here.</p>`}
+          ${recentN.length > 4 ? `<button class="link small" id="perfMoreUpdates" style="margin-top:6px;">+ ${recentN.length - 4} more</button>` : ""}
+        </div>`;
+      })()}
       ${next ? `
         <div class="section-label">Next up</div>
         <button type="button" class="card perf-next" data-open-event="${perfEsc(next.leadId)}">
@@ -16576,6 +16586,7 @@ function renderPerformerTabContent() {
     if (!performerEmbedded) wirePushNotifBanner(body.querySelector("#pushNotifBanner"));
     body.querySelectorAll("[data-home-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.homeCheckin, null, () => reloadPerformer())));
     body.querySelectorAll("[data-rate-open]").forEach((b) => b.addEventListener("click", () => openPerformerRatingModal(toRate[Number(b.dataset.rateOpen)])));
+    ["#perfAllUpdates", "#perfMoreUpdates"].forEach((sel) => body.querySelector(sel)?.addEventListener("click", () => { performerTab = "messages"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
     wireRows();
     return;
   }
