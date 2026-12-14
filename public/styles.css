@@ -855,7 +855,11 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tc-send:disabled { opacity:.5; cursor:default; }
 .tc-hint { padding:0 16px 8px; background:#fff; font-size:11.5px; }
 @media (max-width: 860px) {
-  .tc-wrap { grid-template-columns:1fr; height:calc(100vh - 170px); min-height:420px; }
+  /* minmax(0,1fr): long previews must not push the column wider than the phone */
+  .tc-wrap { grid-template-columns:minmax(0, 1fr); height:calc(100vh - 170px); min-height:420px; width:100%; max-width:100%; box-sizing:border-box; }
+  .tc-wrap .tc-side, .tc-wrap .tc-main { min-width:0; }
+  /* the floating calendar button would sit on top of the reply box */
+  body:has(.tc-wrap.tc-open) .float-cal-launcher { display:none; }
   .tc-wrap .tc-main { display:none; }
   .tc-wrap.tc-open .tc-side { display:none; }
   .tc-wrap.tc-open .tc-main { display:flex; }
