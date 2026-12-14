@@ -6341,6 +6341,7 @@ async function openLeadPaymentsModal(leadId) {
               ${owed ? `<div class="small" style="margin-top:2px;">💸 ${owed}</div>` : ""}
             </div>
             <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+              ${p.status === "due" && !p.shared_cost_id ? `<button class="btn-ghost re-toexp" data-id="${p.id}" style="font-size:12px; padding:3px 9px;" title="We can't ask the client for this — take it off their balance and count it as our cost on this event">→ Our expense</button>` : ""}
               ${p.food ? "" : `<button class="btn-ghost re-edit" data-id="${p.id}" style="font-size:12px; padding:3px 9px;">Edit</button>`}
               <button class="icon-btn" data-delete-payment="${p.id}" title="Remove">${ICON_X}</button>
             </span>
@@ -6501,6 +6502,19 @@ async function openLeadPaymentsModal(leadId) {
       });
     }
     body.querySelectorAll(".re-edit").forEach((b) => b.addEventListener("click", () => { editingReimbId = b.dataset.id; draw(payments, expenses); }));
+    body.querySelectorAll(".re-toexp").forEach((b) => b.addEventListener("click", async () => {
+      const p = payments.find((x) => x.id === b.dataset.id);
+      if (!confirm(`Don't bill ${inr(p.amount)} (${p.notes || "reimbursement"}) to the client?\n\nIt comes off the client's balance and is added to this event's expenses, so it lowers the profit.`)) return;
+      b.disabled = true;
+      try {
+        await api(`/api/payments/${p.id}/to-expense`, { method: "POST" });
+        await refreshLeads();
+        const [fp, fe] = await Promise.all([api(`/api/leads/${leadId}/payments`), api(`/api/expenses?leadId=${leadId}`)]);
+        tFood = await api(`/api/leads/${leadId}/travel-food`).catch(() => null);
+        draw(fp, fe);
+      }
+      catch (err) { alert(err.message); b.disabled = false; }
+    }));
     body.querySelector(".re-cancel")?.addEventListener("click", () => { editingReimbId = null; draw(payments, expenses); });
     body.querySelector(".re-save")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget, row = btn.closest(".dash-list-item");

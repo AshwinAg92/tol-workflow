@@ -5261,6 +5261,27 @@ app.patch("/api/payments/:id", requireAuth, requireSection("accounts"), requireA
   res.json((await pool.query("SELECT * FROM payments WHERE id = $1", [req.params.id])).rows[0]);
 });
 
+// A reimbursement we can't ask the client for: it comes off their balance and becomes our own cost on the event.
+// Already an expense (an artist's claim, a billed cost)? It just stops being billed. Otherwise a paid expense is added.
+app.post("/api/payments/:id/to-expense", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  const p = (await pool.query("SELECT * FROM payments WHERE id = $1 AND type = 'client_reimbursement'", [req.params.id])).rows[0];
+  if (!p) return res.status(404).json({ error: "Reimbursement not found" });
+  if (p.status !== "due") return res.status(400).json({ error: "The client has already paid this one back." });
+  if (p.shared_cost_id) return res.status(400).json({ error: "This is a share of a shared journey — change who pays in the shared travel cost." });
+  const lead = (await pool.query("SELECT id, name FROM leads WHERE id = $1", [p.lead_id])).rows[0];
+  const what = String(p.notes || "Reimbursement").trim();
+  const linked = p.expense_id ? (await pool.query("SELECT id FROM expenses WHERE id = $1", [p.expense_id])).rows[0] : null;
+  if (!linked) {
+    const now = new Date().toISOString();
+    await pool.query(`INSERT INTO expenses (id, lead_id, head, amount, paid, paid_amount, notes, created_at, payment_date, category, exp_type)
+      VALUES ($1, $2, $3, $4, 1, $4, $5, $6, $7, 'expense', $8)`,
+      [uuid(), p.lead_id, what.slice(0, 200), Number(p.amount), "Couldn't be billed to the client", now, p.payment_date || todayIST(), guessExpType(what)]);
+  }
+  await pool.query("DELETE FROM payments WHERE id = $1", [p.id]);
+  logActivity(req, `Reimbursement moved to event expenses for ${lead ? lead.name : "an event"}: ₹${Number(p.amount).toLocaleString("en-IN")} — ${what} (not billed to the client)`, p.lead_id);
+  res.json({ ok: true });
+});
+
 app.delete("/api/payments/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   // A reimbursement an artist paid: removing it also removes what we owe them — unless we've already paid them
   // something for it, in which case that has to be undone in Team Manager first.
