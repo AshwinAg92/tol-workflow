@@ -17540,9 +17540,9 @@ function wirePerfUnavail(scope, after) {
 }
 function openUnavailModal() {
   const root = document.getElementById("modalRoot");
-  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal" style="width:520px; max-width:96vw;">
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:520px; max-width:96vw;">
     <div class="modal-head"><h3>🗓 Days I'm not available</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-    <div id="unBox">${perfUnavailHtml()}</div></div></div>`;
+    <div id="unBox" class="modal-body" style="padding:12px 18px 18px;">${perfUnavailHtml()}</div></div></div>`;
   const close = () => { root.innerHTML = ""; };
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
