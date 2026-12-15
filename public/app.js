@@ -18137,7 +18137,7 @@ function perfCheckinUpload(legId, url, onDone) {
 // The social media person's events (not declined) and those whose checklist is still open.
 let perfCnMonth = todayYmd().slice(0, 7);
 const perfContentEvents = (portal) => [...(portal.upcoming || []), ...(portal.past || []), ...(portal.contentOthers || [])].filter((e) => e.content && e.status !== "declined");
-const perfContentToDo = (portal) => perfContentEvents(portal).filter((e) => e.date <= todayYmd() && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+const perfContentToDo = (portal) => perfContentEvents(portal).filter((e) => e.date <= todayYmd() && e.date >= (portal.contentStart || "") && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
 async function perfContentTick(e, key, done, btn) {
   const step = e.content.steps.find((s) => s.key === key), link = cnAskLink(step, done);
   if (link === undefined) return false;

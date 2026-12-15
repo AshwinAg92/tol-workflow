@@ -343,7 +343,7 @@
     // The social media person's events, and the ones whose checklist is still open.
     let cnMonth = cnIstDay(Date.now()).slice(0, 7);
     const cnEvents = () => [...data.upcoming, ...data.past, ...(data.contentOthers || [])].filter((e) => e.content && e.status !== "declined");
-    const cnToDo = () => cnEvents().filter((e) => e.date <= cnIstDay(Date.now()) && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const cnToDo = () => cnEvents().filter((e) => e.date <= cnIstDay(Date.now()) && e.date >= (data.contentStart || "") && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
     const cnAttr = (e) => (st) => `data-cn="${esc(e.leadId)}" data-cn-step="${st.key}" data-done="${st.done ? 0 : 1}"`;
     function cnSection(e) {
       if (data.kind !== "social" || !e.content || e.status === "declined") return "";

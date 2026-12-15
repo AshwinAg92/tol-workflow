@@ -6109,7 +6109,9 @@ app.post("/api/leads/:id/content/step", requireAuth, async (req, res) => {
 async function contentFollowers() { return (await pool.query("SELECT id, name, kind, access FROM team WHERE kind = 'social'")).rows.filter((m) => accessOf(m).allEvents); }
 // They're expected to cover every event from this many days back (older events don't flood the list).
 const CONTENT_ALL_DAYS = 30;
-const contentAllFrom = () => new Date(Date.now() + 19800000 - CONTENT_ALL_DAYS * 86400000).toISOString().slice(0, 10);
+// Content tracking starts with events on or after this date — earlier events are never asked for.
+const CONTENT_START = "2026-12-15";
+const contentAllFrom = () => { const d = new Date(Date.now() + 19800000 - CONTENT_ALL_DAYS * 86400000).toISOString().slice(0, 10); return d > CONTENT_START ? d : CONTENT_START; };
 async function openContent() {
   const today = todayIST(), from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
   const followers = await contentFollowers();
@@ -6117,7 +6119,7 @@ async function openContent() {
       (SELECT string_agg(t.name, ', ' ORDER BY t.name) FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = l.id AND t.kind = 'social' AND ea.status <> 'declined') AS who
     FROM leads l WHERE l.stage IN ('Confirmed', 'Completed') AND l.date < $1 AND l.date >= $2 ORDER BY l.date ASC`, [today, from])).rows;
   const allFrom = contentAllFrom();
-  const rows = all.filter((r) => r.who || (followers.length && r.date >= allFrom)).map((r) => ({ ...r, who: r.who || followers.map((m) => m.name).join(", ") }));
+  const rows = all.filter((r) => r.date >= CONTENT_START && (r.who || (followers.length && r.date >= allFrom))).map((r) => ({ ...r, who: r.who || followers.map((m) => m.name).join(", ") }));
   const content = await contentRows(rows.map((r) => r.id));
   return rows.map((r) => ({ leadId: r.id, name: r.name, date: r.date, place: placeOf(r), who: r.who, ...contentView(content[r.id]) })).filter((r) => r.open > 0);
 }
@@ -6197,7 +6199,7 @@ async function contentOthersFor(m, mineIds) {
   const rows = (await pool.query(`SELECT l.id AS lid, l.date, l.venue, l.city, l.event_type, ec.* FROM leads l LEFT JOIN event_content ec ON ec.lead_id = l.id
     WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 ORDER BY l.date ASC`, [from])).rows;
   return rows.filter((r) => !mineIds.has(r.lid)).map((r) => ({ leadId: r.lid, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r.lead_id ? r : null) }))
-    .filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.steps.some((s) => s.done));
+    .filter((e) => e.date >= CONTENT_START).filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.steps.some((s) => s.done));
 }
 // Reminders to the content person while an event's checklist is open: the day after, then days 3, 7, 14, 21 and 30.
 const CONTENT_REMIND_DAYS = [1, 3, 7, 14, 21, 30];
@@ -6230,6 +6232,7 @@ async function sendContentReminders() {
     }
     const content = await contentRows([...new Set(rows.map((r) => r.lead_id))]);
     for (const r of rows) {
+      if (r.date < CONTENT_START) continue;
       const day = Math.round((new Date(today + "T00:00:00Z") - new Date(r.date + "T00:00:00Z")) / 86400000);
       if (!CONTENT_REMIND_DAYS.includes(day)) continue;
       const v = contentView(content[r.lead_id]);
@@ -8146,6 +8149,7 @@ app.get("/api/public/me/:token", async (req, res) => {
   if (!p) return res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." });
   const out = await buildArtistPortal(p);
   if (p.member.kind === "social") {
+    out.contentStart = CONTENT_START;
     const m = (await pool.query("SELECT id, name, kind, access FROM team WHERE id = $1", [p.member.id])).rows[0];
     out.contentOthers = await contentOthersFor(m, new Set([...(out.upcoming || []), ...(out.past || [])].map((e) => e.leadId)));
     // Every confirmed event coming up (place only), so they can plan content for any of them.
@@ -8172,6 +8176,7 @@ app.get("/api/my/portal", requireAuth, async (req, res) => {
   }
   if (access.allEvents) portal.schedule = await teamSchedule(access.clientNames);
   if (m.kind === "social") {
+    portal.contentStart = CONTENT_START;
     portal.contentOthers = await contentOthersFor(m, new Set([...(portal.upcoming || []), ...(portal.past || [])].map((e) => e.leadId)));
     if (portal.schedule) { const cr = await contentRows(portal.schedule.map((e) => e.leadId)); for (const e of portal.schedule) { const v = contentView(cr[e.leadId]); e.cn = { plan: !!(v.brief || v.shots.length), people: v.contacts.length }; } }
   }
