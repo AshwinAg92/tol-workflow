@@ -298,10 +298,23 @@ function travelBookingFieldsHtml(p, leg) {
     <div class="row-2" style="margin-top:8px;">
       <div><label>Class</label><input id="${p}Class" list="${p}ClassList" value="${(leg?.travel_class || "").replace(/"/g, "&quot;")}" placeholder="e.g. 3A, Economy" /><datalist id="${p}ClassList">${sugg.map((x) => `<option value="${x}">`).join("")}</datalist></div>
       <div><label>Food</label><select id="${p}Food"><option value="">Not specified</option><option value="included" ${leg?.food_included === "included" ? "selected" : ""}>Food included</option><option value="not_included" ${leg?.food_included === "not_included" ? "selected" : ""}>Food not included</option></select></div>
-    </div>`;
+    </div>
+    ${(() => { const r = leg?.return_ticket || {}; const q = (v) => escH(v || ""); return `<div id="${p}RetBox" style="display:${leg?.arrival_at ? "block" : "none"}; margin-top:10px; padding:8px 10px; background:#F3EEF8; border-radius:8px;">
+      <div style="font-weight:600; font-size:13px; margin-bottom:4px;">↩ Return journey</div>
+      <label style="margin-top:0;">Which train / flight for the return? <span class="muted small">(optional)</span></label>
+      <input id="${p}RetService" value="${q(r.service)}" placeholder="e.g. 12346 Kanchankanya Exp, or IndiGo 6E-456" />
+      <div class="row-2" style="margin-top:6px;">
+        <div><label>Return departure time</label><input id="${p}RetDep" type="time" value="${q(r.dep)}" /></div>
+        <div><label>Return arrival time</label><input id="${p}RetArr" type="time" value="${q(r.arr)}" /></div>
+      </div>
+      <label style="margin-top:6px;">Return class <span class="muted small">(if different)</span></label>
+      <input id="${p}RetClass" list="${p}ClassList" value="${q(r.cls)}" placeholder="e.g. 3A, Economy" />
+    </div>`; })()}`;
 }
 // Keep the class suggestions in step with the chosen mode.
 function wireTravelClassSuggestions(root, p) {
+  // The return-journey box shows once the entry has a Return date.
+  { const ra = root.querySelector(`#${p}Arrival`), rb = root.querySelector(`#${p}RetBox`); if (ra && rb) { const f = () => { rb.style.display = ra.value ? "block" : "none"; }; ra.addEventListener("input", f); ra.addEventListener("change", f); f(); } }
   // Cancellation terms only matter for tickets we book; the "until" box only when it can be cancelled.
   const bb = root.querySelector(`#${p}BookedBy`), cbox = root.querySelector(`#${p}CancelBox`);
   if (bb && cbox) bb.addEventListener("change", () => { cbox.style.display = bb.value === "tol" ? "block" : "none"; });
@@ -342,6 +355,7 @@ const readTravelBookingFields = (root, p) => ({
   foodIncluded: root.querySelector(`#${p}Food`)?.value || null,
   departureTime: root.querySelector(`#${p}DepTime`)?.value || null,
   arrivalTime: root.querySelector(`#${p}ArrTime`)?.value || null,
+  ...(root.querySelector(`#${p}RetService`) ? { returnTicket: { service: root.querySelector(`#${p}RetService`).value.trim(), cls: root.querySelector(`#${p}RetClass`).value.trim(), dep: root.querySelector(`#${p}RetDep`).value, arr: root.querySelector(`#${p}RetArr`).value } } : {}),
 });
 // "Departs 8 Jan 2027 at 7:40 AM · Arrives at 11:15 AM · Returns 12 Jan 2027" — every part optional.
 const legWhenText = (leg) => leg.mode === "stay"
@@ -8552,7 +8566,8 @@ async function openTravelShareModal(leadId) {
         ...(!l.bookedElsewhere && l.food_included ? [`   Food: ${l.food_included === "included" ? "included" : "not included"}`] : []),
         ...(l.departure_at || l.departure_time ? [`   Departure: ${[l.departure_at ? wall(l.departure_at) : "", l.departure_time ? fmtTimeHM(l.departure_time) : ""].filter(Boolean).join(", ")}`] : []),
         ...(l.arrival_time ? [`   Arrival: ${fmtTimeHM(l.arrival_time)}`] : []),
-        ...(l.arrival_at ? [`   Return: ${wall(l.arrival_at)}`] : []),
+        ...(l.arrival_at ? [`   Return: ${[wall(l.arrival_at), l.return_ticket && l.return_ticket.dep ? fmtTimeHM(l.return_ticket.dep) : ""].filter(Boolean).join(", ")}${l.return_ticket && l.return_ticket.arr ? ` (arrives ${fmtTimeHM(l.return_ticket.arr)})` : ""}`] : []),
+        ...(l.arrival_at && !l.bookedElsewhere && l.return_ticket && (l.return_ticket.service || l.return_ticket.cls) ? [`   Please book for the return: ${[l.return_ticket.service, l.return_ticket.cls ? "Class " + l.return_ticket.cls : ""].filter(Boolean).join(" · ")}`] : []),
         `   Travelling: ${l.who.join(", ")}`,
       ]),
       "",
@@ -9251,7 +9266,7 @@ async function openTravelPlanModal(leadId) {
         ${leg.booked_by === "tol" ? `<div class="small" style="margin-top:4px;">🧾 Booked by Team TOL</div>` : leg.booked_by === "other" ? `<div class="small" style="margin-top:4px;">🧾 Booked by someone else</div>` : leg.booked_by === "artist" ? `<div class="small" style="margin-top:4px;">🧾 The artist arranges it</div>` : ""}
         ${leg.booked_by === "tol" && cancelText(leg) ? `<div class="small" style="margin-top:2px; color:${leg.cancel_policy === "none" ? "#A6432B" : "#1C7A80"};">🎫 ${escH(cancelText(leg))}</div>` : ""}
         ${leg.mode !== "stay" && lead.drums === "v_drums" && (leg.members || []).some((m) => isDrummer(TEAM.find((t) => t.id === m.teamId))) ? `<div class="small" style="margin-top:2px;">🥁 Drummer carries V-drums — allow for extra baggage</div>` : ""}
-        ${leg.mode !== "stay" && (leg.preferred_service || leg.travel_class || leg.food_included) ? `<div class="small" style="margin-top:4px;">🎟 ${[leg.preferred_service ? escH(leg.preferred_service) : "", leg.travel_class ? "Class " + escH(leg.travel_class) : "", leg.food_included ? "Food " + FOOD_LABELS[leg.food_included].toLowerCase() : ""].filter(Boolean).join(" · ")}</div>` : ""}
+        ${leg.mode !== "stay" && (leg.preferred_service || leg.travel_class || leg.food_included) ? `<div class="small" style="margin-top:4px;">🎟 ${[leg.preferred_service ? escH(leg.preferred_service) : "", leg.travel_class ? "Class " + escH(leg.travel_class) : "", leg.food_included ? "Food " + FOOD_LABELS[leg.food_included].toLowerCase() : ""].filter(Boolean).join(" · ")}</div>` : ""}${leg.mode !== "stay" && leg.arrival_at && leg.return_ticket ? `<div class="small" style="margin-top:2px;">↩ Return ${[leg.return_ticket.service ? escH(leg.return_ticket.service) : "", leg.return_ticket.dep ? fmtTimeHM(leg.return_ticket.dep) : "", leg.return_ticket.arr ? "arr " + fmtTimeHM(leg.return_ticket.arr) : "", leg.return_ticket.cls ? "Class " + escH(leg.return_ticket.cls) : ""].filter(Boolean).join(" · ")}</div>` : ""}
         ${leg.notes ? `<div class="muted small" style="margin-top:2px;">📝 ${leg.notes}</div>` : ""}
         ${leg.manager_notes ? `<div class="muted small" style="margin-top:2px;">🗒 Manager: ${leg.manager_notes}</div>` : ""}
         ${fareShareHtml(leg)}
@@ -18274,7 +18289,7 @@ function openPerformerEvent(leadId) {
           <div class="card perf-detail">
             ${e.travel.length ? e.travel.map((l) => `<div class="perf-leg">
               <b>${perfEsc(TRAVEL_MODE_LABELS[l.mode] || "Travel")}${l.from || l.to ? ` · ${perfEsc(l.from || "?")} → ${perfEsc(l.to || "?")}` : ""}</b>
-              <div class="muted small">${[perfLegWhen(l), l.arrivalTime ? `arrives ${fmtTimeHM(l.arrivalTime)}` : "", l.service ? perfEsc(l.service) : "", l.travelClass ? perfEsc(l.travelClass) : "", l.ref ? `Ref ${perfEsc(l.ref)}` : "", TRAVEL_STATUS_LABELS[l.status] || ""].filter(Boolean).join(" · ")}</div>
+              <div class="muted small">${[perfLegWhen(l), l.arrivalTime ? `arrives ${fmtTimeHM(l.arrivalTime)}` : "", l.service ? perfEsc(l.service) : "", l.travelClass ? perfEsc(l.travelClass) : "", l.ref ? `Ref ${perfEsc(l.ref)}` : "", TRAVEL_STATUS_LABELS[l.status] || ""].filter(Boolean).join(" · ")}</div>${l.returnTicket ? `<div class="muted small">↩ Return: ${perfEsc([l.returnTicket.service, l.returnTicket.dep ? "departs " + fmtTimeHM(l.returnTicket.dep) : "", l.returnTicket.arr ? "arrives " + fmtTimeHM(l.returnTicket.arr) : "", l.returnTicket.cls].filter(Boolean).join(" · "))}</div>` : ""}
               ${l.tickets.map((t) => `<a href="/api/documents/${encodeURIComponent(t.id)}/file" target="_blank" rel="noopener" class="ev-ticket" style="margin-top:4px;">🎫 ${perfEsc(t.name)}</a>`).join(" ")}
               ${perfCheckinHtml(l)}
             </div>`).join("") : `<span class="muted">Not added yet — the team will add it.</span>`}

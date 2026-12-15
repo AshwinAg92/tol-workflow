@@ -396,6 +396,7 @@
           ${l.tickets.map((t) => `<div><a href="/api/public/me/${encodeURIComponent(token)}/ticket/${t.id}" target="_blank" rel="noopener">🎫 ${esc(t.name)}</a></div>`).join("")}</div>`;
         return `${head}<div class="leg">${pos ? `<b>${pos}.</b> ` : ""}<b>${TYPE[l.type] || ""}</b> ${esc(MODE[l.mode] || "")} — ${esc(l.from || "?")} → ${esc(l.to || "?")}
           <div class="muted">${esc(when) || "Date not set"}${arr ? " · arrives " + esc(arr) : ""}${l.arrivalAt ? " · returns " + esc(fmtDate(l.arrivalAt)) : ""} · ${esc(ST[l.status] || l.status)}${l.ref ? " · Ref " + esc(l.ref) : ""}</div>
+          ${l.returnTicket ? `<div class="muted">↩ Return: ${esc([l.returnTicket.service, l.returnTicket.dep ? "departs " + l.returnTicket.dep : "", l.returnTicket.arr ? "arrives " + l.returnTicket.arr : "", l.returnTicket.cls].filter(Boolean).join(" · "))}</div>` : ""}
           ${l.tickets.map((t) => `<div><a href="/api/public/me/${encodeURIComponent(token)}/ticket/${t.id}" target="_blank" rel="noopener">🎫 ${esc(t.name)}</a></div>`).join("")}${checkinHtml(l)}</div>`;
       }).join("") : `<div class="muted">Travel not added yet.</div>`;
       const ack = e.travelAck || { state: "none" };
