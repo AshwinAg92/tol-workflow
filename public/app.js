@@ -12481,20 +12481,33 @@ function openArtistPayModal(artist, data, opts = {}) {
     refreshTotal();
   }));
   // Changing an unpaid fee saves it straight away, so the total always matches what's stored.
-  root.querySelectorAll(".tp-amount").forEach((inp) => inp.addEventListener("change", async () => {
+  // The total follows the box while typing; what's left to pay on an unpaid fee is the whole new fee.
+  const feeSaves = new Set(); // fee changes still being saved — Pay waits for them
+  root.querySelectorAll(".tp-amount").forEach((inp) => {
     const item = byId[inp.dataset.id];
-    const amount = Math.round(Number(inp.value));
-    if (!(amount > 0)) { inp.value = item.amount; return alert("Enter the fee in rupees."); }
-    inp.disabled = true;
-    try {
-      await api(`/api/expenses/${item.id}`, { method: "PATCH", body: JSON.stringify({ amount }) });
-      item.amount = amount;
+    inp.addEventListener("input", () => {
+      const v = Math.round(Number(inp.value));
+      if (v > 0 && !(item.paidAmount > 0)) { item.left = v; refreshTotal(); }
+    });
+    inp.addEventListener("change", async () => {
+      const amount = Math.round(Number(inp.value));
+      if (!(amount > 0)) { inp.value = item.amount; item.left = item.amount; refreshTotal(); return alert("Enter the fee in rupees."); }
+      inp.disabled = true;
+      const save = api(`/api/expenses/${item.id}`, { method: "PATCH", body: JSON.stringify({ amount }) });
+      feeSaves.add(save);
+      try {
+        await save;
+        item.amount = amount;
+        if (!(item.paidAmount > 0)) item.left = amount;
+      } catch (err) { inp.value = item.amount; item.left = item.amount; alert(err.message); }
+      feeSaves.delete(save);
       refreshTotal();
-    } catch (err) { inp.value = item.amount; alert(err.message); }
-    inp.disabled = false;
-  }));
+      inp.disabled = false;
+    });
+  });
   q("#tpPayBtn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
+    if (feeSaves.size) { btn.disabled = true; await Promise.allSettled([...feeSaves]); btn.disabled = false; }
     const items = [...selected].map((id) => byId[id]);
     const over = Math.round(Number(q("#tpAmountNow").value)) - Math.max(0, selectedTotal() - (artist.advance || 0));
     if (over > 0 && !confirm(`You're paying ${inr(over)} more than what's ticked. Record the extra to ${firstName}?`)) return;
