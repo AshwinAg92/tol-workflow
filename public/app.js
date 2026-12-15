@@ -5208,6 +5208,15 @@ async function openSalaryModal(member, onChange) {
         <div class="modal-body">
           <div class="card" style="margin-bottom:12px;"><div class="muted small">Pay in force now</div><div style="font-weight:700; font-size:16px;">${escH(salaryPlanText(cur))}</div>
             ${cur ? `<div class="muted small">${cur.model === "fixed_event" ? "The per-event amount is added as their fee when you put them on an event." : "Fixed salary — no fee for events."} Each month's salary shows in Team Manager → Payments once the month is over.</div>` : ""}</div>
+          <div class="card" style="margin-bottom:12px;">
+            <div class="section-label" style="margin-top:0;">Pay cycle</div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <span>Each salary month runs from the</span>
+              <select id="salPayDay" style="width:auto;">${Array.from({ length: 28 }, (_, k) => k + 1).map((d) => `<option value="${d}" ${d === (data.payDay || 1) ? "selected" : ""}>${d === 1 ? "1st (calendar month)" : `${d}${d === 2 || d === 22 ? "nd" : d === 3 || d === 23 ? "rd" : d === 21 ? "st" : "th"}`}</option>`).join("")}</select>
+              <button class="btn-ghost" id="salPayDaySave" style="font-size:12.5px; padding:5px 12px;">Save</button>
+            </div>
+            <div class="muted small" style="margin-top:6px;">Now: <b>${escH(data.currentPeriod.label)}</b> (${fmtDate(data.currentPeriod.start)} to ${fmtDate(data.currentPeriod.end)}). Its salary is due on ${fmtDate(addDaysYmd(data.currentPeriod.end, 1))}. Paid months stay as they are.</div>
+          </div>
           <div class="section-label">${cur ? "Change the pay" : "Set the pay"}</div>
           <div class="sal-models">
             <label class="sal-model"><input type="radio" name="salModel" value="fixed" ${model === "fixed" ? "checked" : ""} /><span><b>Fixed</b><span class="muted small">A monthly salary</span></span></label>
@@ -5230,8 +5239,8 @@ async function openSalaryModal(member, onChange) {
               <button class="btn-ghost" data-del-plan="${escH(p.id)}" style="font-size:12px; padding:4px 8px; color:#A6432B;">Remove</button>
             </div>`).join("")}` : ""}
           ${data.months.length ? `<div class="section-label" style="margin-top:14px;">Monthly salary</div>${data.months.map((x) => {
-            const st = x.paid ? `<span style="color:var(--success);">Paid${x.payment_date ? " " + fmtDate(x.payment_date) : ""}</span>` : Number(x.paid_amount) > 0 ? `${inr(x.paid_amount)} of ${inr(x.amount)} paid` : x.month < ymNow ? `<span style="color:var(--danger);">Due</span>` : `<span class="muted">This month</span>`;
-            return `<div class="dash-list-item" style="display:flex; justify-content:space-between; gap:8px;"><span>${escH(monthName(x.month))}${(/\(([^)]*days)\)/.exec(x.head || "") || [])[1] ? ` <span class="muted small">(${escH(/\(([^)]*days)\)/.exec(x.head)[1])})</span>` : ""}</span><span class="mono">${inr(x.amount)} · ${st}</span></div>`; }).join("")}
+            const st = x.paid ? `<span style="color:var(--success);">Paid${x.payment_date ? " " + fmtDate(x.payment_date) : ""}</span>` : Number(x.paid_amount) > 0 ? `${inr(x.paid_amount)} of ${inr(x.amount)} paid` : (x.due ?? x.month < ymNow) ? `<span style="color:var(--danger);">Due</span>` : `<span class="muted">This month</span>`;
+            return `<div class="dash-list-item" style="display:flex; justify-content:space-between; gap:8px;"><span>${escH(x.label || monthName(x.month))}${(/\(([^)]*days)\)/.exec(x.head || "") || [])[1] ? ` <span class="muted small">(${escH(/\(([^)]*days)\)/.exec(x.head)[1])})</span>` : ""}</span><span class="mono">${inr(x.amount)} · ${st}</span></div>`; }).join("")}
             <button class="btn-ghost" id="salOpenPay" style="margin-top:8px;">Pay in Team Manager ›</button>` : ""}
           <div class="section-label" style="margin-top:16px;">What they can see</div>
           <p class="muted small" style="margin-top:-4px;">Their own events, travel and pay are always there. Switch on more when you're ready.</p>
@@ -5259,6 +5268,14 @@ async function openSalaryModal(member, onChange) {
       if (!confirm("Remove this pay revision? Unpaid months go back to the pay before it.")) return;
       try { await api(`/api/team/${member.id}/salary/${b.dataset.delPlan}`, { method: "DELETE" }); await load(); draw(); } catch (err) { alert(err.message); }
     }));
+    root.querySelector("#salPayDaySave").addEventListener("click", async (e) => {
+      const btn = e.currentTarget, pd = Number(root.querySelector("#salPayDay").value);
+      if (pd === (data.payDay || 1)) return;
+      if (!confirm(pd === 1 ? "Go back to calendar months? Unpaid months are worked out again." : `Pay ${data.name} from the ${pd}th of each month to the ${pd - 1}th of the next? Unpaid months are worked out again; paid ones stay as they are.`)) return;
+      btn.disabled = true;
+      try { await api(`/api/team/${member.id}/pay-day`, { method: "POST", body: JSON.stringify({ payDay: pd }) }); await load(); draw(); }
+      catch (err) { alert(err.message); btn.disabled = false; }
+    });
     root.querySelector("#salOpenPay")?.addEventListener("click", () => { root.innerHTML = ""; teamPayView.tab = "pay"; openTeamPayFor(member.id); });
     const saveMember = async (body, what) => {
       msg.textContent = "Saving…";
@@ -11777,7 +11794,7 @@ function openTeamPayFor(artistId) {
 }
 
 function teamPayItemLabel(i) {
-  if (i.kind === "salary") return { title: `💼 Salary · ${new Date(String(i.notes || "") + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`, sub: i.salaryPart ? `Monthly salary · ${i.salaryPart}` : "Monthly salary" };
+  if (i.kind === "salary") return { title: `💼 Salary · ${i.salaryLabel || new Date(String(i.notes || "") + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`, sub: i.salaryPart ? `Monthly salary · ${i.salaryPart}` : "Monthly salary" };
   if (i.kind === "due") return { title: `Amount owed${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "bonus") return { title: `🎁 Bonus${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };
   if (i.kind === "reimbursement") return { title: `Reimbursement${i.date ? ` · ${fmtDate(i.date)}` : ""}`, sub: [i.place !== "General" ? i.place : "", i.notes || ""].filter(Boolean).join(" · ") };

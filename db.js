@@ -1139,7 +1139,8 @@ async function setup() {
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS meals TEXT");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS stay_note TEXT");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS return_ticket JSONB");
-  await pool.query("ALTER TABLE documents ADD COLUMN IF NOT EXISTS ticket_dir TEXT"); // going / return / NULL = both or one-way // return train/flight on a round-trip entry: {service, cls, dep, arr}
+  await pool.query("ALTER TABLE documents ADD COLUMN IF NOT EXISTS ticket_dir TEXT");
+  await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS pay_day INTEGER"); // salary pay cycle starts on this day of the month (1 = calendar month) // going / return / NULL = both or one-way // return train/flight on a round-trip entry: {service, cls, dep, arr}
   // An artist who declined isn't owed their fee: unpaid fees of declined artists are removed (once here; later ones as they decline).
   if ((await pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('declined_fees_v1', '1', $1) ON CONFLICT (key) DO NOTHING RETURNING key", [new Date().toISOString()])).rows.length) {
     const r = await pool.query(`DELETE FROM expenses e WHERE e.category = 'artist_fee' AND e.paid = 0 AND COALESCE(e.paid_amount, 0) = 0 AND e.payout_id IS NULL
