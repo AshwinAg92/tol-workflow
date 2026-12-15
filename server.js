@@ -6922,7 +6922,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
                 FROM event_assignments JOIN team ON team.id = event_assignments.team_id
                 WHERE event_assignments.lead_id = ANY($1) ORDER BY team.name ASC, (event_assignments.status = 'declined') ASC`, [combo]),
     pool.query("SELECT id, name, description, phone, musician_id FROM temp_artists WHERE lead_id = ANY($1) AND migrated_assignment_id IS NULL", [combo]),
-    pool.query("SELECT id, lead_id, booked_by, mode, status, rooms, meals, stay_note, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
+    pool.query("SELECT id, lead_id, booked_by, mode, status, rooms, meals, stay_note, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order, return_ticket FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
     pool.query("SELECT token, team_ids, created_at, expires_at, revoked FROM travel_shares WHERE lead_id = ANY($1) ORDER BY created_at DESC", [combo]),
   ]);
   const assigned = { rows: [...new Map(assignedAll.rows.map((r) => [r.team_id, r])).values()] }; // one row a person (accepted wins over declined)

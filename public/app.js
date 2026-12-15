@@ -8558,26 +8558,34 @@ async function openTravelShareModal(leadId) {
       ...people.map((t, i) => `${i + 1}. ${t.name}`),
       "",
       legs.length ? "✈️ *Travel plan:*" : "✈️ Travel plan: we will share it shortly.",
-      ...legs.flatMap((l) => [
-        `• ${cap(l.mode)} — ${l.from_city || "?"} → ${l.to_city || "?"}`,
-        ...(l.bookedElsewhere ? [l.booked_by === "tol" ? `   ✅ No need to book this one — Team TOL is booking it.` : `   ✅ No need to book this one — it is being booked separately, please skip it to avoid double booking.`] : []),
-        ...(!l.bookedElsewhere && l.preferred_service ? [`   Please book: ${l.preferred_service}`] : []),
-        ...(!l.bookedElsewhere && l.travel_class ? [`   Class: ${l.travel_class}`] : []),
-        ...(!l.bookedElsewhere && l.food_included ? [`   Food: ${l.food_included === "included" ? "included" : "not included"}`] : []),
-        ...(l.departure_at || l.departure_time ? [`   Departure: ${[l.departure_at ? wall(l.departure_at) : "", l.departure_time ? fmtTimeHM(l.departure_time) : ""].filter(Boolean).join(", ")}`] : []),
-        ...(l.arrival_time ? [`   Arrival: ${fmtTimeHM(l.arrival_time)}`] : []),
-        ...(l.arrival_at ? [`   Return: ${[wall(l.arrival_at), l.return_ticket && l.return_ticket.dep ? fmtTimeHM(l.return_ticket.dep) : ""].filter(Boolean).join(", ")}${l.return_ticket && l.return_ticket.arr ? ` (arrives ${fmtTimeHM(l.return_ticket.arr)})` : ""}`] : []),
-        ...(l.arrival_at && !l.bookedElsewhere && l.return_ticket && (l.return_ticket.service || l.return_ticket.cls) ? [`   Please book for the return: ${[l.return_ticket.service, l.return_ticket.cls ? "Class " + l.return_ticket.cls : ""].filter(Boolean).join(" · ")}`] : []),
-        `   Travelling: ${l.who.join(", ")}`,
-      ]),
+      ...legs.flatMap((l, li) => {
+        const icon = { train: "🚆", flight: "✈️", bus: "🚌", car: "🚗" }[l.mode] || "🧳";
+        const rt = l.return_ticket || {}, ret = !!l.arrival_at, book = !l.bookedElsewhere, done = ["booked", "self_arranged"].includes(l.status);
+        const when = (d, dep, arr) => [d ? wall(d) : "date to be confirmed", dep ? fmtTimeHM(dep) : ""].filter(Boolean).join(", ") + (arr ? ` (arrives ${fmtTimeHM(arr)})` : "");
+        const svc = (name, cls) => (name || cls) && book ? [`    ${done ? "Booked" : "Please book"}: ${[name ? `*${name}*` : "", cls ? `Class ${cls}` : ""].filter(Boolean).join(" · ")}`] : [];
+        return [
+          "",
+          `*${li + 1}. ${icon} ${cap(l.mode)} — ${l.from_city || "?"} → ${l.to_city || "?"}*${ret ? " (return)" : ""}${done ? " ✅ booked" : ""}`,
+          ...(l.bookedElsewhere ? [l.booked_by === "tol" ? "   ✅ No need to book this one — Team TOL is booking it." : "   ✅ No need to book this one — it is being booked separately, please skip it to avoid double booking."] : []),
+          `➡️ Going (${l.from_city || "?"} → ${l.to_city || "?"}): ${when(l.departure_at, l.departure_time, l.arrival_time)}`,
+          ...svc(l.preferred_service, l.travel_class),
+          ...(book && l.food_included ? [`    Food: ${l.food_included === "included" ? "included" : "not included"}`] : []),
+          ...(ret ? [
+            `↩️ Return (${l.to_city || "?"} → ${l.from_city || "?"}): ${when(l.arrival_at, rt.dep, rt.arr)}`,
+            ...(rt.service || rt.cls ? svc(rt.service, rt.cls || l.travel_class) : book && !done ? ["    Train / flight: we'll confirm shortly"] : []),
+          ] : []),
+          `👥 Passengers (${l.who.length}):`,
+          ...l.who.map((n, i) => `    ${i + 1}. ${n}`),
+        ];
+      }),
       "",
       ...(clientNote.trim() ? ["\ud83d\udcdd *Note:* " + clientNote.trim(), ""] : []),
       ...stayLines(people),
       ...(includeTickets && legs.some((l) => (l.tickets || []).length) ? ["\ud83c\udfab Tickets already booked are attached in the link below.", ""] : []),
-      `🪪 *ID cards + full details (secure link — stays open till the event, so you can also upload tickets / itineraries or message us there):*`,
+      `🔗 *Full details, ID cards and ticket upload:*`,
       LINK,
       "",
-      "Please confirm once the tickets are booked. Thank you!",
+      "Once you've booked, please upload the tickets inside each journey on that page, or send them here. Thank you! 🙏",
       "Together, Out Loud",
     ].join("\n");
   };
@@ -8692,7 +8700,7 @@ async function openTravelShareModal(leadId) {
     const r = await api(`/api/leads/${leadId}/travel-share`, { method: "POST", body: JSON.stringify({ teamIds: ids, note: clientNote, includeTickets: includeTickets && legsFor().some((l) => l.who.length > 0 && (l.tickets || []).length > 0) }) });
     let link = `${window.location.origin}/trip/${r.token}`;
     if (lead.stage === "Confirmed" || lead.stage === "Completed") {
-      try { const cp = await api(`/api/leads/${leadId}/client-page`, { method: "POST", body: "{}" }); link = `${window.location.origin}/event/${cp.token}`; } catch { /* keep the travel link */ }
+      try { const cp = await api(`/api/leads/${leadId}/client-page`, { method: "POST", body: "{}" }); link = `${window.location.origin}/event/${cp.token}#travel`; } catch { /* keep the travel link */ }
     }
     text = text.includes(LINK) ? text.replace(LINK, link) : `${text}\n\n🪪 ${link}`;
     return { text, link };
