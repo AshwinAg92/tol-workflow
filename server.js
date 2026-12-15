@@ -226,8 +226,11 @@ const fmt12 = (hm) => { if (!hm) return ""; const [h, m] = String(hm).split(":")
 const { peopleInName } = require("./tickets");
 const MY_STATUS = "CASE WHEN COALESCE(tl.status, 'not_booked') = 'not_booked' AND tm.booked = 1 THEN 'booked' ELSE tl.status END";
 async function refreshLegBooking(legId) {
-  await pool.query(`UPDATE travel_leg_members m SET booked = CASE WHEN EXISTS (SELECT 1 FROM ticket_people p JOIN documents d ON d.id = p.doc_id
-    WHERE d.travel_leg_id = m.leg_id AND p.team_id = m.team_id) THEN 1 ELSE 0 END WHERE m.leg_id = $1`, [legId]);
+  // On a return journey a "going" or "return" ticket covers one way only: booked once both ways are covered.
+  const tk = (dir) => `EXISTS (SELECT 1 FROM ticket_people p JOIN documents d ON d.id = p.doc_id JOIN travel_legs l ON l.id = d.travel_leg_id
+    WHERE d.travel_leg_id = m.leg_id AND p.team_id = m.team_id AND ${dir})`;
+  await pool.query(`UPDATE travel_leg_members m SET booked = CASE WHEN ${tk("(COALESCE(d.ticket_dir, '') NOT IN ('going', 'return') OR NULLIF(l.arrival_at::text, '') IS NULL)")}
+    OR (${tk("d.ticket_dir = 'going'")} AND ${tk("d.ticket_dir = 'return'")}) THEN 1 ELSE 0 END WHERE m.leg_id = $1`, [legId]);
   const n = (await pool.query("SELECT COUNT(*)::int AS n, COALESCE(SUM(booked), 0)::int AS b FROM travel_leg_members WHERE leg_id = $1", [legId])).rows[0];
   const now = new Date().toISOString();
   if (n.n > 0 && n.b === n.n) await pool.query("UPDATE travel_legs SET status = 'booked', booked_auto = 1, updated_at = $1 WHERE id = $2 AND COALESCE(status, 'not_booked') = 'not_booked'", [now, legId]);
@@ -7007,18 +7010,27 @@ const shareRateOk = (key, max = 30) => {
 };
 const clientIp = (req) => String(req.headers["x-forwarded-for"] || req.ip).split(",")[0].trim();
 // Put a client-uploaded file into the Travel plan: a copy becomes a ticket on that journey.
-async function attachClientFileToLeg(fileId, legId) {
+async function attachClientFileToLeg(fileId, legId, opts = {}) {
   const f = (await pool.query("SELECT * FROM travel_share_files WHERE id = $1", [fileId])).rows[0];
   if (!f) return { error: "File not found", status: 404 };
-  const leg = (await pool.query("SELECT id, lead_id FROM travel_legs WHERE id = $1", [legId])).rows[0];
+  const leg = (await pool.query("SELECT id, lead_id, arrival_at FROM travel_legs WHERE id = $1", [legId])).rows[0];
   if (!leg || !(await comboLeadIds(f.lead_id)).includes(leg.lead_id)) return { error: "That journey isn't part of this event.", status: 400 };
+  const isReturnTrip = !!String(leg.arrival_at || "").trim();
+  const dir = isReturnTrip && ["going", "return"].includes(opts.dir) ? opts.dir : null;
+  const dirName = !isReturnTrip ? "" : dir === "going" ? "Going ticket — " : dir === "return" ? "Return ticket — " : opts.dir === "both" ? "Going + return ticket — " : "";
   const old = f.leg_id;
   if (f.document_id) await pool.query("DELETE FROM documents WHERE id = $1", [f.document_id]).catch(() => {});
   const docId = uuid();
-  await pool.query("INSERT INTO documents (id, lead_id, travel_leg_id, original_name, notes, uploaded_at, mime_type, file_data) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-    [docId, leg.lead_id, leg.id, f.original_name, `Uploaded by ${f.uploader_name || "client"} via travel link${f.label ? " \u2014 " + f.label : ""}`, new Date().toISOString(), f.mime_type, f.file_data]);
+  await pool.query("INSERT INTO documents (id, lead_id, travel_leg_id, original_name, notes, uploaded_at, mime_type, file_data, ticket_dir) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    [docId, leg.lead_id, leg.id, dirName + f.original_name, `Uploaded by ${f.uploader_name || "client"} via travel link${f.label ? " \u2014 " + f.label : ""}`, new Date().toISOString(), f.mime_type, f.file_data, dir]);
   if (old && old !== leg.id) await refreshLegBooking(old);
-  await assignNewTicket(docId, leg.id, f.original_name + " " + (f.label || ""));
+  // The client ticked who the ticket is for: exactly those people (only ones on this journey). Otherwise guess from the file name.
+  const onLeg = (await pool.query("SELECT team_id FROM travel_leg_members WHERE leg_id = $1", [leg.id])).rows.map((r) => r.team_id);
+  const chosen = (Array.isArray(opts.people) ? opts.people : []).map(String).filter((id) => onLeg.includes(id));
+  if (chosen.length) {
+    for (const t of chosen) await pool.query("INSERT INTO ticket_people (doc_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [docId, t]);
+    await refreshLegBooking(leg.id);
+  } else await assignNewTicket(docId, leg.id, f.original_name + " " + (f.label || ""));
   await pool.query("UPDATE travel_share_files SET leg_id = $1, document_id = $2 WHERE id = $3", [leg.id, docId, fileId]);
   return { ok: true };
 }
@@ -7077,13 +7089,23 @@ function clientThreadRoutes(prefix, load, where) {
     if (!req.file) return res.status(400).json({ error: "Choose a file first." });
     if (!SHARE_FILE_MIMES.test(req.file.mimetype || "")) return res.status(400).json({ error: "Please upload a PDF, a photo (JPG/PNG) or a Word/text file." });
     const name = String(req.body.name || "").trim().slice(0, 80) || null;
-    const label = String(req.body.label || "").trim().slice(0, 120) || null;
+    let label = String(req.body.label || "").trim().slice(0, 120) || null;
+    // A ticket sent from a journey card: name it after the journey (and the way it covers), so the office sees exactly what came in.
+    if (req.body.legId) {
+      const lg = (await pool.query("SELECT mode, from_city, to_city, departure_at, arrival_at FROM travel_legs WHERE id = $1", [String(req.body.legId)])).rows[0];
+      if (lg) {
+        const d = String(req.body.dir || ""), ret = !!String(lg.arrival_at || "").trim();
+        label = `${!ret ? "Ticket" : d === "return" ? "Return ticket" : d === "both" ? "Going + return ticket" : "Going ticket"} · ${legTitle(lg)}`.slice(0, 120);
+      }
+    }
     const fileId = uuid();
     await pool.query("INSERT INTO travel_share_files (id, lead_id, share_token, label, original_name, mime_type, file_data, uploader_name, uploaded_at, read_by_team) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0)",
       [fileId, s.lead_id, req.params.token, label, req.file.originalname, req.file.mimetype, req.file.buffer, name, new Date().toISOString()]);
     // If the client said which journey it is for (and it is one of this event's), it goes straight into the Travel plan as a ticket.
     const wantLeg = String(req.body.legId || "");
-    if (wantLeg) { try { await attachClientFileToLeg(fileId, wantLeg); } catch (e) { console.error("attach client file:", e.message); } }
+    let people = [];
+    try { people = JSON.parse(String(req.body.people || "[]")); } catch (e) { people = []; }
+    if (wantLeg) { try { await attachClientFileToLeg(fileId, wantLeg, { dir: String(req.body.dir || ""), people }); } catch (e) { console.error("attach client file:", e.message); } }
     const lead = (await pool.query("SELECT name FROM leads WHERE id = $1", [s.lead_id])).rows[0];
     sendPushToAll("\ud83d\udcce Client uploaded a file", `${lead ? lead.name : "Event"}: ${req.file.originalname}`, "/login", { adminOnly: true }).catch(() => {});
     notifyAdminOfClientActivity(`\ud83d\udcce Client uploaded \u201c${escHtml(label || req.file.originalname)}\u201d \u2014 ${escHtml(lead ? lead.name : "Event")}${name ? " (" + escHtml(name) + ")" : ""}`, s.lead_id, `Client uploaded a file on ${where}: ${lead ? lead.name : ""} \u2014 ${req.file.originalname}`);
@@ -8983,6 +9005,18 @@ details.leg .tap{font-size:12px;color:#A6432B}details.leg[open] .tap{display:non
 .lg{border:1px solid #EDE3D2;border-radius:10px;padding:10px 12px;margin-top:10px;background:#FFFCF6}.lg h4{margin:0 0 6px;font-size:14px;letter-spacing:.3px}
 .lg table{width:100%;border-collapse:collapse;font-size:14px}.lg td{padding:3px 0;vertical-align:top}.lg td:first-child{color:#7a6a58;width:38%;padding-right:8px}
 ol.pax{margin:4px 0 0;padding-left:24px;font-size:15px}ol.pax li{padding:3px 0}ol.pax .bk{color:#1C7A80;font-size:13px}ol.pax .tb{color:#A6432B;font-size:13px}</style>`;
+const TICKET_UP_CSS = `<style>.tkq{font-weight:700;font-size:13px;margin:8px 0 2px}.tkr{display:block;font-size:14px;padding:3px 0}.tkr input{margin-right:6px}</style>`;
+const TICKET_UP_JS = `<script>document.querySelectorAll("form.tkup").forEach(function(f){f.addEventListener("submit",function(e){e.preventDefault();
+var st=f.querySelector(".tks"),btn=f.querySelector("button"),file=f.querySelector("input[type=file]").files[0];
+if(!file){st.textContent="Choose the ticket file first.";return;}
+var ppl=[].slice.call(f.querySelectorAll("input[name=p]")),picked=ppl.filter(function(x){return x.checked}).map(function(x){return x.value});
+if(ppl.length&&!picked.length){st.textContent="Tick at least one passenger.";return;}
+var d=f.querySelector("input[name=dir]:checked"),fd=new FormData();fd.append("file",file);fd.append("legId",f.dataset.leg);
+if(d)fd.append("dir",d.value);fd.append("people",JSON.stringify(picked));fd.append("label","Ticket");
+btn.disabled=true;st.textContent="Uploading…";
+fetch(location.pathname.replace(/\\/+$/,"")+"/upload",{method:"POST",body:fd}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||"Upload failed");})})
+.then(function(){st.textContent="✓ Uploaded — thank you! It's now in our travel plan.";setTimeout(function(){location.hash="travel";location.reload();},1500);})
+.catch(function(err){st.textContent=err.message;btn.disabled=false;});});});</script>`;
 function legTable(rows) {
   rows = rows.filter(([, v]) => v);
   return rows.length ? `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>` : `<div class="m">Details to be confirmed</div>`;
@@ -9069,6 +9103,7 @@ async function tripPartsHtml(s) {
   ]);
   legs.rows = orderLegs(legs.rows.filter((l) => l.mode !== "stay"));
   members.rows = prakritiFirst(members.rows);
+  const sent = (await pool.query("SELECT d.travel_leg_id, d.original_name, f.uploaded_at FROM travel_share_files f JOIN documents d ON d.id = f.document_id WHERE f.lead_id = ANY($1) ORDER BY f.uploaded_at ASC", [combo])).rows;
   trav.team = prakritiFirst(trav.team || []);
   const notYours = (l) => !combo.includes(l.lead_id) || ["other", "tol", "artist"].includes(l.booked_by);
   const legCards = legs.rows.map((l) => {
@@ -9081,9 +9116,19 @@ async function tripPartsHtml(s) {
     const note = notYours(l) && !isBooked ? `<div class="m" style="margin-top:4px;color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : "";
     const pax = `<div class="lg"><h4>👥 Passengers (${on.length})</h4><ol class="pax">${on.map((m) => `<li>${escHtml(m.name)}${partly ? (m.booked ? ' <span class="bk">✓ booked</span>' : ' <span class="tb">to be booked</span>') : ""}</li>`).join("")}</ol></div>`;
     const tickets = ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("");
-    return `<details class="c leg">${legSummary(l, l.arrival_at, right, on.length)}<div class="lb">${legDetailBlocks(l, { retDate: l.arrival_at, book: !notYours(l) && !isBooked, booked: isBooked, note })}${pax}${tickets ? `<div class="lg"><h4>🎫 Tickets</h4>${tickets}</div>` : ""}</div></details>`;
+    const mine = sent.filter((x) => x.travel_leg_id === l.id);
+    const isRet = !!String(l.arrival_at || "").trim();
+    const upBox = notYours(l) ? "" : `<div class="lg"><h4>📤 Upload a ticket</h4>
+      ${mine.length ? `<div class="m" style="margin-bottom:6px">Already sent: ${mine.map((x) => `✓ ${escHtml(x.original_name)}`).join("<br>")}</div>` : `<div class="m" style="margin-bottom:6px">Booked it? Send us the ticket here and we'll add it to our travel plan.</div>`}
+      <form class="tkup" data-leg="${escHtml(l.id)}">
+        ${isRet ? `<div class="tkq">This ticket is for:</div><label class="tkr"><input type="radio" name="dir" value="going" checked> Going (${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")})</label><label class="tkr"><input type="radio" name="dir" value="return"> Return (${escHtml(l.to_city || "?")} → ${escHtml(l.from_city || "?")})</label><label class="tkr"><input type="radio" name="dir" value="both"> Both ways (one ticket)</label>` : ""}
+        ${on.length > 1 ? `<div class="tkq">Passengers on this ticket:</div>${on.map((m, i) => `<label class="tkr"><input type="checkbox" name="p" value="${escHtml(m.team_id)}" checked> ${i + 1}. ${escHtml(m.name)}</label>`).join("")}` : ""}
+        <input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/heic" required style="margin-top:8px;max-width:100%">
+        <div style="margin-top:8px"><button class="btn" type="submit">Upload ticket</button> <span class="tks m"></span></div>
+      </form></div>`;
+    return `<details class="c leg">${legSummary(l, l.arrival_at, right, on.length)}<div class="lb">${legDetailBlocks(l, { retDate: l.arrival_at, book: !notYours(l) && !isBooked, booked: isBooked, note })}${pax}${tickets ? `<div class="lg"><h4>🎫 Tickets</h4>${tickets}</div>` : ""}${upBox}</div></details>`;
   }).join("");
-  const legCardsHtml = legCards ? LEG_CSS + legCards : "";
+  const legCardsHtml = legCards ? LEG_CSS + TICKET_UP_CSS + legCards + TICKET_UP_JS : "";
   const need = await idsStillNeeded(s);
   const showIds = [...trav.team.filter((t) => need.has(t.id)), ...trav.guests.filter((g) => need.has(g.key))];
   const doneNames = [...trav.team.filter((t) => !need.has(t.id)), ...trav.guests.filter((g) => !need.has(g.key))].map((t) => t.name);
