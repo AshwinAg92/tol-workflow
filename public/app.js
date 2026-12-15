@@ -18962,7 +18962,7 @@ window.openEventFromPanel = async (leadId, tab) => {
 
 // ---- Client activity alerts: toast + browser-tab badge anywhere in the CRM, dashboard refresh when it is open ----
 function startClientAlerts() {
-  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce) Client /.test(n.message || "");
+  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce) Client |^📝 New registration/.test(n.message || "");
   const seen = new Set();
   let primed = false, unseen = 0;
   const baseTitle = document.title;
@@ -18977,7 +18977,7 @@ function startClientAlerts() {
     const t = document.createElement("div");
     t.style.cssText = "background:#3A2A1A; color:#fff; padding:12px 14px; border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:14px; cursor:pointer; border-left:5px solid #F0A438;";
     t.textContent = text;
-    t.addEventListener("click", () => { t.remove(); currentTab = "dashboard"; renderNav(); renderMain(); });
+    t.addEventListener("click", () => { t.remove(); if (/^📝 New registration/.test(text)) { currentTab = "teampay"; teamPayView.tab = "team"; } else currentTab = "dashboard"; renderNav(); renderMain(); });
     host.appendChild(t);
     setTimeout(() => t.remove(), 12000);
   };

@@ -9098,6 +9098,13 @@ async function regSubmit(req, res) {
     await pool.query("INSERT INTO member_registration_files (id, registration_id, label, original_name, mime_type, file_data) VALUES ($1,$2,$3,$4,$5,$6)", [uuid(), id, label, f.originalname, f.mimetype, f.buffer]);
   }
   res.status(201).json({ ok: true });
+  // Tell the admins: an alert in the CRM (Dashboard + pop-up) and a phone push.
+  try {
+    const who = data.team === "social" ? "Social media" : "Artist";
+    const msg = `📝 New registration: ${data.name} (${who} · ${data.role} · ${data.city}). Review it in Team Manager.`;
+    await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)", [uuid(), escHtml(msg), new Date().toISOString()]);
+    sendPushToAll(`📝 New ${who.toLowerCase()} registration`, `${data.name} · ${data.role} · ${data.city}`, "/login", { adminOnly: true }).catch(() => {});
+  } catch (e) { console.error("registration alert:", e.message); }
 }
 
 app.get("/api/member-registrations", requireAuth, requireAdmin, async (req, res) => {
