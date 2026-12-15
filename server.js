@@ -8973,14 +8973,56 @@ app.get("/api/leads/:id/travel-status", requireAuth, requireAdmin, async (req, r
   const t = await travelStatusFor(req.params.id);
   res.json({ tickets: t.tickets, booked: t.booked, all: t.all, stayBooked: t.stayBooked, line: travelLine(t) });
 });
+// A journey card that opens: a summary line, then Going and Return in full, then the passengers numbered.
+const LEG_ICON = { train: "🚆", flight: "✈️", bus: "🚌", car: "🚗", cab: "🚕" };
+const legModeName = (l) => (l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel");
+const legDay = (d) => (d ? fmtWall(String(d).slice(0, 10)) : "");
+const LEG_CSS = `<style>details.leg{padding:0}details.leg>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+details.leg>summary::-webkit-details-marker{display:none}details.leg .chev{display:inline-block;transition:transform .2s;color:#A6432B;font-weight:700;margin-left:6px}details.leg[open] .chev{transform:rotate(90deg)}
+details.leg .tap{font-size:12px;color:#A6432B}details.leg[open] .tap{display:none}details.leg .lb{padding:0 16px 14px}
+.lg{border:1px solid #EDE3D2;border-radius:10px;padding:10px 12px;margin-top:10px;background:#FFFCF6}.lg h4{margin:0 0 6px;font-size:14px;letter-spacing:.3px}
+.lg table{width:100%;border-collapse:collapse;font-size:14px}.lg td{padding:3px 0;vertical-align:top}.lg td:first-child{color:#7a6a58;width:38%;padding-right:8px}
+ol.pax{margin:4px 0 0;padding-left:24px;font-size:15px}ol.pax li{padding:3px 0}ol.pax .bk{color:#1C7A80;font-size:13px}ol.pax .tb{color:#A6432B;font-size:13px}</style>`;
+function legTable(rows) {
+  rows = rows.filter(([, v]) => v);
+  return rows.length ? `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>` : `<div class="m">Details to be confirmed</div>`;
+}
+// o: { retDate, book (client books it), booked, note (html shown above the blocks) }
+function legDetailBlocks(l, o) {
+  const rt = l.return_ticket || {};
+  const svcLabel = o.booked ? "Booked on" : o.book ? "Please book" : "Train / flight";
+  const going = legTable([
+    ["From → to", `${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}`],
+    ["Date", escHtml(legDay(l.departure_at)) || "To be confirmed"],
+    ["Departs", escHtml(fmt12(l.departure_time))],
+    ["Arrives", escHtml(fmt12(l.arrival_time))],
+    [svcLabel, l.preferred_service ? `<b>${escHtml(l.preferred_service)}</b>` : ""],
+    ["Class", escHtml(l.travel_class || "")],
+    ["Food", l.food_included === "included" ? "Included" : l.food_included === "not_included" ? "Not included" : ""],
+  ]);
+  const ret = o.retDate ? legTable([
+    ["From → to", `${escHtml(l.to_city || "?")} → ${escHtml(l.from_city || "?")}`],
+    ["Date", escHtml(legDay(o.retDate))],
+    ["Departs", escHtml(fmt12(rt.dep))],
+    ["Arrives", escHtml(fmt12(rt.arr))],
+    [svcLabel, rt.service ? `<b>${escHtml(rt.service)}</b>` : ""],
+    ["Class", escHtml(rt.cls || l.travel_class || "")],
+  ]) : "";
+  return `${o.note || ""}<div class="lg"><h4>➡️ Going</h4>${going}</div>${ret ? `<div class="lg"><h4>↩️ Return</h4>${ret}</div>` : ""}`;
+}
+function legSummary(l, retDate, right, count) {
+  const bits = [legDay(l.departure_at) ? `Going ${legDay(l.departure_at)}` : "Date to be confirmed", retDate ? `Return ${legDay(retDate)}` : "", count ? `${count} ${count === 1 ? "passenger" : "passengers"}` : ""].filter(Boolean).join(" · ");
+  return `<summary><div><div><b>${LEG_ICON[l.mode] || "🧳"} ${escHtml(legModeName(l))}${retDate ? " (return)" : ""}</b> — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</div>
+    <div class="m">${escHtml(bits)}</div><div class="tap">Tap for full details</div></div><div style="white-space:nowrap">${right}<span class="chev">›</span></div></summary>`;
+}
 // The schedule as the client sees it: routes, dates, times and whether each is booked. No names, IDs, PNRs or tickets —
 // those go only through the travel details we choose to send.
-const planHtml = (t) => t.legs.map((l) => `<div class="c"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")} — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</b><span style="white-space:nowrap;color:${l.done ? "#1C7A80" : "#A6432B"}"><b>${l.done ? "✓ Booked" : l.got ? `${l.got} of ${l.people} booked` : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b></span></div>
-  ${l.departure_at || l.departure_time ? `<div class="m">Departure: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : `<div class="m">Date to be confirmed</div>`}${l.arrival_time ? `<div class="m">Arrival: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}
-  ${l.return_at ? `<div class="m">Return: ${escHtml([fmtWall(l.return_at), fmt12((l.return_ticket || {}).dep)].filter(Boolean).join(", "))}${(l.return_ticket || {}).arr ? ` · arrives ${escHtml(fmt12(l.return_ticket.arr))}` : ""}</div>` : ""}
-  ${l.return_at && l.return_ticket && (l.return_ticket.service || l.return_ticket.cls) && l.theirs && !l.done ? `<div class="m">Please book for the return: <b>${escHtml(l.return_ticket.service || "")}</b>${l.return_ticket.cls ? (l.return_ticket.service ? " · " : "Class ") + escHtml(l.return_ticket.cls) : ""}</div>` : ""}
-  ${l.preferred_service && l.theirs && !l.done ? `<div class="m">Please book: <b>${escHtml(l.preferred_service)}</b>${l.travel_class ? " · " + escHtml(l.travel_class) : ""}</div>` : ""}
-  <div class="m">${l.people ? `${l.people} ${l.people === 1 ? "person" : "people"}` : "Travellers to be confirmed"}${!l.theirs ? ` · ${l.byTol ? "booked by Team Together, Out Loud" : "arranged separately, no need to book"}` : ""}</div></div>`).join("");
+const planHtml = (t) => (t.legs.length ? LEG_CSS : "") + t.legs.map((l) => {
+  const right = `<b style="color:${l.done ? "#1C7A80" : "#A6432B"}">${l.done ? "✓ Booked" : l.got ? `${l.got} of ${l.people} booked` : l.theirs && TICKET_MODES.has(l.mode) ? "To be booked" : "Not booked yet"}</b>`;
+  const note = !l.theirs ? `<div class="m" style="margin-top:4px;color:#1C7A80"><b>${l.byTol ? "Booked by Team Together, Out Loud" : "Arranged separately — no need to book"}</b></div>` : "";
+  return `<details class="c leg">${legSummary(l, l.return_at, right, l.people)}<div class="lb">${legDetailBlocks(l, { retDate: l.return_at, book: l.theirs && !l.done, booked: l.done, note })}
+    <div class="lg"><h4>👥 Passengers</h4><div class="m">${l.people ? `${l.people} ${l.people === 1 ? "person" : "people"}` : "Travellers to be confirmed"}</div></div></div></details>`;
+}).join("");
 // The stay plan as the client sees it: where, when, rooms, meals at the hotel. Names only on the travel-details link.
 const MEAL_NAMES = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner" };
 const mealsText = (m) => { const l = String(m || "").split(",").filter((x) => MEAL_NAMES[x]).map((x) => MEAL_NAMES[x]); return l.length ? l.join(", ") : ""; };
@@ -9032,13 +9074,16 @@ async function tripPartsHtml(s) {
   const legCards = legs.rows.map((l) => {
     const who = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name);
     if (who.length === 0) return "";
-    return `<div class="c"><b>${escHtml(l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel")}</b> — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}${["booked", "self_arranged"].includes(l.status) ? ` <b style="color:#1C7A80">✓ Booked</b>` : ""}
-      ${notYours(l) && !["booked", "self_arranged"].includes(l.status) ? `<div class="m" style="color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : ""}
-      ${!notYours(l) && l.preferred_service ? `<div class="m">${["booked", "self_arranged"].includes(l.status) ? "Booked" : "Please book"}: <b>${escHtml(l.preferred_service)}</b></div>` : ""}${!notYours(l) && l.travel_class ? `<div class="m">Class: ${escHtml(l.travel_class)}</div>` : ""}${notYours(l) ? "" : l.food_included === "included" ? `<div class="m">Food: included</div>` : l.food_included === "not_included" ? `<div class="m">Food: not included</div>` : ""}
-      ${l.departure_at || l.departure_time ? `<div class="m">Departure: ${escHtml([l.departure_at ? fmtWall(String(l.departure_at).slice(0, 10)) : "", fmt12(l.departure_time)].filter(Boolean).join(", "))}</div>` : ""}${l.arrival_time ? `<div class="m">Arrival: ${escHtml(fmt12(l.arrival_time))}</div>` : ""}${l.arrival_at ? `<div class="m">Return: ${escHtml([fmtWall(String(l.arrival_at).slice(0, 10)), fmt12((l.return_ticket || {}).dep)].filter(Boolean).join(", "))}${(l.return_ticket || {}).arr ? ` · arrives ${escHtml(fmt12(l.return_ticket.arr))}` : ""}</div>${!notYours(l) && l.return_ticket && (l.return_ticket.service || l.return_ticket.cls) ? `<div class="m">${["booked", "self_arranged"].includes(l.status) ? "Return booked" : "Please book for the return"}: <b>${escHtml(l.return_ticket.service || "")}</b>${l.return_ticket.cls ? (l.return_ticket.service ? " · " : "Class ") + escHtml(l.return_ticket.cls) : ""}</div>` : ""}` : ""}
-      <div style="margin-top:6px">Travelling: ${who.map(escHtml).join(", ")}</div>${!["booked", "self_arranged"].includes(l.status) && members.rows.some((m) => m.leg_id === l.id && m.booked) ? `<div class="m">${(() => { const on = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)), list = (b) => on.filter((m) => !!m.booked === b).map((m) => escHtml(m.name)).join(", "); return [list(true) ? `✓ Booked: ${list(true)}` : "", list(false) ? `Still to be booked: <b>${list(false)}</b>` : ""].filter(Boolean).join("<br>"); })()}</div>` : ""}
-      ${ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("")}</div>`;
+    const isBooked = ["booked", "self_arranged"].includes(l.status);
+    const on = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id));
+    const partly = !isBooked && on.some((m) => m.booked);
+    const right = isBooked ? `<b style="color:#1C7A80">✓ Booked</b>` : notYours(l) ? `<b style="color:#1C7A80">No need to book</b>` : `<b style="color:#A6432B">${partly ? `${on.filter((m) => m.booked).length} of ${on.length} booked` : "To be booked"}</b>`;
+    const note = notYours(l) && !isBooked ? `<div class="m" style="margin-top:4px;color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : "";
+    const pax = `<div class="lg"><h4>👥 Passengers (${on.length})</h4><ol class="pax">${on.map((m) => `<li>${escHtml(m.name)}${partly ? (m.booked ? ' <span class="bk">✓ booked</span>' : ' <span class="tb">to be booked</span>') : ""}</li>`).join("")}</ol></div>`;
+    const tickets = ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("");
+    return `<details class="c leg">${legSummary(l, l.arrival_at, right, on.length)}<div class="lb">${legDetailBlocks(l, { retDate: l.arrival_at, book: !notYours(l) && !isBooked, booked: isBooked, note })}${pax}${tickets ? `<div class="lg"><h4>🎫 Tickets</h4>${tickets}</div>` : ""}</div></details>`;
   }).join("");
+  const legCardsHtml = legCards ? LEG_CSS + legCards : "";
   const need = await idsStillNeeded(s);
   const showIds = [...trav.team.filter((t) => need.has(t.id)), ...trav.guests.filter((g) => need.has(g.key))];
   const doneNames = [...trav.team.filter((t) => !need.has(t.id)), ...trav.guests.filter((g) => !need.has(g.key))].map((t) => t.name);
@@ -9052,7 +9097,7 @@ async function tripPartsHtml(s) {
   const stayRows = (await pool.query("SELECT * FROM travel_legs WHERE lead_id = ANY($1) AND mode = 'stay' ORDER BY departure_at ASC NULLS LAST", [combo])).rows;
   const stayCards = stayPlanHtml(stayRows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))), (l) => members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)).map((m) => m.name),
     (l) => members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id) && m.own_room).map((m) => String(m.name).split(" ")[0]));
-  return { stayCards, idCards, legCards, people: trav.team.length + trav.guests.length, hubLegs: legs.rows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))) };
+  return { stayCards, idCards, legCards: legCardsHtml, people: trav.team.length + trav.guests.length, hubLegs: legs.rows.filter((l) => members.rows.some((m) => m.leg_id === l.id && teamIds.includes(m.team_id))) };
 }
 
 app.get("/trip/:token", async (req, res) => {
