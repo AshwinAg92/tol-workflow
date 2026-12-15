@@ -61,7 +61,11 @@ nav { display:flex; flex-direction:column; gap:2px; }
 }
 .nav-star-btn:hover { background:#F5EEE1; color:var(--muted); }
 .nav-star-active, .nav-star-active:hover { color:var(--terracotta); }
-.sidebar-foot { margin-top:auto; font-size:11px; padding:8px; }
+.sidebar-foot { margin-top:auto; font-size:11px; padding:8px 8px 14px; }
+.logout-btn { display:flex; align-items:center; justify-content:center; gap:6px; width:100%; margin-top:8px; padding:8px 10px; border:1px solid #E3C9B3; border-radius:8px; background:#fff; color:var(--terracotta); font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+.logout-btn:hover { background:#FBEBDD; border-color:var(--terracotta); }
+.logout-btn-top { display:inline-flex; align-items:center; gap:5px; padding:6px 12px; border:1px solid #E3C9B3; border-radius:999px; background:#fff; color:var(--terracotta); font:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
+.logout-btn-top:hover { background:#FBEBDD; border-color:var(--terracotta); }
 .nav-group-label {
   font-family:'JetBrains Mono',monospace; font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em;
   color:#C2AE93; padding:16px 10px 5px;
@@ -280,7 +284,9 @@ select.stage-select { width:auto; padding:4px 6px; font-size:12px; border-radius
 .wu-mark { width:24px; height:24px; border-radius:50%; border:2px solid var(--hairline); display:inline-flex; align-items:center; justify-content:center; font-weight:700; color:#fff; flex-shrink:0; }
 .wu-done .wu-mark { background:var(--success); border-color:var(--success); }
 .wu-check .btn-ghost, .wu-check .btn-primary { padding:8px 12px; font-size:13px; }
-.float-cal-launcher { position:fixed; left:16px; bottom:max(16px, env(safe-area-inset-bottom)); z-index:65; width:48px; height:48px; border-radius:50%; border:1px solid var(--hairline); background:#fff; box-shadow:var(--shadow-md); font-size:22px; cursor:pointer; }
+.float-cal-launcher { position:fixed; left:246px; bottom:max(16px, env(safe-area-inset-bottom)); z-index:65; width:48px; height:48px; border-radius:50%; border:1px solid var(--hairline); background:#fff; box-shadow:var(--shadow-md); font-size:22px; cursor:pointer; }
+/* Clear of the sidebar (and its Log out button): next to it on a computer, hidden while the phone menu is open. */
+@media (max-width: 860px) { .float-cal-launcher { left:16px; } body:has(.sidebar.sidebar-open) .float-cal-launcher { display:none; } }
 .float-cal-launcher.on { background:var(--terracotta); border-color:var(--terracotta); }
 .float-cal { position:fixed; z-index:70; display:flex; flex-direction:column; background:#fff; border:1px solid var(--hairline); border-radius:14px; box-shadow:0 12px 40px rgba(43,36,32,0.28); overflow:hidden; }
 .float-cal[hidden] { display:none; }

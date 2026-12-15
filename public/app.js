@@ -1971,7 +1971,7 @@ function renderNav() {
   document.getElementById("sidebarFoot").innerHTML = `
     <div>${CURRENT_USER ? `${CURRENT_USER.name || CURRENT_USER.username} <span class="muted">(${CURRENT_USER.accessLevel})</span>` : ""}</div>
     ${CURRENT_USER?.accessLevel === "admin" ? `<a href="#" id="myRatingsLink" style="color:#C1602B; display:block; margin:2px 0;">⭐ Artist ratings</a>` : ""}
-    <a href="#" id="logoutLink" style="color:#C1602B;">Log out</a>
+    <button type="button" class="logout-btn" id="logoutLink">⏻ Log out</button>
   `;
   document.getElementById("myRatingsLink")?.addEventListener("click", (e) => { e.preventDefault(); currentTab = "ratings"; renderNav(); renderMain(); window.scrollTo(0, 0); });
   const logoutLink = document.getElementById("logoutLink");
@@ -17468,7 +17468,7 @@ async function renderPerformerApp() {
         </div>
         <button class="btn-ghost" id="performerSettings" title="Settings — your details, bank and login" aria-label="Settings" style="margin-left:auto; padding:4px 10px;">⚙️</button>
         <button class="btn-ghost" id="performerRefresh" title="Refresh" style="padding:4px 10px;">🔄</button>
-        <a href="#" id="performerLogout" style="color:#C1602B; white-space:nowrap;">Log out</a>
+        <button type="button" class="logout-btn-top" id="performerLogout">⏻ Log out</button>
       </div>
       <div class="performer-tabs" id="performerTabs"></div>
       <div class="performer-body" id="performerBody"><p class="muted">Loading your events…</p></div>
