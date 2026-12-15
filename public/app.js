@@ -14382,9 +14382,29 @@ async function publishConfirmationPdf(lead) {
 // Opens at once. The agreement PDF, the documents list, the rider and the card are all prepared behind it at the same
 // time and drop into place; sending waits for the PDF, so a message never goes out without its link.
 const PDF_PENDING = "⏳ (link is being prepared…)";
+const EVENT_LINK_BLOCK = "🔗 Your event page — your contract, tech rider, hospitality rider, payments and balance, all in one place. Please add your venue, timings and on-site contacts there too:\n{eventLink}";
+// The confirmation's one link: the client's event page, which holds the agreement, rider, stage intro and payment details.
+// A saved template without {eventLink} gets this block after its first paragraph (and loses its own PDF line).
+function eventizeConfirmTpl(t) {
+  if (t.includes("{eventLink}")) return t;
+  const lines = t.split("\n"), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes("{pdfLink}")) { if (out.length && /\(PDF\):?\s*$/.test(out[out.length - 1])) out.pop(); continue; }
+    out.push(lines[i]);
+  }
+  const s = out.join("\n").replace(/\n{3,}/g, "\n\n"), at = s.indexOf("\n\n");
+  return at < 0 ? `${s}\n\n${EVENT_LINK_BLOCK}` : `${s.slice(0, at)}\n\n${EVENT_LINK_BLOCK}${s.slice(at)}`;
+}
 async function openConfirmationMessageModal(lead) {
   const root = document.getElementById("modalRoot");
   let docs = [], riderToken = null;
+  // The client's event page link (made now if it doesn't exist). Without it, the message falls back to the old links.
+  let eventLink = null, pageOpts = {};
+  try {
+    const cur = await api(`/api/leads/${lead.id}/client-page`);
+    const tok = cur.token || (await api(`/api/leads/${lead.id}/client-page`, { method: "POST", body: "{}" })).token;
+    if (tok) { eventLink = `${window.location.origin}/event/${tok}`; pageOpts = cur.options || {}; }
+  } catch (err) { eventLink = null; }
   const docsAsked = api("/api/documents").catch(() => []);
   const riderAsked = api(`/api/leads/${lead.id}/tech-rider`).then((r) => r.token || null).catch(() => null);
   const firstName = leadFirstName(lead) || "there";
@@ -14396,9 +14416,11 @@ async function openConfirmationMessageModal(lead) {
   const outstanding = Math.max(0, finalAmount - received + extraDue);
   const isPheras = lead.event_type === "pheras";
   const amountLine = ml.final_amount ? `\nTotal: ₹${Number(ml.final_amount).toLocaleString("en-IN")}` : "";
-  const tpl = MESSAGE_TEMPLATES.confirmed || TEMPLATE_META.confirmed.default;
+  const tpl0 = MESSAGE_TEMPLATES.confirmed || TEMPLATE_META.confirmed.default;
+  const tpl = eventLink ? eventizeConfirmTpl(tpl0) : tpl0.replace(/\n*[^\n]*\{eventLink\}[^\n]*/g, "").replace(/^🔗 Your event page[^\n]*$/m, "");
   const buildMessage = (pdfLink) => {
-  let message = fillTemplate(pdfLink ? tpl : (MESSAGE_TEMPLATES.confirmed ? tpl : TEMPLATE_META.confirmed.longDefault), {
+  let message = fillTemplate(eventLink || pdfLink ? tpl : (MESSAGE_TEMPLATES.confirmed ? tpl : TEMPLATE_META.confirmed.longDefault), {
+    eventLink: eventLink || "",
     pdfLink: pdfLink || "",
     firstName,
     clientName: lead.name || "",
@@ -14418,7 +14440,7 @@ async function openConfirmationMessageModal(lead) {
     rateTermsBlock: confirmationTermsBlock(lead),
   });
   // A custom-saved template from before the PDF existed: add the PDF link just before the sign-off.
-  if (pdfLink && !tpl.includes("{pdfLink}")) {
+  if (pdfLink && !eventLink && !tpl.includes("{pdfLink}")) {
     const pdfLine = `📄 Full booking details, notes & terms (PDF): ${pdfLink}`;
     const so = message.match(/\n(Warm regards,)/);
     message = so ? message.slice(0, so.index) + `\n\n${pdfLine}` + message.slice(so.index) : `${message}\n\n${pdfLine}`;
@@ -14430,7 +14452,7 @@ async function openConfirmationMessageModal(lead) {
   }
   // A custom-saved template from before this block existed won't have the
   // placeholder — slot the terms in before the sign-off so they're never missing.
-  if (!pdfLink && !tpl.includes("{rateTermsBlock}")) {
+  if (!pdfLink && !eventLink && !tpl.includes("{rateTermsBlock}")) {
     const termsBlock = confirmationTermsBlock(lead);
     const signoff = message.match(/\n(Warm regards,)/);
     message = signoff
@@ -14449,7 +14471,7 @@ async function openConfirmationMessageModal(lead) {
   // The stage introduction goes with the agreement, before the sign-off.
   const introBlock = `🎤 Stage introduction — please have your host or emcee announce this just before we come on stage:\n${stageIntroLink(lead)}`;
   const introAt = message.match(/\n(We look forward|Warm regards,)/);
-  if (stageIntroFor(lead)) message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
+  if (stageIntroFor(lead) && !eventLink) message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
   return message;
   };
   const firstDraft = buildMessage(PDF_PENDING);
@@ -14473,10 +14495,11 @@ async function openConfirmationMessageModal(lead) {
               ${hasBankQr ? `<button class="btn-ghost" id="qrBtn" style="font-size:12px; padding:4px 10px;">💳 Send payment QR separately</button>` : ""}
             </div>
           </div>
-          <div style="margin-top:14px;">
+          ${eventLink ? `<p class="muted small" style="margin-top:14px;">💰 The fee, payments received, balance and your bank/UPI details are on the event page's Commercials tab.</p>` : ""}
+          <div style="margin-top:14px;${eventLink ? " display:none;" : ""}">
             <label class="check-row" style="font-size:13.5px;">
-              <input type="checkbox" id="confirmBankDetailsCheckbox" ${(MESSAGE_TEMPLATES.bank_details || "").trim() ? "" : "disabled"} />
-              <span>💳 Include bank/UPI details</span>
+              <input type="checkbox" id="confirmBankDetailsCheckbox" ${(MESSAGE_TEMPLATES.bank_details || "").trim() ? (pageOpts.bank ? "checked" : "") : "disabled"} />
+              <span>💳 ${eventLink ? "Show bank/UPI details on the event page" : "Include bank/UPI details"}</span>
             </label>
             ${!(MESSAGE_TEMPLATES.bank_details || "").trim() ? `<p class="muted small" style="margin-top:4px; color:#B6752C;">No bank/UPI details on file — add them in Settings to enable this.</p>` : ""}
           </div>
@@ -14501,7 +14524,7 @@ async function openConfirmationMessageModal(lead) {
     docs = d; riderToken = t;
     const leadDocs = docs.filter((x) => x.lead_id === lead.id), generalDocs = docs.filter((x) => !x.lead_id);
     root.querySelector("#ceExtras").innerHTML = `
-          ${riderToken ? `
+          ${riderToken && !eventLink ? `
             <div style="margin-top:14px;">
               <label class="check-row" style="font-size:13.5px;">
                 <input type="checkbox" id="confirmRiderCheckbox" />
@@ -14511,10 +14534,10 @@ async function openConfirmationMessageModal(lead) {
           ` : ""}
           ${(leadDocs.length > 0 || generalDocs.length > 0) ? `
             <div style="margin-top:14px;">
-              <div class="section-label" style="margin-bottom:6px;">📎 Attach document links (optional)</div>
+              <div class="section-label" style="margin-bottom:6px;">${eventLink ? "📎 Also show on the event page (optional)" : "📎 Attach document links (optional)"}</div>
               ${leadDocs.map((d) => `
                 <label class="check-row" style="font-size:13.5px;">
-                  <input type="checkbox" class="confirm-doc-checkbox" data-doc-id="${d.id}" />
+                  <input type="checkbox" class="confirm-doc-checkbox" data-doc-id="${d.id}"${(pageOpts.docs || []).includes(d.id) ? " checked" : ""} />
                   <span>${d.notes || d.original_name}</span>
                 </label>
               `).join("")}
@@ -14522,12 +14545,12 @@ async function openConfirmationMessageModal(lead) {
                 <div class="muted small" style="margin-top:6px; margin-bottom:2px;">General documents</div>
                 ${generalDocs.map((d) => `
                   <label class="check-row" style="font-size:13.5px;">
-                    <input type="checkbox" class="confirm-doc-checkbox" data-doc-id="${d.id}" />
+                    <input type="checkbox" class="confirm-doc-checkbox" data-doc-id="${d.id}"${(pageOpts.docs || []).includes(d.id) ? " checked" : ""} />
                     <span>${d.notes || d.original_name}</span>
                   </label>
                 `).join("")}
               ` : ""}
-              <p class="muted small" style="margin-top:6px;">WhatsApp/email can't attach real files from a link like this — checked documents get added as links inside the message instead.</p>
+              <p class="muted small" style="margin-top:6px;">${eventLink ? "Ticked documents appear under “Your documents” on the client's event page, with the agreement, rider and stage introduction." : "WhatsApp/email can't attach real files from a link like this — checked documents get added as links inside the message instead."}</p>
             </div>
           ` : ""}
 `;
@@ -14536,15 +14559,22 @@ async function openConfirmationMessageModal(lead) {
   const pdfReady = publishConfirmationPdf(lead).then((link) => {
     if (!here()) return;
     if (link) ta.value = ta.value.split(PDF_PENDING).join(link);
-    else if (ta.value === firstDraft) ta.value = buildMessage(null);
+    else if (ta.value === firstDraft && !eventLink) ta.value = buildMessage(null);
     else ta.value = ta.value.split("\n").filter((l, i, all) => !l.includes(PDF_PENDING) && !(/\(PDF\):\s*$/.test(l) && (all[i + 1] || "").includes(PDF_PENDING))).join("\n");
-    root.querySelector("#cePdfState").textContent = link ? "✓ Agreement PDF is ready and linked in the message." : "⚠ The PDF couldn't be prepared. Close and try again, or send without it.";
+    root.querySelector("#cePdfState").textContent = link ? (eventLink ? "✓ The booking agreement is ready on the client's event page." : "✓ Agreement PDF is ready and linked in the message.") : "⚠ The PDF couldn't be prepared. Close and try again, or send without it.";
   });
   // Doc links are appended fresh at send-time rather than baked into the
   // textarea, so re-checking boxes or clicking WhatsApp then Email never
   // duplicates a link that's already there.
+  // Event page mode: the ticked documents and bank details go on the page, not into the message.
+  async function savePageOptions() {
+    if (!eventLink) return;
+    const picked = Array.from(root.querySelectorAll(".confirm-doc-checkbox:checked")).map((cb) => cb.dataset.docId);
+    try { await api(`/api/leads/${lead.id}/client-page/options`, { method: "POST", body: JSON.stringify({ docs: picked, bank: !!root.querySelector("#confirmBankDetailsCheckbox")?.checked }) }); } catch (err) { console.error("event page options:", err); }
+  }
   function finalMessage() {
     let base = root.querySelector("#ceMessage").value;
+    if (eventLink) return base;
     // Bank details go in the body of the message, before the sign-off —
     // not tacked on after "Warm regards" / the Instagram+website line like
     // the document links below, which read fine as a trailing P.S.
@@ -14586,6 +14616,7 @@ async function openConfirmationMessageModal(lead) {
       if (cardBlob && !cardLink) cardLink = await publishEventCard(lead, "confirmed", cardBlob);
     } catch (err) { cardLink = null; }
     await pdfReady;
+    await savePageOptions();
     btn.disabled = false; btn.textContent = label;
     if (!here()) return;
     const text = finalMessage();
@@ -14594,6 +14625,7 @@ async function openConfirmationMessageModal(lead) {
   });
   if (mailLink) root.querySelector("#mailBtn").addEventListener("click", async () => {
     await pdfReady;
+    await savePageOptions();
     if (!here()) return;
     window.location.href = `mailto:${lead.email}?subject=${encodeURIComponent("Your event is confirmed — Together, Out Loud")}&body=${encodeURIComponent(finalMessage())}`;
   });
@@ -15577,8 +15609,8 @@ const TEMPLATE_META = {
   confirmed: {
     label: "Confirmed client message",
     description: "Short message sent when you confirm an event — the basics only. The full details (client's notes, fees, inclusions, terms) are in a contract-style PDF linked via {pdfLink}. You can still tweak the message per-send. Location, Set, Duration, Fee, Advance, Outstanding, and what the client needs to arrange are pulled automatically from the lead.",
-    placeholders: ["firstName", "clientName", "experience", "date", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "pdfLink"],
-    default: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) is now confirmed! 🎉\n\n📅 Date: {date}\n📍 Location: {location}\n🎉 Occasion: {occasion}\n\n📄 Your detailed booking confirmation (PDF):\n{pdfLink}\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
+    placeholders: ["firstName", "clientName", "experience", "date", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "eventLink", "pdfLink"],
+    default: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) is now confirmed! 🎉\n\n📅 Date: {date}\n📍 Location: {location}\n🎉 Occasion: {occasion}\n\n" + EVENT_LINK_BLOCK + "\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
     longDefault: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) on {date}{cityClause} is now confirmed!{amountLine}\n\nWe are pleased to confirm our booking for: {clientName}\nLocation: {location}\nDate: {date}\nOccasion: {occasion}{notesLine}\nSet: {pieces} Pieces\nDuration: {duration}\nPerformance Fee: ₹{performanceFee}/-\nAdvance: ₹{advance}/-\nOutstanding: ₹{outstanding}\n\n{rateTermsBlock}\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
   },
   stage_intro: {

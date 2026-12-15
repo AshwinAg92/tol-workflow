@@ -7232,7 +7232,7 @@ function clientHubHtml(token, legs = [], opts = {}) {
 // link) and the conversation with us. Open until a week after the event; revocable; dies if the event is cancelled.
 async function loadClientPage(token) {
   if (!token || String(token).length < 16) return null;
-  const s = (await pool.query("SELECT cp.token, cp.lead_id, cp.revoked FROM client_pages cp WHERE cp.token = $1", [String(token)])).rows[0];
+  const s = (await pool.query("SELECT cp.token, cp.lead_id, cp.revoked, cp.options FROM client_pages cp WHERE cp.token = $1", [String(token)])).rows[0];
   if (!s || s.revoked) return null;
   // A combo's page stays open while any of its dates is still on, until a week after the last one.
   const dates = (await pool.query("SELECT date, stage FROM leads WHERE id = ANY($1) ORDER BY date ASC", [await comboLeadIds(s.lead_id)])).rows.filter((x) => x.stage !== "Cancelled");
@@ -7243,10 +7243,10 @@ async function loadClientPage(token) {
 }
 app.get("/api/leads/:id/client-page", requireAuth, requireAdmin, async (req, res) => {
   req.params.id = await comboMainId(req.params.id); // one page per combo, on its main date
-  const row = (await pool.query("SELECT token, created_at FROM client_pages WHERE lead_id = $1 AND revoked = 0 ORDER BY created_at DESC LIMIT 1", [req.params.id])).rows[0];
+  const row = (await pool.query("SELECT token, created_at, options FROM client_pages WHERE lead_id = $1 AND revoked = 0 ORDER BY created_at DESC LIMIT 1", [req.params.id])).rows[0];
   const lead = (await pool.query("SELECT client_requests, client_updated_at FROM leads WHERE id = $1", [req.params.id])).rows[0];
   if (!lead) return res.status(404).json({ error: "Event not found" });
-  res.json({ token: row ? row.token : null, createdAt: row ? row.created_at : null, clientRequests: lead.client_requests, clientUpdatedAt: lead.client_updated_at });
+  res.json({ token: row ? row.token : null, createdAt: row ? row.created_at : null, options: (() => { try { return JSON.parse(row?.options || "{}") || {}; } catch { return {}; } })(), clientRequests: lead.client_requests, clientUpdatedAt: lead.client_updated_at });
 });
 app.post("/api/leads/:id/client-page", requireAuth, requireAdmin, async (req, res) => {
   req.params.id = await comboMainId(req.params.id);
@@ -7260,6 +7260,15 @@ app.post("/api/leads/:id/client-page", requireAuth, requireAdmin, async (req, re
   await pool.query("INSERT INTO client_pages (token, lead_id, created_at, created_by) VALUES ($1,$2,$3,$4)", [token, req.params.id, new Date().toISOString(), req.user.username || null]);
   logActivity(req, `${cur ? "New" : "Created the"} client event page link for ${lead.name}`, req.params.id);
   res.status(201).json({ token });
+});
+// The documents (and payment details) the office picked for the client's event page.
+app.post("/api/leads/:id/client-page/options", requireAuth, requireAdmin, async (req, res) => {
+  const main = await comboMainId(req.params.id);
+  const docs = (Array.isArray(req.body?.docs) ? req.body.docs : []).map(String).slice(0, 30);
+  const ok = docs.length ? (await pool.query("SELECT id FROM documents WHERE id = ANY($1)", [docs])).rows.map((r) => r.id) : [];
+  const r = await pool.query("UPDATE client_pages SET options = $1 WHERE lead_id = $2 AND revoked = 0", [JSON.stringify({ docs: ok, bank: !!req.body?.bank }), main]);
+  if (!r.rowCount) return res.status(404).json({ error: "No event page yet" });
+  res.json({ ok: true });
 });
 app.post("/api/leads/:id/client-page/revoke", requireAuth, requireAdmin, async (req, res) => {
   await pool.query("UPDATE client_pages SET revoked = 1 WHERE lead_id = ANY($1)", [await comboLeadIds(req.params.id)]);
@@ -7341,11 +7350,56 @@ app.post("/event/:token/details", async (req, res) => {
   res.json({ ok: true, changed });
 });
 
+// The Commercials tab: fee, payments, balance and how to pay. Locked behind the last 4 digits of the client's phone,
+// so a forwarded link (event manager, sound vendor) doesn't show the money. The amounts are only sent after the right digits.
+const moneyPin = (lead) => { const d = String(lead.whatsapp_number || lead.phone || "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : null; };
+const moneyTries = new Map(); // token -> [failed attempt times]
+async function eventMoneyHtml(s, lead, comboIds) {
+  const tplOf = async (k) => ((await pool.query("SELECT template FROM message_templates WHERE key = $1", [k])).rows[0] || {}).template || "";
+  const agreed = (await pool.query("SELECT 1 FROM message_templates WHERE key = 'agreement_v2'")).rows.length > 0;
+  const bankText = (await tplOf("bank_details")).trim();
+  const qrId = (await tplOf("bank_qr_document_id")).trim();
+  // Commercials: the agreed fee, every payment received, and what is left — straight from the CRM's Payments.
+  const rupee = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+  const pays = (await pool.query("SELECT amount, payment_date, payment_mode FROM payments WHERE lead_id = ANY($1) AND type = 'payment' AND status = 'received' ORDER BY payment_date ASC", [comboIds])).rows;
+  const billed = Number((await pool.query("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE lead_id = ANY($1) AND type = 'client_reimbursement' AND status = 'due'", [comboIds])).rows[0].t);
+  const fee = Number(lead.final_amount || 0), paid = pays.reduce((a, p) => a + Number(p.amount || 0), 0), balance = Math.max(0, fee + billed - paid);
+  const moneyBox = fee ? `<h2>Your booking amount</h2><div class="c">
+      <div class="r"><span>Agreed fee</span><span><b>${rupee(fee)}</b></span></div>
+      ${billed ? `<div class="r"><span>Costs billed to you</span><span>${rupee(billed)} <span class="m">(e.g. food while travelling)</span></span></div>` : ""}
+      ${pays.map((p) => `<div class="r"><span>Paid ${escHtml(fmtWall(String(p.payment_date).slice(0, 10)))}</span><span>${rupee(p.amount)}${p.payment_mode ? ` <span class="m">· ${escHtml(p.payment_mode)}</span>` : ""}</span></div>`).join("")}
+      <div class="r" style="font-size:17px"><span><b>${balance ? "Balance to pay" : "Balance"}</b></span><span><b style="color:${balance ? "#A6432B" : "#1C7A80"}">${balance ? rupee(balance) : "✓ Fully paid — thank you!"}</b></span></div>
+      ${balance && (lead.balance_due_date || lead.date) ? `<div class="m" style="margin-top:6px">Please pay the balance by ${escHtml(fmtWall(String(lead.balance_due_date || lead.date).slice(0, 10)))}.</div>` : ""}
+    </div>` : `<h2>Your booking amount</h2><div class="c m">The agreed amount will appear here.</div>`;
+  const payBox = bankText || (qrId && qrId !== "none") ? `<h2>How to pay</h2><div class="c"><div style="white-space:pre-wrap">${escHtml(bankText)}</div>${qrId && qrId !== "none" ? `<div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(qrId)}/file" target="_blank" rel="noopener">📱 Payment QR code</a></div>` : ""}</div>` : "";
+  return `${moneyBox}${payBox}${agreed ? `<div class="m" style="margin-top:6px"><b>Payment terms:</b> ${escHtml(Agreement.PAY_BY)}</div>` : ""}
+    <div class="m" style="margin-top:10px">Paid something that isn't shown yet? Tell us in the 💬 Chat &amp; Documents tab and we'll update it.</div>`;
+}
+app.post("/event/:token/money", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const s = await loadClientPage(req.params.token);
+  if (!s) return res.status(404).json({ error: "This link is no longer available." });
+  const now = Date.now(), tries = (moneyTries.get(s.token) || []).filter((t) => now - t < 15 * 60e3);
+  if (tries.length >= 5) return res.status(429).json({ error: "Too many wrong tries. Please wait 15 minutes, or message us in Chat & Documents." });
+  const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [s.lead_id])).rows[0];
+  const pin = moneyPin(lead);
+  if (pin && String(req.body?.pin || "").replace(/\D/g, "") !== pin) {
+    tries.push(now); moneyTries.set(s.token, tries);
+    return res.status(403).json({ error: tries.length >= 5 ? "Too many wrong tries. Please wait 15 minutes, or message us in Chat & Documents." : `That's not right. ${5 - tries.length} tr${5 - tries.length === 1 ? "y" : "ies"} left.` });
+  }
+  moneyTries.delete(s.token);
+  res.json({ html: await eventMoneyHtml(s, lead, await comboLeadIds(s.lead_id)) });
+});
 app.get("/event/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   const shell = (body) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Your event — Together, Out Loud</title>
-<style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}.r{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed #EFE6D6;font-size:15px}.r:last-child{border-bottom:0}.r span:first-child{color:#7A6A58;min-width:110px}label{display:block;font-size:13px;color:#7A6A58;margin:10px 0 4px}.f{width:100%;box-sizing:border-box;padding:10px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.two{display:flex;gap:10px;align-items:flex-end}.two>div{flex:1}.btn{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:15px;cursor:pointer;text-decoration:none}</style></head><body><div class="w">${body}</div></body></html>`;
+<style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}.r{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed #EFE6D6;font-size:15px}.r:last-child{border-bottom:0}.r span:first-child{color:#7A6A58;min-width:110px}label{display:block;font-size:13px;color:#7A6A58;margin:10px 0 4px}.f{width:100%;box-sizing:border-box;padding:10px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.two{display:flex;gap:10px;align-items:flex-end}.two>div{flex:1}.btn{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:15px;cursor:pointer;text-decoration:none}
+.tabs{position:sticky;top:0;z-index:5;background:#FBF6EC;display:flex;flex-wrap:wrap;gap:6px;padding:10px 0;margin:12px 0 4px;border-bottom:1px solid #E9DFCF}
+.tabs button{border:1px solid #E6DDCB;background:#fff;color:#6B5B48;border-radius:999px;padding:8px 13px;font:inherit;font-size:14px;cursor:pointer}
+.tabs button.on{background:#B5541C;border-color:#B5541C;color:#fff}
+.tp{display:none}.tp.on{display:block}.tp>h2:first-child{margin-top:12px}
+.next{display:block;width:100%;margin-top:14px;padding:12px;border:1px dashed #D9C9AE;border-radius:10px;background:transparent;color:#B5541C;font:inherit;font-size:15px;cursor:pointer}</style></head><body><div class="w">${body}</div></body></html>`;
   const s = await loadClientPage(req.params.token);
   if (!s) return res.status(404).send(shell(`<h1>This link is no longer available</h1><p class="m">It may have expired or been replaced. Please ask Together, Out Loud for a fresh link.</p>`));
   const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [s.lead_id])).rows[0];
@@ -7389,12 +7443,42 @@ app.get("/event/:token", async (req, res) => {
   const v = (x) => escHtml(x || "");
   const drumsLine = lead.drums === "venue_kit" ? "🥁 Please arrange an acoustic drum kit through your sound vendor."
     : lead.drums === "v_drums" ? "🥁 Our drummer brings electronic drums (V-drums) — no drum kit needed from your side." : "";
+  // "Your documents": the agreement, rider, stage intro, anything the office picked, and payment details.
+  const opts = (() => { try { return JSON.parse(s.options || "{}") || {}; } catch { return {}; } })();
+  const agreement = (await pool.query("SELECT token FROM booking_pdfs WHERE lead_id = ANY($1) ORDER BY (lead_id = $2) DESC, updated_at DESC LIMIT 1", [comboIds, s.lead_id])).rows[0];
+  // The hospitality rider: this event's own copy first, else the library one.
+  const hospPdf = (await pool.query(`SELECT id FROM documents WHERE (notes ILIKE '%hospitality%' OR original_name ILIKE '%hospitality%') AND (lead_id = $1 OR lead_id IS NULL)
+    ORDER BY (lead_id IS NOT NULL) DESC, uploaded_at DESC LIMIT 1`, [s.lead_id])).rows[0];
+  const pickedDocs = (opts.docs || []).length ? (await pool.query("SELECT id, notes, original_name FROM documents WHERE id = ANY($1)", [opts.docs.filter((x) => x !== (hospPdf || {}).id && x !== (riderPdf || {}).id)])).rows : [];
+  const tplOf = async (k) => ((await pool.query("SELECT template FROM message_templates WHERE key = $1", [k])).rows[0] || {}).template || "";
+  const docLink = (href, icon, title, sub) => `<a href="${href}" target="_blank" rel="noopener" style="display:flex;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid #F0E6D6;color:#3A2A1A;text-decoration:none"><span style="font-size:22px">${icon}</span><span style="flex:1"><b>${title}</b>${sub ? `<br><span class="m">${sub}</span>` : ""}</span><span style="color:#B5541C;white-space:nowrap">Open ›</span></a>`;
+  const docRows = [
+    agreement ? docLink(`/booking/${encodeURIComponent(agreement.token)}.pdf`, "📄", "Contract (booking agreement)", "Your booking, what's included, payment and terms (PDF)") : "",
+    riderPdf ? docLink(`/api/documents/${encodeURIComponent(riderPdf.id)}/file`, "🎛", "Technical rider", "Please share with your event manager and sound vendor") : "",
+    rider ? docLink(`/rider/${encodeURIComponent(rider.token)}`, "🔊", riderPdf ? "Sound sheet for this event" : "Technical rider (sound)", "For your sound vendor") : "",
+    hospPdf ? docLink(`/api/documents/${encodeURIComponent(hospPdf.id)}/file`, "🏨", "Hospitality rider", "Stay, food and travel for the team") : "",
+    stageIntro ? docLink(`/stage-intro/${encodeURIComponent(lead.event_type || "")}`, "🎤", "Stage introduction", "For your host or emcee to read before we come on") : "",
+    ...pickedDocs.map((d) => docLink(`/api/documents/${encodeURIComponent(d.id)}/file`, "📎", escHtml(d.notes || String(d.original_name || "Document").replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_-]+/g, " ")), "")),
+  ].filter(Boolean).join("");
   res.send(shell(`<h1>Your event with Together, Out Loud</h1>
     <div class="m">Hi ${escHtml(first)} — everything about your event in one place. Fill in the few details below and message us any time; we see it straight away.</div>
+    ${(() => { const tabs = [["home", "🏠 Overview"], ["money", "💰 Commercials"], ["details", "📝 Your details"], ...(rider || riderPdf || drumsLine || stageIntro ? [["show", "🎤 Show day"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
+      return `<nav class="tabs" id="tabs">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`; })()}
+    <section class="tp" data-tab="home">
+    ${docRows ? `<h2>Your documents</h2><div class="c" style="padding-top:4px;padding-bottom:4px">${docRows}</div>` : ""}
+
     <h2>Event</h2>
     <div class="c">${rows.map(([k, x]) => `<div class="r"><span>${k}</span><span>${escHtml(x)}</span></div>`).join("")}
-      <div class="m" style="margin-top:8px">Something not right? Tell us in the messages below.</div></div>
-    ${agreed ? `<h2 id="whoarranges">Who arranges what</h2><div class="c">${Agreement.rows(lead, null).map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b><span style="white-space:nowrap;color:${tag(r)[1]}"><b>${escHtml(tag(r)[0])}</b></span></div><div class="m">${said(r)}</div></div>`).join("")}<div style="padding-top:10px"><b>Payment:</b> ${escHtml(Agreement.PAY_BY)}</div></div>` : ""}
+      <div class="m" style="margin-top:8px">Something not right? Tell us in the 💬 Chat &amp; Documents tab.</div></div>
+    ${(() => { const mine = agreed ? Agreement.rows(lead, null).filter((r) => r.arranges === "Client") : [];
+      return mine.length ? `<h2 id="whoarranges">What you arrange</h2><div class="c">${mine.map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b>${tag(r)[0].startsWith("✓") || / of /.test(tag(r)[0]) ? `<span style="white-space:nowrap;color:${tag(r)[1]}"><b>${escHtml(tag(r)[0])}</b></span>` : ""}</div><div class="m">${said(r)}</div></div>`).join("")}</div>` : ""; })()}
+    <button type="button" class="next" data-go="details">Next: add your venue, timings and contacts ›</button>
+    </section>
+    <section class="tp" data-tab="money"><div id="moneyBody">${moneyPin(lead) ? `<h2>Commercials</h2><form class="c" id="pinForm" onsubmit="return false">
+      <div>🔒 For your privacy, please enter the <b>last 4 digits of your phone number</b> to see the amounts.</div>
+      <div class="two" style="margin-top:10px"><div><input class="f" id="pinIn" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="• • • •" style="letter-spacing:.4em;text-align:center;font-size:20px"></div><div><button class="btn" id="pinGo" type="submit" style="width:100%">Show</button></div></div>
+      <div class="m" id="pinMsg" style="margin-top:8px"></div></form>` : await eventMoneyHtml(s, lead, comboIds)}</div></section>
+    <section class="tp" data-tab="details">
     <h2>Venue &amp; timing</h2>
     <form class="c" id="cpForm" onsubmit="return false">
       <label for="cpVenue">Venue name &amp; full address <span class="m">(a Google Maps link is fine too)</span></label>
@@ -7420,14 +7504,44 @@ app.get("/event/:token", async (req, res) => {
       <textarea class="f" id="cpFood" rows="2" placeholder="e.g. Lunch at the hotel 1 pm, dinner at the venue after the show">${v(lead.food_notes)}</textarea>
       <div style="margin-top:12px"><button class="btn" id="cpSave" type="button">Save details</button> <span class="m" id="cpMsg"></span></div>
     </form>
+    </section>
+    <section class="tp" data-tab="show">
     ${rider || riderPdf || drumsLine ? `<h2>${rider || riderPdf ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderPdf ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(riderPdf.id)}/file" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderPdf ? 14 : 0}px">${riderPdf ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
     ${stageIntro ? `<h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
       <div style="margin-top:10px;white-space:pre-wrap">${escHtml(stageIntro)}</div>
       <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>` : ""}
-    ${parts ? `<h2>Team travelling (${parts.people})</h2>${parts.idCards}` : ""}
-    ${parts || tStat.legs.length ? `<h2 id="travelplan">Travel plan</h2>${(parts && parts.legCards) || planHtml(tStat) || `<div class="c m">Travel plan will be shared shortly.</div>`}${(parts && parts.stayCards) || (tStat.stays.length ? stayPlanHtml(tStat.stays) : "") ? `<h2>Stay plan</h2>${(parts && parts.stayCards) || stayPlanHtml(tStat.stays)}` : ""}<div style="margin:4px 0 0"><a href="#whoarranges">↑ Back to who arranges what</a></div>` : ""}
-    ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Messages &amp; files", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
+    </section>
+    <section class="tp" data-tab="travel">
+    ${parts || tStat.legs.length ? `<h2 id="travelplan">Travel plan</h2>${(parts && parts.legCards) || planHtml(tStat) || `<div class="c m">Travel plan will be shared shortly.</div>`}${(parts && parts.stayCards) || (tStat.stays.length ? stayPlanHtml(tStat.stays) : "") ? `<h2>Stay plan</h2>${(parts && parts.stayCards) || stayPlanHtml(tStat.stays)}` : ""}` : ""}
+    ${parts ? `<h2>Team ID documents (${parts.people})</h2><div class="m" style="margin:-4px 0 8px">For booking tickets. Each person's ID is removed from this page once their tickets are booked.</div>${parts.idCards}` : ""}
+    </section>
+    <section class="tp" data-tab="messages">
+    ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Chat &amp; documents", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
+</section>
 <script>
+(function(){
+  // Tabs: one panel at a time; the tab is kept in the address (#details…) so a reload or a shared link opens it.
+  var tabs=document.querySelectorAll("#tabs button"), panels=document.querySelectorAll(".tp");
+  function show(k, scroll){ var ok=false; tabs.forEach(function(b){ var on=b.getAttribute("data-tab")===k; b.classList.toggle("on",on); if(on) ok=true; }); if(!ok) k="home";
+    tabs.forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-tab")===k); }); panels.forEach(function(p){ p.classList.toggle("on", p.getAttribute("data-tab")===k); });
+    if(history.replaceState) history.replaceState(null,"","#"+k); if(scroll) window.scrollTo(0, document.getElementById("tabs").offsetTop - 4); }
+  tabs.forEach(function(b){ b.onclick=function(){ show(b.getAttribute("data-tab"), true); }; });
+  document.querySelectorAll("[data-go]").forEach(function(b){ b.onclick=function(){ show(b.getAttribute("data-go"), true); }; });
+  // A link to something inside another tab (e.g. "#travelplan") opens that tab first.
+  function follow(h){ var el=h && document.getElementById(h); var p=el && el.closest(".tp"); if(p){ show(p.getAttribute("data-tab")); setTimeout(function(){ el.scrollIntoView({behavior:"smooth"}); },30); return true; } return false; }
+  document.addEventListener("click", function(e){ var a=e.target.closest && e.target.closest('a[href^="#"]'); if(a && follow(a.getAttribute("href").slice(1))) e.preventDefault(); });
+  var h=location.hash.slice(1); if(!follow(h)) show(h||"home");
+  // Commercials lock: the right 4 digits fetch the amounts; this phone remembers them so it doesn't ask again.
+  var pf=document.getElementById("pinForm");
+  if(pf){ var key="tolpin:"+${JSON.stringify(req.params.token)}, pin=document.getElementById("pinIn"), msg=document.getElementById("pinMsg");
+    function unlock(v, quiet){ document.getElementById("pinGo").disabled=true; if(!quiet) msg.textContent="Checking…";
+      fetch(${JSON.stringify("/event/" + encodeURIComponent(req.params.token) + "/money")},{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pin:v})})
+        .then(function(r){return r.json().then(function(j){if(!r.ok) throw new Error(j.error||"Could not check"); return j;})})
+        .then(function(j){ try{localStorage.setItem(key,v)}catch(e){} document.getElementById("moneyBody").innerHTML=j.html; })
+        .catch(function(e){ try{localStorage.removeItem(key)}catch(x){} if(!quiet) msg.textContent=e.message; document.getElementById("pinGo").disabled=false; pin.value=""; }); }
+    pf.onsubmit=function(){ var v=pin.value.replace(/\D/g,""); if(v.length!==4){ msg.textContent="Please enter 4 digits."; return false; } unlock(v); return false; };
+    var saved=null; try{saved=localStorage.getItem(key)}catch(e){} if(saved) unlock(saved, true); }
+})();
 (function(){
   var base=${JSON.stringify("/event/" + encodeURIComponent(req.params.token))};
   var $=function(id){return document.getElementById(id)};
@@ -8872,6 +8986,19 @@ function stayPlanHtml(stays, namesOf, ownRoomOf) {
 // Product rule: Prakriti Modi's name always comes before Ashwin's (both lead every list; everyone else keeps their order).
 const nameRank = (n) => (/^Prakriti/i.test(String(n || "")) ? 0 : /^Ashwin/i.test(String(n || "")) ? 1 : 2);
 const prakritiFirst = (rows, nameOf = (r) => r.name) => rows.map((r, i) => [r, i]).sort((a, b) => nameRank(nameOf(a[0])) - nameRank(nameOf(b[0])) || a[1] - b[1]).map((x) => x[0]);
+// Team ID copies are shown to the client only while the client still has tickets to book for that person.
+// Once every client-booked journey of theirs is booked (or they have none), their ID leaves the page and its link stops working.
+async function idsStillNeeded(s) {
+  const combo = await comboLeadIds(s.lead_id);
+  const legs = (await pool.query(`SELECT id, lead_id, booked_by, status, mode FROM travel_legs WHERE (lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)) AND mode <> 'stay'`, [combo])).rows
+    .filter((l) => combo.includes(l.lead_id) && !["other", "tol", "artist"].includes(l.booked_by) && !["booked", "self_arranged"].includes(l.status));
+  if (!legs.length) return new Set();
+  const open = (await pool.query("SELECT team_id FROM travel_leg_members WHERE leg_id = ANY($1) AND booked = 0", [legs.map((l) => l.id)])).rows.map((r) => r.team_id);
+  const need = new Set(open);
+  // Guests (old-style extra musicians) aren't on legs: their ID stays while any of the client's tickets is still to book.
+  for (const x of JSON.parse(s.team_ids || "[]")) if (String(x).startsWith("g:")) need.add(String(x));
+  return need;
+}
 async function tripPartsHtml(s) {
   const tok = encodeURIComponent(s.token);
   const allIds = JSON.parse(s.team_ids || "[]");
@@ -8897,7 +9024,12 @@ async function tripPartsHtml(s) {
       <div style="margin-top:6px">Travelling: ${who.map(escHtml).join(", ")}</div>${!["booked", "self_arranged"].includes(l.status) && members.rows.some((m) => m.leg_id === l.id && m.booked) ? `<div class="m">${(() => { const on = members.rows.filter((m) => m.leg_id === l.id && teamIds.includes(m.team_id)), list = (b) => on.filter((m) => !!m.booked === b).map((m) => escHtml(m.name)).join(", "); return [list(true) ? `✓ Booked: ${list(true)}` : "", list(false) ? `Still to be booked: <b>${list(false)}</b>` : ""].filter(Boolean).join("<br>"); })()}</div>` : ""}
       ${ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("")}</div>`;
   }).join("");
-  const idCards = [...trav.team, ...trav.guests].map((t) => `<div class="c"><b>${escHtml(t.name)}</b>
+  const need = await idsStillNeeded(s);
+  const showIds = [...trav.team.filter((t) => need.has(t.id)), ...trav.guests.filter((g) => need.has(g.key))];
+  const doneNames = [...trav.team.filter((t) => !need.has(t.id)), ...trav.guests.filter((g) => !need.has(g.key))].map((t) => t.name);
+  const hiddenNote = doneNames.length
+    ? `<div class="c"><div>✓ No tickets left to book for: <b>${doneNames.map(escHtml).join(", ")}</b></div><div class="m" style="margin-top:4px">🔒 Their ID copies have been removed from this page for their privacy. Thank you!</div></div>` : "";
+  const idCards = hiddenNote + showIds.map((t) => `<div class="c"><b>${escHtml(t.name)}</b>
       ${t.docs.length === 0 ? `<div class="m" style="color:#A6432B">ID not available — we'll send it separately.</div>` : t.docs.map((d) => {
         const url = `/trip/${tok}/id/${d.id}`;
         return `<div style="margin-top:8px"><span class="m">${escHtml(d.label || d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="ID">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open / download</a></div>`;
@@ -8946,7 +9078,8 @@ app.get("/trip/:token/id/:docId", async (req, res) => {
   const s = await loadTravelShare(req.params.token);
   if (!s) return res.status(404).send("Link no longer available");
   const trav = await loadTravellers(await comboLeadIds(s.lead_id), JSON.parse(s.team_ids || "[]"));
-  const allowed = new Set([...trav.team, ...trav.guests].flatMap((t) => t.docs.map((x) => x.id)));
+  const need = await idsStillNeeded(s);
+  const allowed = new Set([...trav.team.filter((t) => need.has(t.id)), ...trav.guests.filter((g) => need.has(g.key))].flatMap((t) => t.docs.map((x) => x.id)));
   const d = allowed.has(req.params.docId) ? (await pool.query("SELECT original_name, mime_type, file_data FROM team_id_docs WHERE id = $1", [req.params.docId])).rows[0] : null;
   if (!d || !d.file_data) return res.status(404).send("File not found");
   res.setHeader("Content-Type", d.mime_type || "application/octet-stream");

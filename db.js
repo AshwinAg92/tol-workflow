@@ -1200,6 +1200,8 @@ async function setup() {
     created_by TEXT,
     revoked INTEGER NOT NULL DEFAULT 0
   )`);
+  // What the office chose to show on the client's event page: { docs: [document ids], bank: true/false }.
+  await pool.query(`ALTER TABLE client_pages ADD COLUMN IF NOT EXISTS options TEXT`);
   await pool.query(`ALTER TABLE temp_artists ADD COLUMN IF NOT EXISTS migrated_assignment_id TEXT`);
   {
     const ins = (await pool.query("SELECT musician_id, instrument FROM musician_instruments ORDER BY instrument ASC")).rows;
