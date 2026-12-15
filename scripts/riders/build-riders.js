@@ -1,3 +1,5 @@
+// NOTE: the live rider now comes from rider-doc.js (editable in Settings → 🎛 Tech rider, served at /tech-rider/:pcs).
+// This script only makes the fixed PDF copies kept in the Documents library.
 // Builds the standard 5 / 6 / 7 pcs Technical Riders (Part A organiser + Part B sound vendor + stage layout)
 // as HTML, then prints each to PDF with headless Edge/Chrome into seed/riders.
 // Run:  node scripts/riders/build-riders.js            (PDFs)

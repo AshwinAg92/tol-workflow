@@ -7418,9 +7418,13 @@ app.get("/event/:token", async (req, res) => {
   const isCombo = dates.length > 1;
   const rider = (await pool.query("SELECT token FROM tech_riders WHERE lead_id = ANY($1) ORDER BY (lead_id = $2) DESC LIMIT 1", [comboIds, s.lead_id])).rows[0];
   // The event-manager Technical Rider PDF for this band size: the event's own copy first, else the library one.
-  const riderPdf = (await pool.query(`SELECT id, notes FROM documents WHERE notes ILIKE '%tech%rider%' AND (lead_id = $1 OR lead_id IS NULL)
+  const riderPdf = (await pool.query(`SELECT id, notes, lead_id FROM documents WHERE notes ILIKE '%tech%rider%' AND (lead_id = $1 OR lead_id IS NULL)
     AND (notes !~* '[0-9]+\\s*pcs' OR $2::int IS NULL OR substring(notes from '([0-9]+)\\s*pcs')::int = $2::int)
     ORDER BY (lead_id IS NOT NULL) DESC, uploaded_at DESC LIMIT 1`, [s.lead_id, /^\d+$/.test(String(lead.pcs || "").trim()) ? Number(lead.pcs) : null])).rows[0];
+  // Standard band sizes use the live rider built from Settings → 🎛 Tech rider; an event's own uploaded rider still wins.
+  const riderPcs = /^\d+$/.test(String(lead.pcs || "").trim()) ? Number(lead.pcs) : null;
+  const riderHref = riderPcs && riderDoc.SIZES.includes(riderPcs) && !(riderPdf && riderPdf.lead_id) ? `/tech-rider/${riderPcs}`
+    : riderPdf ? `/api/documents/${encodeURIComponent(riderPdf.id)}/file` : "";
   const share = (await pool.query("SELECT * FROM travel_shares WHERE lead_id = ANY($1) AND revoked = 0 AND expires_at > $2 ORDER BY created_at DESC LIMIT 1", [comboIds, new Date().toISOString()])).rows[0];
   const parts = share ? await tripPartsHtml(share) : null;
   const first = String(lead.first_name || lead.name || "").trim().split(/\s+/)[0];
@@ -7464,15 +7468,15 @@ app.get("/event/:token", async (req, res) => {
   const docLink = (href, icon, title, sub) => `<a href="${href}" target="_blank" rel="noopener" style="display:flex;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid #F0E6D6;color:#3A2A1A;text-decoration:none"><span style="font-size:22px">${icon}</span><span style="flex:1"><b>${title}</b>${sub ? `<br><span class="m">${sub}</span>` : ""}</span><span style="color:#B5541C;white-space:nowrap">Open ›</span></a>`;
   const docRows = [
     agreement ? docLink(`/booking/${encodeURIComponent(agreement.token)}.pdf`, "📄", "Contract (booking agreement)", "Your booking, what's included, payment and terms (PDF)") : "",
-    riderPdf ? docLink(`/api/documents/${encodeURIComponent(riderPdf.id)}/file`, "🎛", "Technical rider", "Please share with your event manager and sound vendor") : "",
-    rider ? docLink(`/rider/${encodeURIComponent(rider.token)}`, "🔊", riderPdf ? "Sound sheet for this event" : "Technical rider (sound)", "For your sound vendor") : "",
+    riderHref ? docLink(riderHref, "🎛", "Technical rider", "Please share with your event manager and sound vendor") : "",
+    rider ? docLink(`/rider/${encodeURIComponent(rider.token)}`, "🔊", riderHref ? "Sound sheet for this event" : "Technical rider (sound)", "For your sound vendor") : "",
     hospPdf ? docLink(`/api/documents/${encodeURIComponent(hospPdf.id)}/file`, "🏨", "Hospitality rider", "Stay, food and travel for the team") : "",
     stageIntro ? docLink(`/stage-intro/${encodeURIComponent(lead.event_type || "")}`, "🎤", "Stage introduction", "For your host or emcee to read before we come on") : "",
     ...pickedDocs.map((d) => docLink(`/api/documents/${encodeURIComponent(d.id)}/file`, "📎", escHtml(d.notes || String(d.original_name || "Document").replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_-]+/g, " ")), "")),
   ].filter(Boolean).join("");
   res.send(shell(`<h1>Your event with Together, Out Loud</h1>
     <div class="m">Hi ${escHtml(first)} — everything about your event in one place. Fill in the few details below and message us any time; we see it straight away.</div>
-    ${(() => { const tabs = [["home", "🏠 Overview"], ["money", "💰 Commercials"], ["details", "📝 Your details"], ...(rider || riderPdf || drumsLine || stageIntro ? [["show", "🎤 Show day"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
+    ${(() => { const tabs = [["home", "🏠 Overview"], ["money", "💰 Commercials"], ["details", "📝 Your details"], ...(rider || riderHref || drumsLine || stageIntro ? [["show", "🎤 Show day"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
       return `<nav class="tabs" id="tabs">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`; })()}
     <section class="tp" data-tab="home">
     ${docRows ? `<h2>Your documents</h2><div class="c" style="padding-top:4px;padding-bottom:4px">${docRows}</div>` : ""}
@@ -7516,7 +7520,7 @@ app.get("/event/:token", async (req, res) => {
     </form>
     </section>
     <section class="tp" data-tab="show">
-    ${rider || riderPdf || drumsLine ? `<h2>${rider || riderPdf ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderPdf ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(riderPdf.id)}/file" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderPdf ? 14 : 0}px">${riderPdf ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
+    ${rider || riderHref || drumsLine ? `<h2>${rider || riderHref ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderHref ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="${riderHref}" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderHref ? 14 : 0}px">${riderHref ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
     ${stageIntro ? `<h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
       <div style="margin-top:10px;white-space:pre-wrap">${escHtml(stageIntro)}</div>
       <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>` : ""}
@@ -9434,6 +9438,45 @@ app.put("/api/my/sticky-note", requireAuth, async (req, res) => {
     ON CONFLICT (user_id) DO UPDATE SET content = $2, updated_at = $3
   `, [req.user.id, content || "", new Date().toISOString()]);
   res.json({ ok: true });
+});
+
+// ---------- Tech rider (5 / 6 / 7 pcs) from the editable template in Settings → 🎛 Tech rider ----------
+const riderDoc = require("./rider-doc");
+async function riderTemplate() {
+  const row = (await pool.query("SELECT template, updated_at FROM message_templates WHERE key = 'tech_rider_template'")).rows[0];
+  if (row) { try { return { template: JSON.parse(row.template), isDefault: false, updatedAt: row.updated_at }; } catch (e) { /* fall back */ } }
+  return { template: riderDoc.DEFAULT_TEMPLATE, isDefault: true, updatedAt: null };
+}
+app.get("/api/tech-rider-template", requireAuth, requireAdmin, async (req, res) => {
+  const t = await riderTemplate();
+  res.json({ ...t, placeholders: riderDoc.PLACEHOLDERS, sizes: riderDoc.SIZES });
+});
+app.put("/api/tech-rider-template", requireAuth, requireAdmin, async (req, res) => {
+  let tpl;
+  try { tpl = riderDoc.cleanTemplate(req.body && req.body.template); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const now = new Date().toISOString();
+  await pool.query(`INSERT INTO message_templates (key, template, updated_at) VALUES ('tech_rider_template', $1, $2)
+    ON CONFLICT (key) DO UPDATE SET template = $1, updated_at = $2`, [JSON.stringify(tpl), now]);
+  logActivity(req, "Tech rider template updated");
+  res.json({ template: tpl, isDefault: false, updatedAt: now });
+});
+app.delete("/api/tech-rider-template", requireAuth, requireAdmin, async (req, res) => {
+  await pool.query("DELETE FROM message_templates WHERE key = 'tech_rider_template'");
+  logActivity(req, "Tech rider template reset to the standard one");
+  res.json({ template: riderDoc.DEFAULT_TEMPLATE, isDefault: true, updatedAt: null });
+});
+// Preview of unsaved changes from the editor (admin only).
+app.post("/api/tech-rider-template/preview/:pcs", requireAuth, requireAdmin, async (req, res) => {
+  let tpl;
+  try { tpl = riderDoc.cleanTemplate(req.body && req.body.template); } catch (e) { return res.status(400).send(e.message); }
+  res.type("html").send(riderDoc.renderRiderPage(tpl, Number(req.params.pcs), { toolbar: false }));
+});
+// The rider itself: public (shared with organisers and sound vendors), nothing private in it.
+app.get("/tech-rider/:pcs", async (req, res) => {
+  const n = Number(req.params.pcs);
+  if (!riderDoc.SIZES.includes(n)) return res.redirect("/tech-rider/7");
+  const { template } = await riderTemplate();
+  res.set("Cache-Control", "no-cache").type("html").send(riderDoc.renderRiderPage(template, n));
 });
 
 // ---------- Tech rider builder ----------

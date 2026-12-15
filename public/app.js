@@ -16590,11 +16590,250 @@ function openNotInterestedReportModal() {
 }
 
 // Settings tabs: [key, label, which section titles belong there]. Anything unmatched goes to "Connections & data".
+// ---------- Settings → 🎛 Tech rider: one editable template makes the 5 / 6 / 7 pcs riders (/tech-rider/:pcs) ----------
+function riderTemplateCardHtml() {
+  return `
+    <div class="card" style="margin-bottom:16px;" id="riderTplCard">
+      <div class="section-label">Tech rider template</div>
+      <p class="muted small" style="margin-top:-4px;">One template makes the <b>5, 6 and 7 pcs</b> riders. Clients' event pages link to the live rider for their band size, so a saved change shows everywhere straight away.
+        Write <b>**word**</b> for bold. In <b>Sizes</b>, type the band sizes a row is for (e.g. <b>6,7</b>); leave it blank for every size. The stage drawing on the last page follows the band size by itself.</p>
+      <div id="rtPh" class="muted small" style="margin:-2px 0 10px;"></div>
+      <div id="rtBody"><p class="muted small">Loading…</p></div>
+      <div class="rt-bar">
+        <span class="muted small">Preview:</span>
+        <button class="btn-ghost" type="button" data-rt-prev="5">5 pcs</button><button class="btn-ghost" type="button" data-rt-prev="6">6 pcs</button><button class="btn-ghost" type="button" data-rt-prev="7">7 pcs</button>
+        <span style="flex:1"></span>
+        <span class="muted small" id="rtStatus" role="status"></span>
+        <button class="btn-ghost" type="button" id="rtReset">Reset to standard</button>
+        <button class="btn" type="button" id="rtSave">Save</button>
+      </div>
+    </div>`;
+}
+
+function wireRiderTemplateEditor(main) {
+  const card = main.querySelector("#riderTplCard");
+  if (!card) return;
+  if (!document.getElementById("rtStyle")) {
+    const st = document.createElement("style");
+    st.id = "rtStyle";
+    st.textContent = `
+      #riderTplCard details.rt-sec{border:1px solid #E6DDCB;border-radius:10px;margin:0 0 8px;background:#fff}
+      #riderTplCard details.rt-sec>summary{cursor:pointer;padding:9px 12px;font-weight:700;list-style:none;display:flex;gap:8px;align-items:center}
+      #riderTplCard details.rt-sec>summary::before{content:"▸";color:#C1602B}#riderTplCard details.rt-sec[open]>summary::before{content:"▾"}
+      #riderTplCard .rt-in{padding:4px 12px 12px}
+      #riderTplCard .rt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:8px}
+      #riderTplCard .rt-row{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr)) 62px auto;gap:6px;align-items:start;padding:6px 0;border-top:1px dashed #EFE6D6}
+      #riderTplCard .rt-row textarea{min-height:34px;resize:vertical;font-size:13px;padding:6px 8px;width:100%;box-sizing:border-box}
+      #riderTplCard .rt-row input{font-size:13px;padding:6px;width:100%;box-sizing:border-box}
+      #riderTplCard .rt-head{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr)) 62px auto;gap:6px;font-size:11px;color:#8a7a66;font-weight:700;text-transform:uppercase}
+      #riderTplCard .rt-head input{font-size:12px;padding:4px 6px;font-weight:700;width:100%;box-sizing:border-box}
+      #riderTplCard .rt-btns{display:flex;gap:2px;flex-wrap:nowrap}
+      #riderTplCard .rt-btns button{border:1px solid #E6DDCB;background:#fff;border-radius:6px;padding:4px 7px;cursor:pointer;font-size:12px}
+      #riderTplCard .rt-tbl{background:#FBF8F3;border-radius:8px;padding:8px 10px;margin:8px 0}
+      #riderTplCard .rt-bar{position:sticky;bottom:0;background:#fff;border-top:1px solid #E6DDCB;padding:10px 0 4px;margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;z-index:2}
+      #riderTplCard .rt-chip{display:inline-block;background:#F3EEF8;color:#6b4fa0;border-radius:999px;padding:1px 8px;margin:2px 3px 0 0;font-family:monospace;font-size:12px;cursor:help}
+      #riderTplCard .rt-opt{font-size:11px;display:flex;gap:4px;align-items:center;white-space:nowrap}
+      @media (max-width:700px){#riderTplCard .rt-row,#riderTplCard .rt-head{grid-template-columns:1fr!important}#riderTplCard .rt-row{border-top:2px solid #E6DDCB;padding-top:10px;margin-top:4px}#riderTplCard .rt-c::before{content:attr(data-l);display:block;font-size:11px;color:#8a7a66;font-weight:700;text-transform:uppercase;margin-bottom:2px}#riderTplCard .rt-head{display:none}}`;
+    document.head.appendChild(st);
+  }
+  const body = card.querySelector("#rtBody"), status = card.querySelector("#rtStatus");
+  let T = null, dirty = false;
+  const open = new Set(["cover"]);
+  const PART = { top: "At a glance (top of page 1)", A: "Part A · organiser", B: "Part B · sound vendor" };
+  const setStatus = (t, color) => { status.textContent = t; status.style.color = color || ""; };
+  const markDirty = () => { dirty = true; setStatus("Unsaved changes", "#C1602B"); };
+  const at = (path) => path.split(".").reduce((o, k) => (o == null ? o : o[k]), T);
+  const setAt = (path, val) => {
+    const ks = path.split("."), last = ks.pop();
+    const o = ks.reduce((x, k) => x[k], T);
+    o[last] = val;
+  };
+  const inp = (path, ph, max) => `<input data-k="${path}" value="${escH(at(path) || "")}" placeholder="${escH(ph || "")}" maxlength="${max || 300}" />`;
+  const btns = (arrPath, i) => `<div class="rt-btns"><button type="button" title="Move up" data-act="up" data-p="${arrPath}" data-i="${i}">↑</button><button type="button" title="Move down" data-act="down" data-p="${arrPath}" data-i="${i}">↓</button><button type="button" title="Delete" data-act="del" data-p="${arrPath}" data-i="${i}">✕</button></div>`;
+
+  // A table: column names, then one line per row (cells + Sizes + buttons).
+  function tableEd(tp, tb) {
+    const band = tb.kind === "band", inputs = tb.kind === "inputs";
+    const cellCols = band ? tb.head.length - 1 : tb.head.length;
+    const gtc = inputs ? ` grid-template-columns:76px repeat(${cellCols - 1},minmax(0,1fr)) 62px auto;` : "";
+    const headCells = tb.head.map((h, i) => (band && i === 0) ? "" : `<input data-k="${tp}.head.${i}" value="${escH(h)}" maxlength="60" title="Column name" />`).filter(Boolean).join("");
+    const note = band ? `<div class="muted small">IEM numbers (1, 2, 3…) fill in by themselves, in this order. These names also make the "IEM mixes" box and {bandList}.</div>`
+      : inputs ? `<div class="muted small">First box = <b>how many channels</b> the row takes (1, 2…). Channel numbers fill in by themselves. Tick <b>Optional</b> to leave a row out of the channel count.</div>` : "";
+    const rows = tb.rows.map((r, ri) => `<div class="rt-row" style="--cols:${cellCols};${gtc}">
+        ${Array.from({ length: cellCols }, (_, ci) => inputs && ci === 0
+          ? `<div><input data-k="${tp}.rows.${ri}.c.0" value="${escH(r.c[0] || "")}" inputmode="numeric" maxlength="2" title="Channels" placeholder="Channels" />
+             <label class="rt-opt"><input type="checkbox" data-opt="${tp}.rows.${ri}" ${r.opt ? "checked" : ""} style="width:auto"/>Optional</label></div>`
+          : `<div class="rt-c" data-l="${escH(tb.head[band ? ci + 1 : ci] || "")}"><textarea data-k="${tp}.rows.${ri}.c.${ci}" rows="1" maxlength="900" placeholder="${escH(tb.head[band ? ci + 1 : ci] || "")}">${escH(r.c[ci] || "")}</textarea></div>`).join("")}
+        <input data-k="${tp}.rows.${ri}.s" value="${escH(r.s || "")}" placeholder="Sizes: all" maxlength="20" title="Band sizes this row is for, e.g. 6,7 (blank = all)" />
+        ${btns(`${tp}.rows`, ri)}
+      </div>`).join("");
+    return `<div class="rt-tbl">${note}
+      <div class="rt-head" style="--cols:${cellCols};${gtc}">${headCells}<span>Sizes</span><span></span></div>
+      ${rows}
+      <button class="btn-ghost" type="button" data-act="addRow" data-p="${tp}.rows" data-cols="${cellCols}" style="margin-top:6px;">+ Add row</button>
+    </div>`;
+  }
+
+  function draw() {
+    const secs = T.sections;
+    const count = { top: 0, A: 0, B: 0 };
+    const secHtml = secs.map((s, si) => {
+      const no = s.part === "top" ? "i" : String(++count[s.part]);
+      const key = `s${si}`;
+      return `<details class="rt-sec" data-open="${key}" ${open.has(key) ? "open" : ""}>
+        <summary><span class="muted small" style="font-weight:600;">${escH(PART[s.part] || "")}</span> ${escH(no)}. ${escH(s.title || "(no title)")}</summary>
+        <div class="rt-in">
+          <div class="rt-grid">
+            <div><label>Section title</label>${inp(`sections.${si}.title`, "e.g. Stage", 120)}</div>
+            <div><label>Badge (optional)</label>${inp(`sections.${si}.tag`, "e.g. Mandatory", 40)}</div>
+            <div><label>Where</label><select data-k="sections.${si}.part">${Object.entries(PART).map(([k, l]) => `<option value="${k}" ${s.part === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          </div>
+          ${s.tables.map((tb, ti) => tableEd(`sections.${si}.tables.${ti}`, tb)).join("")}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+            <button class="btn-ghost" type="button" data-act="addTable" data-p="sections.${si}.tables">+ Add a table</button>
+            ${s.tables.length > 1 && !s.tables[s.tables.length - 1].kind ? `<button class="btn-ghost" type="button" data-act="del" data-p="sections.${si}.tables" data-i="${s.tables.length - 1}">Remove last table</button>` : ""}
+            <span style="flex:1"></span>
+            <button class="btn-ghost" type="button" data-act="up" data-p="sections" data-i="${si}">↑ Move section up</button>
+            <button class="btn-ghost" type="button" data-act="down" data-p="sections" data-i="${si}">↓ Down</button>
+            ${s.tables.some((t) => t.kind) ? "" : `<button class="btn-ghost" type="button" data-act="del" data-p="sections" data-i="${si}" style="color:#B23A3A;">Delete section</button>`}
+          </div>
+        </div>
+      </details>`;
+    }).join("");
+    const L = T.layout;
+    const listEd = (p, rows) => `<div class="rt-tbl"><div class="rt-head" style="--cols:1"><span>Line</span><span>Sizes</span><span></span></div>
+      ${rows.map((r, ri) => `<div class="rt-row" style="--cols:1"><textarea data-k="${p}.${ri}.c.0" rows="1" maxlength="300">${escH(r.c[0] || "")}</textarea>
+        <input data-k="${p}.${ri}.s" value="${escH(r.s || "")}" placeholder="all" maxlength="20" />${btns(p, ri)}</div>`).join("")}
+      <button class="btn-ghost" type="button" data-act="addRow" data-p="${p}" data-cols="1" style="margin-top:6px;">+ Add line</button></div>`;
+    body.innerHTML = `
+      <details class="rt-sec" data-open="cover" ${open.has("cover") ? "open" : ""}><summary>Cover, contact and band names</summary><div class="rt-in">
+        <div class="rt-grid">
+          <div><label>Title</label>${inp("header.title", "TECHNICAL RIDER", 80)}</div>
+          <div><label>Version line</label>${inp("header.versionLine", "Version 3 · December 2026", 120)}</div>
+          <div><label>Formats line</label>${inp("header.formats", "", 200)}</div>
+          <div><label>Contact ({contact})</label>${inp("contact", "Name · number", 200)}</div>
+        </div>
+        <label>Note under the title</label>${inp("header.note", "", 400)}
+        <div class="rt-grid" style="margin-top:8px;">
+          ${[5, 6, 7].map((n) => `<div><label>${n} pcs is called ({label})</label>${inp(`labels.${n}`, `${n} pcs`, 60)}</div>`).join("")}
+        </div>
+        <div class="rt-grid">
+          <div><label>Part A heading</label>${inp("partHeads.A.title", "", 120)}</div><div><label>Part A, small text</label>${inp("partHeads.A.sub", "", 300)}</div>
+          <div><label>Part B heading</label>${inp("partHeads.B.title", "", 120)}</div><div><label>Part B, small text</label>${inp("partHeads.B.sub", "", 300)}</div>
+        </div>
+      </div></details>
+      ${secHtml}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px;align-items:center;">
+        <span class="muted small">Add a section to</span>
+        <button class="btn-ghost" type="button" data-act="addSec" data-part="A">Part A</button>
+        <button class="btn-ghost" type="button" data-act="addSec" data-part="B">Part B</button>
+      </div>
+      <details class="rt-sec" data-open="layout" ${open.has("layout") ? "open" : ""}><summary>Stage layout page (last page)</summary><div class="rt-in">
+        <p class="muted small" style="margin-top:0;">The drawing follows the band size. The Legend and IEM mixes boxes fill in by themselves; the text below is yours.</p>
+        <label>Stage size line</label>${inp("layout.size", "", 200)}
+        <label style="margin-top:8px;display:block;">Key stage notes</label>${listEd("layout.keynotes", L.keynotes)}
+        ${L.boxes.map((bx, bi) => `<div class="rt-grid" style="margin-top:10px;"><div><label>Box ${bi + 1} title</label>${inp(`layout.boxes.${bi}.title`, "", 40)}</div>
+          <div><label>Colour</label><select data-k="layout.boxes.${bi}.color">${["blue", "green", "orange", "purple", "grey"].map((c) => `<option ${bx.color === c ? "selected" : ""}>${c}</option>`).join("")}</select></div></div>
+          ${listEd(`layout.boxes.${bi}.rows`, bx.rows)}`).join("")}
+        <label style="margin-top:8px;display:block;">Bottom bar</label>${inp("layout.bar", "", 300)}
+      </div></details>`;
+    fitAll(body);
+  }
+  // Text boxes grow to fit their text (only measurable once their section is open).
+  function fitAll(root) {
+    root.querySelectorAll("textarea").forEach((ta) => { if (!ta.offsetParent) return; ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + 2, 200) + "px"; });
+  }
+
+  body.addEventListener("toggle", (e) => {
+    const d = e.target.closest && e.target.closest("details[data-open]");
+    if (d) { if (d.open) { open.add(d.dataset.open); fitAll(d); } else open.delete(d.dataset.open); }
+  }, true);
+  body.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.dataset.k) {
+      setAt(el.dataset.k, el.value);
+      if (el.tagName === "TEXTAREA") { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight + 2, 200) + "px"; }
+      markDirty();
+    }
+  });
+  body.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset.opt) { const r = at(el.dataset.opt); if (el.checked) r.opt = 1; else delete r.opt; markDirty(); }
+    if (el.tagName === "SELECT" && el.dataset.k) { setAt(el.dataset.k, el.value); markDirty(); if (/\.part$/.test(el.dataset.k)) draw(); }
+  });
+  body.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const act = b.dataset.act, i = Number(b.dataset.i);
+    const arr = b.dataset.p ? at(b.dataset.p) : null;
+    if (act === "addRow") arr.push({ c: Array.from({ length: Number(b.dataset.cols) || 2 }, () => "") });
+    else if (act === "addTable") arr.push({ head: ["Item", "Requirement"], rows: [{ c: ["", ""] }] });
+    else if (act === "addSec") {
+      const part = b.dataset.part;
+      let idx = T.sections.length;
+      for (let k = T.sections.length - 1; k >= 0; k--) if (T.sections[k].part === part) { idx = k + 1; break; }
+      T.sections.splice(idx, 0, { part, title: "New section", tables: [{ head: ["Item", "Requirement"], rows: [{ c: ["", ""] }] }] });
+      open.clear(); open.add(`s${idx}`);
+    } else if (act === "del") {
+      const isSec = b.dataset.p === "sections";
+      if (isSec && !confirm(`Delete the section "${T.sections[i].title}"?`)) return;
+      arr.splice(i, 1);
+      if (isSec) open.clear();
+    } else if (act === "up" || act === "down") {
+      const j = act === "up" ? i - 1 : i + 1;
+      if (j < 0 || j >= arr.length) return;
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+      if (b.dataset.p === "sections") { open.clear(); open.add(`s${j}`); }
+    } else return;
+    markDirty();
+    draw();
+  });
+
+  const load = (j) => {
+    T = JSON.parse(JSON.stringify(j.template));
+    T.sections.forEach((s) => { s.tables = s.tables || []; s.tables.forEach((t) => { t.rows = t.rows || []; t.rows.forEach((r) => { r.c = r.c || []; }); }); });
+    T.layout = T.layout || {}; T.layout.keynotes = T.layout.keynotes || []; T.layout.boxes = T.layout.boxes || [];
+    T.header = T.header || {}; T.partHeads = T.partHeads || { A: {}, B: {} }; T.labels = T.labels || {};
+    dirty = false;
+    setStatus(j.isDefault ? "Using the standard rider" : `Saved ${j.updatedAt ? new Date(j.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : ""}`);
+    draw();
+  };
+  api("/api/tech-rider-template").then((j) => {
+    card.querySelector("#rtPh").innerHTML = "You can use: " + Object.entries(j.placeholders || {}).map(([k, d]) => `<span class="rt-chip" title="${escH(d)}">{${k}}</span>`).join("")
+      + ` <span>(hover for what each one fills in)</span>`;
+    load(j);
+  }).catch((err) => { body.innerHTML = `<p class="muted small">Couldn't load the rider template: ${escH(err.message)}</p>`; });
+
+  card.querySelector("#rtSave").addEventListener("click", async () => {
+    if (!T) return;
+    setStatus("Saving…");
+    try { load(await api("/api/tech-rider-template", { method: "PUT", body: JSON.stringify({ template: T }) })); setStatus("Saved ✓ — live on every event page", "#1C7A80"); }
+    catch (err) { setStatus(err.message, "#B23A3A"); }
+  });
+  card.querySelector("#rtReset").addEventListener("click", async () => {
+    if (!confirm("Go back to the standard rider? Your changes to the template will be lost.")) return;
+    try { load(await api("/api/tech-rider-template", { method: "DELETE" })); setStatus("Back to the standard rider", "#1C7A80"); }
+    catch (err) { setStatus(err.message, "#B23A3A"); }
+  });
+  card.querySelectorAll("[data-rt-prev]").forEach((b) => b.addEventListener("click", async () => {
+    if (!T) return;
+    const w = window.open("", "_blank");
+    try {
+      const res = await fetch(`/api/tech-rider-template/preview/${b.dataset.rtPrev}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template: T }) });
+      const html = await res.text();
+      if (!res.ok) throw new Error(html || "Preview failed");
+      if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+    } catch (err) { if (w) w.close(); setStatus(err.message, "#B23A3A"); }
+  }));
+  window.addEventListener("beforeunload", (e) => { if (dirty && document.body.contains(card)) { e.preventDefault(); e.returnValue = ""; } });
+}
+
 const SETTINGS_GROUPS = [
   ["messages", "💬 Messages", null],
   ["money", "💰 Pricing & payments", /^(Pricing|Rate card|Quotation wording|Bank \/ UPI)/],
   ["clients", "🤝 Clients", /^(Follow-up behavior|Thank-you|Client feedback|Not Interested)/],
   ["team", "🎤 Team & events", /^(Our tech manager|Check-in penalties)/],
+  ["rider", "🎛 Tech rider", /^Tech rider template/],
   ["data", "🔗 Connections & data", /^(Google|Data backup|Activity history)/],
 ];
 let SETTINGS_TAB = "messages";
@@ -16616,6 +16855,8 @@ async function renderSettings(main) {
       <button class="btn-ghost" id="tmSave" style="margin-top:8px;" disabled>Save</button>
       <span class="muted small" id="tmStatus" role="status"></span>
     </div>
+
+    ${riderTemplateCardHtml()}
 
     <div class="card" style="margin-bottom:16px;" id="penaltyCard">
       <div class="section-label">Check-in penalties</div>
@@ -16795,6 +17036,7 @@ async function renderSettings(main) {
   wireGoogleCalendarSettings(main);
   wireGoogleAnalyticsSettings(main);
   wireFeedbackSettings(main);
+  wireRiderTemplateEditor(main);
   main.querySelector("#openNotInterestedReportBtn").addEventListener("click", () => openNotInterestedReportModal());
   {
     const tn = main.querySelector("#tmName"), tp = main.querySelector("#tmPhone"), ts = main.querySelector("#tmSave"), tst = main.querySelector("#tmStatus");
