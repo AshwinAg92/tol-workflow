@@ -16414,13 +16414,13 @@ function wireFeedbackSettings(main) {
       return;
     }
     wrap.innerHTML = items.map((f) => `
-      <div class="table-row" style="display:block; padding:10px 0; border-bottom:1px solid #EFE9DC;">
+      <div class="table-row" style="display:block; padding:10px 0; border-bottom:1px solid #EFE9DC; min-width:0; overflow-wrap:anywhere;">
         <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
           <span><strong>${f.clientName}</strong> <span class="muted small">${[f.experience, f.date ? fmtDate(f.date) : null].filter(Boolean).join(" · ")}</span></span>
           <span style="color:#F0A438;">${stars(f.rating)}</span>
         </div>
-        ${f.message ? `<p style="margin:6px 0 0; font-size:14px;">${f.message.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</p>` : `<p class="muted small" style="margin:6px 0 0;">No written note — rating only.</p>`}
-        <div style="margin-top:8px; display:flex; gap:8px; align-items:center;">
+        ${f.message ? `<p style="margin:6px 0 0; font-size:14px; overflow-wrap:anywhere;">${f.message.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</p>` : `<p class="muted small" style="margin:6px 0 0;">No written note — rating only.</p>`}
+        <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <span class="small" style="color:${f.shareOk ? "var(--success)" : "var(--muted)"};">${f.shareOk ? "✓ OK to share on the website" : "Not cleared for the website"}</span>
           ${f.addedToTestimonials
             ? `<span class="muted small">✓ Added to testimonials</span>`
