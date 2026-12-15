@@ -6776,6 +6776,7 @@ function eventHubHtml(lead) {
     booked && agreementOn() && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="needs">📋 Send requirements</button>` : "",
     lead.stage === "Confirmed" && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="prep">${prepSent(lead) ? "🗓 Pre-event confirmation ✓ sent" : "🗓 Pre-event confirmation"}</button>` : "",
     booked && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client event page</button>` : "",
+    booked && (hasLeadsAccess() || canAssignTeam()) ? `<button class="btn-ghost" type="button" data-ev="content">📸 Content &amp; shoot brief</button>` : "",
     `<button class="btn-ghost" type="button" data-ev="chat">💬 Event chat</button>`,
     lead.stage === "Completed" && hasLeadsAccess() && phone ? `<button class="btn-ghost" type="button" data-ev="thanks">${lead.thanked_at ? "🙏 Thanked ✓ — send again" : "🙏 Thank client"}</button>` : "",
     lead.stage === "Completed" && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="wrapup">${lead.closed_at ? "✅ Closed" : "✅ Wrap-up"}</button>` : "",
@@ -6871,10 +6872,125 @@ function wireEventHub(root, lead) {
   on("rider", open(() => openTechRiderModal(lead)));
   on("documents", open(() => openLeadDocumentsModal(lead)));
   on("chat", open(() => openEventChat(lead.id, lead.name)));
+  on("content", open(() => openEventContentModal(lead)));
   on("bank", open(() => openBankDetailsModal(lead)));
   on("clientpage", open(() => openClientPageModal(lead.id)));
   on("thanks", open(() => openThankYouMessageModal(lead)));
   on("wrapup", () => { root.innerHTML = ""; openWrapUpModal(lead.id); });
+}
+
+// ---------- Social media content: shoot brief, checklist, month view (shared by the CRM, the artist app and the link page) ----------
+const cnIstDay = (at) => new Date(new Date(at).getTime() + 19800000).toISOString().slice(0, 10);
+const cnShiftMonth = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+function cnBriefHtml(c, esc, emptyText) {
+  const refs = String(c.refs || "").split(/\s+/).filter((x) => /^https?:\/\/\S+$/i.test(x));
+  const has = c.brief || (c.shots || []).length || refs.length;
+  return `<div class="cn-brief">${has ? `
+    ${c.brief ? `<div style="white-space:pre-wrap;">${esc(c.brief)}</div>` : ""}
+    ${(c.shots || []).length ? `<div class="cn-sub">Must-get shots</div><div>${c.shots.map((s) => `<span class="cn-chip on" style="cursor:default;">${esc(s)}</span>`).join("")}</div>` : ""}
+    ${refs.length ? `<div class="cn-sub">References</div>${refs.map((u) => `<div><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 60))}</a></div>`).join("")}` : ""}`
+    : `<span class="cn-muted">${esc(emptyText || "No brief yet.")}</span>`}</div>`;
+}
+// attr(step) returns the data attributes for a step's tick button.
+function cnChecklistHtml(c, esc, attr, fmt) {
+  return `<div class="cn-list">${c.steps.map((s) => `<div class="cn-step${s.done ? " done" : ""}">
+    <button type="button" class="cn-tick" ${attr(s)} aria-label="${s.done ? "Untick" : "Tick"} ${esc(s.label)}">${s.done ? "✓" : ""}</button>
+    <div style="flex:1; min-width:0;"><b>${esc(s.label)}</b>${s.done
+      ? `<div class="cn-muted">${esc(fmt(cnIstDay(s.at)))}${s.by ? ` · ${esc(s.by)}` : ""}${s.link ? ` · <a href="${esc(s.link)}" target="_blank" rel="noopener">Open link</a>` : ""}</div>`
+      : s.linkLabel ? `<div class="cn-muted">Paste the ${esc(s.linkLabel)} when you tick it</div>` : ""}</div>
+  </div>`).join("")}</div>`;
+}
+// Asks for the link a step needs (optional). Returns undefined if they cancelled.
+function cnAskLink(step, done) {
+  if (!done || !step.linkLabel) return null;
+  const v = prompt(`${step.label}: paste the ${step.linkLabel} (optional, you can leave it empty)`, "");
+  return v === null ? undefined : v.trim();
+}
+const CN_ICON = { shoot: "🎬", footage: "⬆️", edited: "✂️", posted: "📲", client: "📨" };
+function cnMonthHtml(evs, ym, esc, fmt) {
+  const [y, m] = ym.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1)), days = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = (first.getUTCDay() + 6) % 7;
+  const marks = {};
+  const add = (d, key, what) => { if (d && d.slice(0, 7) === ym) (marks[d] ||= []).push([CN_ICON[key], what]); };
+  evs.forEach((e) => { add(e.date, "shoot", `Shoot · ${e.place}`); (e.content.steps || []).forEach((s) => { if (s.done) add(cnIstDay(s.at), s.key, `${s.label} · ${e.place}`); }); });
+  const today = cnIstDay(Date.now());
+  let cells = "";
+  for (let i = 0; i < lead; i++) cells += `<div class="cn-day cn-empty"></div>`;
+  for (let d = 1; d <= days; d++) {
+    const key = `${ym}-${String(d).padStart(2, "0")}`, ms = marks[key] || [];
+    cells += `<div class="cn-day${key === today ? " cn-today" : ""}"><span class="cn-dnum">${d}</span><span class="cn-marks">${ms.map((x) => x[0]).join("")}</span></div>`;
+  }
+  const list = Object.keys(marks).sort();
+  return `<div class="cn-cal-head"><button type="button" class="cn-nav" data-cn-month="-1" aria-label="Previous month">‹</button><b>${first.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}</b><button type="button" class="cn-nav" data-cn-month="1" aria-label="Next month">›</button></div>
+    <div class="cn-cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="cn-wd">${w}</div>`).join("")}${cells}</div>
+    <div class="cn-muted" style="margin-top:8px;">🎬 shoot · ⬆️ footage uploaded · ✂️ reel edited · 📲 posted · 📨 sent to client</div>
+    ${list.length ? `<div class="cn-month-list">${list.map((d) => `<div><b>${esc(fmt(d))}</b> ${marks[d].map((x) => `${x[0]} ${esc(x[1])}`).join(" · ")}</div>`).join("")}</div>` : `<div class="cn-muted" style="margin-top:6px;">Nothing this month.</div>`}`;
+}
+
+// The office's side: write the shoot brief, and see (or tick) the checklist.
+async function openEventContentModal(lead) {
+  const root = document.getElementById("modalRoot");
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:620px; max-width:96vw;">
+    <div class="modal-head"><h3>📸 Content · ${escH(lead.name || "")}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body"><p class="muted small">Loading…</p></div></div></div>`;
+  const close = () => { root.innerHTML = ""; };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (ev) => { if (ev.target.id === "overlay") close(); });
+  let c;
+  try { c = await api(`/api/leads/${encodeURIComponent(lead.id)}/content`); }
+  catch (err) { const b = root.querySelector(".modal-body"); if (b) b.innerHTML = `<p class="muted">${escH(err.message)}</p>`; return; }
+  const shots = new Set(c.shots), extra = c.shots.filter((x) => !c.shotOptions.includes(x));
+  let msg = "";
+  const keepTyping = () => { const b = root.querySelector("#cnBrief"); if (!b) return; c.brief = b.value; c.refs = root.querySelector("#cnRefs").value; c.clientCopy = root.querySelector("#cnClient").checked; };
+  const draw = () => {
+    const body = root.querySelector(".modal-body");
+    if (!body) return;
+    const firstNames = c.who.map((w) => w.name.split(" ")[0]).join(", ");
+    body.innerHTML = `
+      <div class="muted small" style="margin-bottom:12px;">${fmtDate(c.date)} · ${c.who.length ? `📸 Covering: <b>${c.who.map((w) => escH(w.name) + (w.status === "accepted" ? " ✓" : " (awaiting)")).join(", ")}</b>` : "No one from the social media team is on this event yet. Add them in the Team tab."}</div>
+      <div class="section-label" style="margin-top:0;">Shoot brief</div>
+      <textarea id="cnBrief" rows="4" maxlength="3000" placeholder="What to capture and the feel you want, e.g. the couple's entry, close-ups during the pheras, a 30-second reel of the jam" style="width:100%;">${escH(c.brief)}</textarea>
+      <div class="cn-sub">Must-get shots (tap to pick)</div>
+      <div>${[...c.shotOptions, ...extra].map((o) => `<button type="button" class="cn-chip${shots.has(o) ? " on" : ""}" data-shot="${escH(o)}">${escH(o)}</button>`).join("")}</div>
+      <input id="cnShotAdd" maxlength="80" placeholder="+ Add another shot, then press Enter" style="margin-top:6px;" />
+      <div class="cn-sub">References (links, one per line)</div>
+      <textarea id="cnRefs" rows="2" maxlength="1500" placeholder="https://www.instagram.com/reel/…" style="width:100%;">${escH(c.refs)}</textarea>
+      <label style="display:flex; gap:8px; align-items:center; margin-top:12px; cursor:pointer; font-size:14px;"><input type="checkbox" id="cnClient" ${c.clientCopy ? "checked" : ""} style="width:auto;" /> Send something to the client after the event <span class="muted small">(adds a "Sent to client" step)</span></label>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:14px;"><button class="btn-primary" id="cnSave">Save brief</button><span class="muted small" id="cnMsg">${escH(msg)}</span></div>
+      <div class="section-label" style="margin-top:22px;">Content checklist</div>
+      ${c.past || c.steps.some((s) => s.done)
+        ? cnChecklistHtml(c, escH, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate) + `<p class="muted small" style="margin-top:6px;">${firstNames ? escH(firstNames) + " ticks these off" : "Ticked off"} as the work is done. You can tick them here too.</p>`
+        : `<p class="muted small">After the event, ${firstNames ? escH(firstNames) + " ticks" : "the social media team ticks"} these off: ${c.steps.map((s) => escH(s.label)).join(" → ")}.</p>`}`;
+    body.querySelectorAll("[data-shot]").forEach((b) => b.addEventListener("click", () => { keepTyping(); const v = b.dataset.shot; shots.has(v) ? shots.delete(v) : shots.add(v); msg = ""; draw(); }));
+    body.querySelector("#cnShotAdd").addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault(); keepTyping();
+      const v = ev.target.value.trim().slice(0, 80);
+      if (!v) return;
+      if (!c.shotOptions.includes(v) && !extra.includes(v)) extra.push(v);
+      shots.add(v); msg = ""; draw(); root.querySelector("#cnShotAdd")?.focus();
+    });
+    body.querySelector("#cnClient").addEventListener("change", () => { keepTyping(); });
+    body.querySelector("#cnSave").addEventListener("click", async (ev) => {
+      keepTyping(); ev.target.disabled = true;
+      try {
+        const r = await api(`/api/leads/${encodeURIComponent(lead.id)}/content`, { method: "PUT", body: JSON.stringify({ brief: c.brief, shots: [...shots], refs: c.refs, clientCopy: c.clientCopy }) });
+        Object.assign(c, r);
+        msg = c.who.length && !c.past ? `Saved ✓ ${c.who.map((w) => w.name.split(" ")[0]).join(", ")} has been told.` : "Saved ✓";
+      } catch (err) { msg = err.message; }
+      draw();
+    });
+    body.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
+      keepTyping();
+      const step = c.steps.find((s) => s.key === b.dataset.cnStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
+      if (link === undefined) return;
+      b.disabled = true;
+      try { Object.assign(c, await api(`/api/leads/${encodeURIComponent(lead.id)}/content/step`, { method: "POST", body: JSON.stringify({ step: step.key, done, link }) })); }
+      catch (err) { alert(err.message); }
+      draw();
+    }));
+  };
+  draw();
 }
 
 function tabTeamWindow(root, leadId, justAdded) {
@@ -12264,6 +12380,21 @@ async function renderDashboard(main) {
     isAdmin ? Promise.resolve({ content: "" }) : api("/api/my/admin-note").catch(() => ({ content: "" })),
     isAdmin ? api("/api/admin/team-notes").catch(() => []) : Promise.resolve([]),
   ]);
+  // Events already shot whose social media content isn't finished.
+  if (canCoordinate) api("/api/content/open").then(async (list) => {
+    await fresh; await new Promise((r) => setTimeout(r, 0)); // drawn once the page itself is
+    const box = document.getElementById("contentDueBox");
+    if (!box || !list.length) return;
+    box.innerHTML = `<div class="card" style="margin-bottom:16px; border-color:#1C7A80;">
+      <div class="section-label" style="margin-top:0;">📸 Content to finish (${list.length})</div>
+      ${list.map((x) => `<button type="button" class="dash-list-item" data-cn-open="${escH(x.leadId)}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; border-top:1px solid #EFE4D2; padding:8px 0; cursor:pointer; font:inherit; color:inherit;">
+        <span><b>${escH(x.name || x.place)}</b> <span class="muted small">· ${fmtDate(x.date)} · ${escH(x.who)}</span><div class="small" style="color:#A6432B;">Still to do: ${escH(x.todo.join(", "))}</div></span><span class="muted">›</span></button>`).join("")}
+    </div>`;
+    box.querySelectorAll("[data-cn-open]").forEach((b) => b.addEventListener("click", () => {
+      const x = list.find((y) => y.leadId === b.dataset.cnOpen);
+      openEventContentModal(LEADS.find((l) => l.id === x.leadId) || { id: x.leadId, name: x.name, date: x.date });
+    }));
+  }).catch(() => {});
   const travelDeskSummary = await deskAsked;
   await fresh;
   main.innerHTML = `
@@ -12277,6 +12408,7 @@ async function renderDashboard(main) {
     </div>
     <div id="gcalSyncNote" class="small" style="display:none; margin:-6px 0 12px; padding:8px 12px; border-radius:8px;"></div>
     ${travelDeskSummary && travelDeskSummary.needsAction > 0 ? `<div class="card" id="travelDeskCard" style="margin-bottom:16px; cursor:pointer; border-color:#C1602B; display:flex; justify-content:space-between; align-items:center; gap:10px;"><div><b>✈ ${travelDeskSummary.needsAction} event${travelDeskSummary.needsAction > 1 ? "s" : ""} need travel action</b><div class="muted small">${escH(travelDeskSummary.events.filter((e) => !e.done).slice(0, 2).map((e) => `${e.name}: ${e.next}`).join(" · "))}</div></div><span class="btn-ghost" style="font-size:12px; padding:3px 10px;">Open Travel Desk →</span></div>` : ""}
+    ${canCoordinate ? `<div id="contentDueBox"></div>` : ""}
     ${CURRENT_USER?.isPerformer && !["performer", "admin"].includes(CURRENT_USER.accessLevel) && CURRENT_USER.teamId ? `<div id="myGigsBox"></div>` : ""}
     <div class="card" id="dashCalCard" style="margin-bottom:16px;">
       <div class="section-label">Calendar</div>
@@ -17378,6 +17510,7 @@ function renderPerformerTabBar() {
   ] : [
     { id: "home", label: "Home" },
     { id: "events", label: portal.kind === "social" ? "My events" : "Events", badge: pending },
+    ...(portal.kind === "social" ? [{ id: "todo", label: "To do", badge: perfContentToDo(portal).length }] : []),
     ...(portal.schedule ? [{ id: "schedule", label: "All events" }] : []),
     { id: "money", label: "Money" },
     { id: "messages", label: "Messages", badge: notifications.length + announcements.length },
@@ -17453,6 +17586,33 @@ function renderPerformerTabContent() {
       performerData.notifications = [];
       renderPerformerTabBar(); renderPerformerTabContent();
     });
+    wireRows();
+    return;
+  }
+
+  if (performerTab === "todo" && portal.kind === "social") {
+    const evs = perfContentEvents(portal), open = perfContentToDo(portal), today = todayYmd();
+    const soon = evs.filter((e) => e.date > today).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 6);
+    body.innerHTML = `
+      <div class="section-label">To finish</div>
+      ${open.length ? open.map((e) => `<div class="card" style="margin-bottom:12px;" data-cn-lead="${perfEsc(e.leadId)}">
+        <div style="display:flex; justify-content:space-between; gap:8px;"><b>${perfEsc(e.place)}</b><span class="muted small">${fmtDate(e.date)}</span></div>
+        <div class="muted small" style="margin-bottom:4px;">${perfEsc(e.experience)}</div>
+        ${cnChecklistHtml(e.content, perfEsc, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate)}
+        <button type="button" class="btn-ghost" data-open-event="${perfEsc(e.leadId)}" style="font-size:12.5px; padding:5px 12px; margin-top:6px;">Open event ›</button>
+      </div>`).join("") : `<p class="muted small">All caught up. Nothing to finish.</p>`}
+      <div class="section-label" style="margin-top:16px;">Coming up</div>
+      ${soon.length ? soon.map((e) => { const b = e.content.brief || e.content.shots.length; return `<button type="button" class="card perf-next" data-open-event="${perfEsc(e.leadId)}" style="margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; gap:8px;"><b>${perfEsc(e.place)}</b><span class="muted small">${fmtDate(e.date)}</span></div>
+        <div class="small" style="margin-top:4px; color:${b ? "#1C7A80" : "#8A6A54"};">${b ? "📝 Shoot brief ready, tap to read" : "No shoot brief yet"}</div></button>`; }).join("") : `<p class="muted small">No events coming up.</p>`}
+      <div class="section-label" style="margin-top:16px;">Month view</div>
+      <div class="card" id="cnCalCard">${cnMonthHtml(evs, perfCnMonth, perfEsc, fmtDate)}</div>`;
+    body.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
+      const e = perfEventByLead(b.closest("[data-cn-lead]").dataset.cnLead);
+      if (await perfContentTick(e, b.dataset.cnStep, b.dataset.done === "1", b)) { renderPerformerTabBar(); renderPerformerTabContent(); }
+    }));
+    const wireCal = () => document.querySelectorAll("#cnCalCard [data-cn-month]").forEach((b) => b.addEventListener("click", () => { perfCnMonth = cnShiftMonth(perfCnMonth, +b.dataset.cnMonth); document.getElementById("cnCalCard").innerHTML = cnMonthHtml(evs, perfCnMonth, perfEsc, fmtDate); wireCal(); }));
+    wireCal();
     wireRows();
     return;
   }
@@ -17823,6 +17983,18 @@ function perfCheckinUpload(legId, url, onDone) {
   input.click();
 }
 
+// The social media person's events (not declined) and those whose checklist is still open.
+let perfCnMonth = todayYmd().slice(0, 7);
+const perfContentEvents = (portal) => [...(portal.upcoming || []), ...(portal.past || [])].filter((e) => e.content && e.status !== "declined");
+const perfContentToDo = (portal) => perfContentEvents(portal).filter((e) => e.date <= todayYmd() && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+async function perfContentTick(e, key, done, btn) {
+  const step = e.content.steps.find((s) => s.key === key), link = cnAskLink(step, done);
+  if (link === undefined) return false;
+  if (btn) btn.disabled = true;
+  try { e.content = await api(`/api/my/content/${encodeURIComponent(e.leadId)}/step`, { method: "POST", body: JSON.stringify({ step: key, done, link }) }); return true; }
+  catch (err) { if (btn) btn.disabled = false; alert(err.message); return false; }
+}
+
 function openPerformerEvent(leadId) {
   const e = perfEventByLead(leadId);
   if (!e) return;
@@ -17850,6 +18022,9 @@ function openPerformerEvent(leadId) {
             ${e.drumNote ? `<div>🥁 <b>${perfEsc(e.drumNote)}</b></div>` : ""}
             ${e.food ? `<div><span class="muted">Food</span> ${perfEsc(e.food)}</div>` : ""}
           </div>
+
+          ${e.content && e.status !== "declined" ? `<div class="section-label">📸 Shoot brief</div><div class="card perf-detail">${cnBriefHtml(e.content, perfEsc, "No brief yet. The team will add one if there's anything special to capture.")}</div>
+            ${e.date <= todayYmd() || e.content.steps.some((s) => s.done) ? `<div class="section-label">✅ Content checklist</div><div class="card perf-detail">${cnChecklistHtml(e.content, perfEsc, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate)}</div>` : ""}` : ""}
 
           ${e.contacts.length ? `<div class="section-label">On-site contacts</div><div class="card perf-detail">${e.contacts.map((c) => {
             const dg = String(c.phone || "").replace(/\D/g, ""), wa = dg.length === 10 ? "91" + dg : dg;
@@ -17895,6 +18070,9 @@ function openPerformerEvent(leadId) {
     root.querySelector("#closeModal").addEventListener("click", close);
     root.querySelector("#overlay").addEventListener("click", (ev) => { if (ev.target.id === "overlay") close(); });
     root.querySelectorAll("[data-respond]").forEach((b) => b.addEventListener("click", () => perfRespond(e.assignmentId, b.dataset.respond)));
+    root.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
+      if (await perfContentTick(e, b.dataset.cnStep, b.dataset.done === "1", b)) { render(); renderPerformerTabBar(); renderPerformerTabContent(); }
+    }));
     root.querySelectorAll("[data-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.checkin, null, async () => {
       await refreshPerformerData(); Object.assign(e, perfEventByLead(e.leadId)); render(); renderPerformerTabBar(); renderPerformerTabContent();
     })));

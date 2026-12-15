@@ -83,7 +83,27 @@
     .ccomp textarea { flex:1; margin:0; min-height:0; resize:none; border-radius:20px; padding:10px 14px; font-size:16px; line-height:1.35; }
     .csend { flex-shrink:0; width:42px; height:42px; border-radius:50%; border:0; background:#C7401E; color:#fff; font-size:17px; cursor:pointer; }
     .csend:disabled { opacity:.5; }
-  </style>
+    .cn-brief{line-height:1.5;}
+    .cn-sub{font-size:12px; color:#8A6A54; margin:10px 0 4px; font-weight:600;}
+    .cn-muted{font-size:12.5px; color:#8A6A54;}
+    .cn-chip{display:inline-block; border:1px solid #E0CFB6; border-radius:999px; padding:4px 11px; font-size:12.5px; margin:2px 6px 4px 0; background:#FFFDF8; color:#2B2420; cursor:pointer; font-family:inherit;}
+    .cn-chip.on{background:#FBEBDD; border-color:#C1602B; color:#8A3E14; font-weight:600;}
+    .cn-step{display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-top:1px solid #EFE4D2;}
+    .cn-step:first-child{border-top:0;}
+    .cn-tick{width:28px; height:28px; border-radius:50%; border:2px solid #C1602B; background:#fff; color:#fff; font-weight:700; font-size:15px; cursor:pointer; flex-shrink:0; padding:0; line-height:1;}
+    .cn-step.done .cn-tick{background:#1C7A80; border-color:#1C7A80;}
+    .cn-step.done b{color:#5E7B7C;}
+    .cn-cal-head{display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;}
+    .cn-nav{border:1px solid #E0CFB6; background:#FFFDF8; border-radius:8px; width:32px; height:30px; cursor:pointer; font-size:16px;}
+    .cn-cal{display:grid; grid-template-columns:repeat(7,1fr); gap:3px;}
+    .cn-wd{font-size:11px; color:#8A6A54; text-align:center; padding:2px 0;}
+    .cn-day{min-height:48px; border:1px solid #EFE4D2; border-radius:6px; padding:3px; display:flex; flex-direction:column; background:#FFFDF8;}
+    .cn-day.cn-empty{border:0; background:none;}
+    .cn-day.cn-today{border-color:#C1602B;}
+    .cn-dnum{font-size:11px; color:#8A6A54;}
+    .cn-marks{font-size:13px; line-height:1.2; word-break:break-all;}
+    .cn-month-list{margin-top:10px; font-size:13px; line-height:1.6;}
+      </style>
 </head>
 <body>
   <div class="wrap">
@@ -174,6 +194,75 @@
       input.click();
     }
 
+    // ---------- Social media content: shoot brief, checklist, month view (shared by the CRM, the artist app and the link page) ----------
+    const cnIstDay = (at) => new Date(new Date(at).getTime() + 19800000).toISOString().slice(0, 10);
+    const cnShiftMonth = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+    function cnBriefHtml(c, esc, emptyText) {
+      const refs = String(c.refs || "").split(/\s+/).filter((x) => /^https?:\/\/\S+$/i.test(x));
+      const has = c.brief || (c.shots || []).length || refs.length;
+      return `<div class="cn-brief">${has ? `
+        ${c.brief ? `<div style="white-space:pre-wrap;">${esc(c.brief)}</div>` : ""}
+        ${(c.shots || []).length ? `<div class="cn-sub">Must-get shots</div><div>${c.shots.map((s) => `<span class="cn-chip on" style="cursor:default;">${esc(s)}</span>`).join("")}</div>` : ""}
+        ${refs.length ? `<div class="cn-sub">References</div>${refs.map((u) => `<div><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 60))}</a></div>`).join("")}` : ""}`
+        : `<span class="cn-muted">${esc(emptyText || "No brief yet.")}</span>`}</div>`;
+    }
+    // attr(step) returns the data attributes for a step's tick button.
+    function cnChecklistHtml(c, esc, attr, fmt) {
+      return `<div class="cn-list">${c.steps.map((s) => `<div class="cn-step${s.done ? " done" : ""}">
+        <button type="button" class="cn-tick" ${attr(s)} aria-label="${s.done ? "Untick" : "Tick"} ${esc(s.label)}">${s.done ? "✓" : ""}</button>
+        <div style="flex:1; min-width:0;"><b>${esc(s.label)}</b>${s.done
+          ? `<div class="cn-muted">${esc(fmt(cnIstDay(s.at)))}${s.by ? ` · ${esc(s.by)}` : ""}${s.link ? ` · <a href="${esc(s.link)}" target="_blank" rel="noopener">Open link</a>` : ""}</div>`
+          : s.linkLabel ? `<div class="cn-muted">Paste the ${esc(s.linkLabel)} when you tick it</div>` : ""}</div>
+      </div>`).join("")}</div>`;
+    }
+    // Asks for the link a step needs (optional). Returns undefined if they cancelled.
+    function cnAskLink(step, done) {
+      if (!done || !step.linkLabel) return null;
+      const v = prompt(`${step.label}: paste the ${step.linkLabel} (optional, you can leave it empty)`, "");
+      return v === null ? undefined : v.trim();
+    }
+    const CN_ICON = { shoot: "🎬", footage: "⬆️", edited: "✂️", posted: "📲", client: "📨" };
+    function cnMonthHtml(evs, ym, esc, fmt) {
+      const [y, m] = ym.split("-").map(Number);
+      const first = new Date(Date.UTC(y, m - 1, 1)), days = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = (first.getUTCDay() + 6) % 7;
+      const marks = {};
+      const add = (d, key, what) => { if (d && d.slice(0, 7) === ym) (marks[d] ||= []).push([CN_ICON[key], what]); };
+      evs.forEach((e) => { add(e.date, "shoot", `Shoot · ${e.place}`); (e.content.steps || []).forEach((s) => { if (s.done) add(cnIstDay(s.at), s.key, `${s.label} · ${e.place}`); }); });
+      const today = cnIstDay(Date.now());
+      let cells = "";
+      for (let i = 0; i < lead; i++) cells += `<div class="cn-day cn-empty"></div>`;
+      for (let d = 1; d <= days; d++) {
+        const key = `${ym}-${String(d).padStart(2, "0")}`, ms = marks[key] || [];
+        cells += `<div class="cn-day${key === today ? " cn-today" : ""}"><span class="cn-dnum">${d}</span><span class="cn-marks">${ms.map((x) => x[0]).join("")}</span></div>`;
+      }
+      const list = Object.keys(marks).sort();
+      return `<div class="cn-cal-head"><button type="button" class="cn-nav" data-cn-month="-1" aria-label="Previous month">‹</button><b>${first.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}</b><button type="button" class="cn-nav" data-cn-month="1" aria-label="Next month">›</button></div>
+        <div class="cn-cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="cn-wd">${w}</div>`).join("")}${cells}</div>
+        <div class="cn-muted" style="margin-top:8px;">🎬 shoot · ⬆️ footage uploaded · ✂️ reel edited · 📲 posted · 📨 sent to client</div>
+        ${list.length ? `<div class="cn-month-list">${list.map((d) => `<div><b>${esc(fmt(d))}</b> ${marks[d].map((x) => `${x[0]} ${esc(x[1])}`).join(" · ")}</div>`).join("")}</div>` : `<div class="cn-muted" style="margin-top:6px;">Nothing this month.</div>`}`;
+    }
+    
+    // The social media person's events, and the ones whose checklist is still open.
+    let cnMonth = cnIstDay(Date.now()).slice(0, 7);
+    const cnEvents = () => [...data.upcoming, ...data.past].filter((e) => e.content && e.status !== "declined");
+    const cnToDo = () => cnEvents().filter((e) => e.date <= cnIstDay(Date.now()) && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const cnAttr = (e) => (st) => `data-cn="${esc(e.leadId)}" data-cn-step="${st.key}" data-done="${st.done ? 0 : 1}"`;
+    function cnSection(e) {
+      if (data.kind !== "social" || !e.content || e.status === "declined") return "";
+      const showList = e.date <= cnIstDay(Date.now()) || e.content.steps.some((x) => x.done);
+      return `<div class="sec">📸 Shoot brief</div>${cnBriefHtml(e.content, esc, "No brief yet. The team will add one if there's anything special to capture.")}
+        ${showList ? `<div class="sec">✅ Content checklist</div>${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}` : ""}`;
+    }
+    function todoHtml() {
+      const open = cnToDo(), today = cnIstDay(Date.now());
+      const soon = cnEvents().filter((e) => e.date > today).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 6);
+      return `<div class="sec" style="margin:4px 0 8px;">To finish</div>
+        ${open.length ? open.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div><div class="muted">${esc(e.experience)}</div>${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}</div>`).join("") : `<div class="card"><div class="muted">All caught up. Nothing to finish.</div></div>`}
+        <div class="sec" style="margin:14px 0 8px;">Coming up</div>
+        ${soon.length ? soon.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div>${cnBriefHtml(e.content, esc, "No shoot brief yet.")}</div>`).join("") : `<div class="card"><div class="muted">No events coming up.</div></div>`}
+        <div class="sec" style="margin:14px 0 8px;">Month view</div>
+        <div class="card" id="cnCalCard">${cnMonthHtml(cnEvents(), cnMonth, esc, fmtDate)}</div>`;
+    }
     function eventCard(e, i) {
       const rows = [ ["🕒", e.eventTime ? "Event time: " + e.eventTime : ""], ["🎶", e.soundcheckTime ? "Sound check: " + e.soundcheckTime : ""], ["🎸", e.pcs ? e.pcs + " pcs" : ""], ["🥁", e.drumNote || ""]].filter((r) => r[1]);
       const pill = { pending: ["p-pending", "Awaiting your response"], accepted: ["p-accepted", "You've accepted"], declined: ["p-declined", "You've declined"], cancel_requested: ["p-pending", "Cancellation requested"] }[e.status] || ["p-pending", e.status];
@@ -224,6 +313,7 @@
           ${e.fee != null && !e.past ? `<div class="row"><div class="ic">💰</div><div>Your fee: ${inr(e.fee)} <span class="muted">(paid after the event)</span></div></div>` : ""}</div>
         ${(e.contacts || []).length ? `<div class="sec">On-site contacts</div>${e.contacts.map((c) => { const d = String(c.phone || "").replace(/\D/g, ""); return `<div class="row"><div class="ic">📞</div><div><b>${esc(c.name || c.role)}</b>${c.name ? ` <span class="muted">${esc(c.role)}</span>` : ""}${d ? ` · <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ""}</div></div>`; }).join("")}` : ""}
         ${(e.lineup || []).length ? `<div class="sec">${data.kind === "social" ? "Line-up" : "Playing with you"}</div><div>${e.lineup.map((x) => esc(x.name) + (x.confirmed ? "" : " <span class='muted'>(not confirmed yet)</span>")).join(", ")}</div>` : ""}
+        ${cnSection(e)}
         <div class="sec">Travel</div>${travel}${ackHtml}${pay}${claims}${respond}${e.status === "accepted" && e.leadId ? `<button class="save" data-chat-ev="${esc(e.leadId)}">💬 Event chat</button>` : ""}
         <div class="msg" id="msg${i}"></div></div>`;
     }
@@ -356,13 +446,24 @@
           <div class="muted">${esc(MODE[c.mode] || "Travel")} ${esc(c.from || "")} → ${esc(c.to || "")} · photo of yourself at the station/airport ${c.state === "overdue" ? "was due" : "due"} by <b>${esc(istWhen(c.dueAt))}</b>${c.state === "upcoming" ? " · opens " + esc(istWhen(c.opensAt)) : ""}</div>
           ${c.state === "upcoming" ? "" : `<button class="save" data-ci="${esc(c.legId)}" style="background:#6B4488; color:#fff;">📸 Check in</button>`}</div>`).join("")}
         ${locked ? ratingLockHtml() : `${data.hasLogin ? `<div class="card" style="padding:12px 16px;"><div class="muted">You also have a login for the full app${data.username ? ` (username: <b>${esc(data.username)}</b>)` : ""}.</div><a href="/login" style="display:inline-block; margin-top:8px; padding:10px 16px; border-radius:10px; background:#C7401E; color:#fff; font-weight:700; text-decoration:none;">Log in to the app</a></div>` : ""}
-        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button><button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button></div>
-        ${tab === "chat" ? `<div id="chatBox"></div>` : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
+        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button>${data.kind === "social" ? `<button class="tab ${tab === "todo" ? "on" : ""}" data-tab="todo">To do${cnToDo().length ? ` (${cnToDo().length})` : ""}</button>` : ""}<button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button></div>
+        ${tab === "chat" ? `<div id="chatBox"></div>` : tab === "todo" ? todoHtml() : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
       if (locked) wireRatingLock();
       app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; openClaim = null; if (tab === "chat") chatThread = null; render(); }));
       app.querySelectorAll("[data-chat-ev]").forEach((b) => b.addEventListener("click", () => { tab = "chat"; chatThread = "ev:" + b.dataset.chatEv; render(); window.scrollTo(0, 0); }));
       app.querySelector("#lgPick")?.addEventListener("change", (e) => { ledgerPick = e.target.value; render(); });
       if (tab === "chat" && !locked) drawChat();
+      // Content checklist ticks, and the month view's arrows.
+      app.querySelectorAll("[data-cn]").forEach((b) => b.addEventListener("click", async () => {
+        const e = [...data.upcoming, ...data.past].find((x) => x.leadId === b.dataset.cn);
+        const step = e.content.steps.find((x) => x.key === b.dataset.cnStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
+        if (link === undefined) return;
+        b.disabled = true;
+        try { e.content = await call(`/api/public/me/${encodeURIComponent(token)}/content/${encodeURIComponent(e.leadId)}/step`, { step: step.key, done, link }); render(); }
+        catch (err) { b.disabled = false; alert(err.message); }
+      }));
+      const wireCal = () => app.querySelectorAll("#cnCalCard [data-cn-month]").forEach((b) => b.addEventListener("click", () => { cnMonth = cnShiftMonth(cnMonth, +b.dataset.cnMonth); app.querySelector("#cnCalCard").innerHTML = cnMonthHtml(cnEvents(), cnMonth, esc, fmtDate); wireCal(); }));
+      wireCal();
       app.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => checkinUpload(b.dataset.ci)));
       app.querySelectorAll("[data-claim-open]").forEach((b) => b.addEventListener("click", () => { openClaim = +b.dataset.claimOpen; render(); app.querySelector('[data-claim-form] input[name="amount"]')?.focus(); }));
       app.querySelectorAll("[data-claim-cancel]").forEach((b) => b.addEventListener("click", () => { openClaim = null; render(); }));

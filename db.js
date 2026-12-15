@@ -1713,6 +1713,11 @@ Warmly,
     id TEXT PRIMARY KEY, team_id TEXT NOT NULL, model TEXT NOT NULL DEFAULT 'fixed', monthly INTEGER NOT NULL DEFAULT 0,
     per_event INTEGER NOT NULL DEFAULT 0, effective_from TEXT NOT NULL, note TEXT, created_by TEXT, created_at TEXT NOT NULL)`);
   await pool.query("CREATE INDEX IF NOT EXISTS salary_plans_team_idx ON salary_plans (team_id, effective_from)");
+  // Social media content for an event: the shoot brief (written by the office) and the checklist the content person ticks.
+  // shots / steps are JSON text: shots = ["Pheras close-ups", …], steps = { footage: { at, by, link }, edited: {…}, posted: {…}, client: {…} }.
+  await pool.query(`CREATE TABLE IF NOT EXISTS event_content (
+    lead_id TEXT PRIMARY KEY, brief TEXT, shots TEXT, refs TEXT, client_copy BOOLEAN NOT NULL DEFAULT false,
+    steps TEXT, updated_at TEXT, updated_by TEXT)`);
 
   // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
   await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (

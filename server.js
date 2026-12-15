@@ -5997,6 +5997,126 @@ async function teamSchedule(withClient) {
     content: crew.filter((c) => c.lead_id === l.id && c.kind === "social").map((c) => c.name),
   }));
 }
+// ---------- Social media content: a shoot brief per event, and the checklist the content person ticks off ----------
+const CONTENT_SHOTS = ["Couple / family entry", "Pheras close-ups", "Crowd singing", "Band behind the scenes", "Guest reactions", "A few words from the family", "A 30-second reel moment"];
+// [key, label, what the link is] — "client" only shows when the event is set to send something to the client.
+const CONTENT_STEPS = [["footage", "Footage uploaded", "Google Drive link"], ["edited", "Reel edited", null], ["posted", "Posted", "Instagram link"], ["client", "Sent to client", "link you sent"]];
+const jsonOr = (s, d) => { try { const v = JSON.parse(s || "null"); return v == null ? d : v; } catch { return d; } };
+function contentView(row) {
+  const c = row || {};
+  const clientCopy = !!c.client_copy, steps = jsonOr(c.steps, {});
+  const list = CONTENT_STEPS.filter(([k]) => k !== "client" || clientCopy).map(([key, label, linkLabel]) => ({ key, label, linkLabel, done: !!steps[key], at: steps[key]?.at || null, by: steps[key]?.by || null, link: steps[key]?.link || null }));
+  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null };
+}
+async function contentRows(leadIds) {
+  if (!leadIds.length) return {};
+  return Object.fromEntries((await pool.query("SELECT * FROM event_content WHERE lead_id = ANY($1::text[])", [leadIds])).rows.map((r) => [r.lead_id, r]));
+}
+// Tick or untick one step. Returns the event's content afterwards.
+async function setContentStep(leadId, step, done, link, byName) {
+  if (!CONTENT_STEPS.some(([k]) => k === step)) throw Object.assign(new Error("Unknown step"), { status: 400 });
+  const url = String(link || "").trim().slice(0, 500);
+  if (done && url && !/^https?:\/\/\S+$/i.test(url)) throw Object.assign(new Error("That link doesn't look right — paste the full link starting with https://"), { status: 400 });
+  await pool.query("INSERT INTO event_content (lead_id) VALUES ($1) ON CONFLICT DO NOTHING", [leadId]);
+  const row = (await pool.query("SELECT * FROM event_content WHERE lead_id = $1", [leadId])).rows[0];
+  const steps = jsonOr(row.steps, {});
+  if (done) steps[step] = { at: new Date().toISOString(), by: byName, link: url || null }; else delete steps[step];
+  await pool.query("UPDATE event_content SET steps = $1 WHERE lead_id = $2", [JSON.stringify(steps), leadId]);
+  return contentView({ ...row, steps: JSON.stringify(steps) });
+}
+async function staffContentGuard(req, res) {
+  const lead = (await pool.query("SELECT id, name, date, venue, city, stage, event_type FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  if (!lead) { res.status(404).json({ error: "Event not found" }); return null; }
+  if (!userHasSection(req.user, "leads") && !userHasSection(req.user, "assign_team")) { res.status(403).json({ error: "You don't have access to this event" }); return null; }
+  if (!(await leadInManagerScope(req.user, lead.id))) { scopeDeny(res); return null; }
+  return lead;
+}
+app.get("/api/leads/:id/content", requireAuth, async (req, res) => {
+  const lead = await staffContentGuard(req, res); if (!lead) return;
+  const row = (await contentRows([lead.id]))[lead.id];
+  const who = (await pool.query(`SELECT t.id, t.name, ea.status FROM event_assignments ea JOIN team t ON t.id = ea.team_id
+    WHERE ea.lead_id = $1 AND t.kind = 'social' AND ea.status <> 'declined' ORDER BY t.name`, [lead.id])).rows;
+  res.json({ ...contentView(row), who, shotOptions: CONTENT_SHOTS, date: lead.date, past: lead.date < todayIST() });
+});
+app.put("/api/leads/:id/content", requireAuth, async (req, res) => {
+  const lead = await staffContentGuard(req, res); if (!lead) return;
+  const brief = cleanText(req.body.brief, 3000), refs = cleanText(req.body.refs, 1500);
+  const shots = (Array.isArray(req.body.shots) ? req.body.shots : []).map((x) => String(x || "").trim().slice(0, 80)).filter(Boolean).slice(0, 20);
+  const before = (await contentRows([lead.id]))[lead.id];
+  await pool.query(`INSERT INTO event_content (lead_id, brief, shots, refs, client_copy, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT (lead_id) DO UPDATE SET brief = $2, shots = $3, refs = $4, client_copy = $5, updated_at = $6, updated_by = $7`,
+    [lead.id, brief, JSON.stringify(shots), refs, !!req.body.clientCopy, new Date().toISOString(), await actorName(req.user)]);
+  // The content person hears about a new or changed brief for an event still to come.
+  const changed = (before?.brief || "") !== (brief || "") || (before?.shots || "[]") !== JSON.stringify(shots) || (before?.refs || "") !== (refs || "");
+  if (changed && (brief || shots.length) && lead.date >= todayIST()) {
+    const crew = (await pool.query("SELECT ea.team_id FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = $1 AND t.kind = 'social' AND ea.status <> 'declined'", [lead.id])).rows;
+    const what = before && (before.brief || jsonOr(before.shots, []).length) ? "Shoot brief updated" : "Shoot brief added";
+    for (const c of crew) await addTeamNotification(c.team_id, `📸 ${what} for ${await artistEventPhrase(lead.id)} on ${lead.date}. Open the event to read it.`);
+  }
+  logActivity(req, `Saved the shoot brief for ${lead.name || placeOf(lead)} (${lead.date})`, lead.id);
+  res.json(contentView((await contentRows([lead.id]))[lead.id]));
+});
+app.post("/api/leads/:id/content/step", requireAuth, async (req, res) => {
+  const lead = await staffContentGuard(req, res); if (!lead) return;
+  try { res.json(await setContentStep(lead.id, String(req.body.step || ""), !!req.body.done, req.body.link, await actorName(req.user))); }
+  catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+// Events already shot whose content isn't finished: for the office's Dashboard.
+async function openContent() {
+  const today = todayIST(), from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  const rows = (await pool.query(`SELECT l.id, l.name, l.date, l.venue, l.city, l.event_type, string_agg(t.name, ', ' ORDER BY t.name) AS who
+    FROM leads l JOIN event_assignments ea ON ea.lead_id = l.id JOIN team t ON t.id = ea.team_id
+    WHERE t.kind = 'social' AND ea.status <> 'declined' AND l.stage IN ('Confirmed', 'Completed') AND l.date < $1 AND l.date >= $2
+    GROUP BY l.id ORDER BY l.date ASC`, [today, from])).rows;
+  const content = await contentRows(rows.map((r) => r.id));
+  return rows.map((r) => ({ leadId: r.id, name: r.name, date: r.date, place: placeOf(r), who: r.who, ...contentView(content[r.id]) })).filter((r) => r.open > 0);
+}
+app.get("/api/content/open", requireAuth, async (req, res) => {
+  if (!userHasSection(req.user, "leads") && !userHasSection(req.user, "assign_team")) return res.json([]);
+  let list = await openContent();
+  if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); list = list.filter((x) => ids && ids.has(x.leadId)); }
+  res.json(list.map(({ leadId, name, date, place, who, steps, open }) => ({ leadId, name, date, place, who, open, todo: steps.filter((s) => !s.done).map((s) => s.label) })));
+});
+// The content person ticks their own steps: from the app, or from their link page.
+async function socialMayTick(teamId, leadId) {
+  return !!(await pool.query(`SELECT 1 FROM event_assignments ea JOIN team t ON t.id = ea.team_id
+    WHERE ea.team_id = $1 AND ea.lead_id = $2 AND t.kind = 'social' AND ea.status <> 'declined'`, [teamId, leadId])).rows[0];
+}
+app.post("/api/my/content/:leadId/step", requireAuth, async (req, res) => {
+  if (!req.user.team_id || !(await socialMayTick(req.user.team_id, req.params.leadId))) return res.status(403).json({ error: "This isn't one of your events." });
+  const m = (await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0];
+  try { res.json(await setContentStep(req.params.leadId, String(req.body.step || ""), !!req.body.done, req.body.link, m?.name || "")); }
+  catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+app.post("/api/public/me/:token/content/:leadId/step", async (req, res) => {
+  const m = String(req.params.token || "").length >= 16 ? (await pool.query("SELECT id, name FROM team WHERE portal_token = $1", [String(req.params.token)])).rows[0] : null;
+  if (!m) return res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." });
+  if (!(await socialMayTick(m.id, req.params.leadId))) return res.status(403).json({ error: "This isn't one of your events." });
+  try { res.json(await setContentStep(req.params.leadId, String(req.body.step || ""), !!req.body.done, req.body.link, m.name)); }
+  catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+// Reminders to the content person while an event's checklist is open: the day after, then days 3, 7, 14, 21 and 30.
+const CONTENT_REMIND_DAYS = [1, 3, 7, 14, 21, 30];
+async function sendContentReminders() {
+  try {
+    const ist = new Date(Date.now() + 5.5 * 3600 * 1000);
+    if (ist.getUTCHours() < 10 || ist.getUTCHours() >= 21) return;
+    const today = ist.toISOString().slice(0, 10), from = new Date(ist.getTime() - 31 * 86400000).toISOString().slice(0, 10);
+    const rows = (await pool.query(`SELECT ea.team_id, l.id AS lead_id, l.date FROM event_assignments ea JOIN team t ON t.id = ea.team_id JOIN leads l ON l.id = ea.lead_id
+      WHERE t.kind = 'social' AND ea.status <> 'declined' AND l.stage IN ('Confirmed', 'Completed') AND l.date < $1 AND l.date >= $2`, [today, from])).rows;
+    const content = await contentRows([...new Set(rows.map((r) => r.lead_id))]);
+    for (const r of rows) {
+      const day = Math.round((new Date(today + "T00:00:00Z") - new Date(r.date + "T00:00:00Z")) / 86400000);
+      if (!CONTENT_REMIND_DAYS.includes(day)) continue;
+      const v = contentView(content[r.lead_id]);
+      if (!v.open) continue;
+      const won = await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`content:${r.lead_id}:${r.team_id}:${day}`, new Date().toISOString()]);
+      if (!won.rows.length) continue;
+      await addTeamNotification(r.team_id, `📸 Still to do for ${await artistEventPhrase(r.lead_id)} (${r.date}): ${v.steps.filter((s) => !s.done).map((s) => s.label).join(", ")}. Tick them off in the app as you go.`);
+    }
+  } catch (err) { console.error("sendContentReminders failed (not fatal):", err.message); }
+}
+
 app.get("/api/team/:id/salary", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const m = (await pool.query("SELECT id, name, kind, access, own_room FROM team WHERE id = $1", [req.params.id])).rows[0];
   if (!m) return res.status(404).json({ error: "Not found" });
@@ -7892,7 +8012,9 @@ async function loadArtistPortalFor(m) {
   const penOn = !!(await penaltiesSince());
   const penalties = legIds.length ? (await pool.query("SELECT leg_id, kind, status, minutes_late FROM travel_penalties WHERE team_id = $1 AND leg_id = ANY($2)", [m.id, legIds])).rows.filter((x) => penOn || x.status === "applied") : [];
   const exempt = (await founderTeamIds()).has(m.id);
-  return { member: m, rows, legs, docs, comboSibs, checkins, penalties, penOn, exempt, launchMs: await checkinLaunchMs() };
+  // The social media team also gets each event's shoot brief and content checklist.
+  const content = m.kind === "social" ? await contentRows(rows.map((r) => r.lead_id)) : null;
+  return { member: m, rows, legs, docs, comboSibs, checkins, penalties, penOn, exempt, content, launchMs: await checkinLaunchMs() };
 }
 app.get("/api/public/me/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -7957,6 +8079,7 @@ async function buildArtistPortal(p) {
       venue: r.venue, eventTime: r.event_time, soundcheckTime: r.soundcheck_time, pcs: r.pcs, tentative: r.stage === "Tentative", past: isPast,
       leadId: r.lead_id, assignmentId: r.assignment_id, duration: r.duration || null,
       contacts: artistContacts(r), lineup: [], food: r.food_notes || null,
+      ...(p.content ? { content: contentView(p.content[r.lead_id]) } : {}),
       fee: r.pay_amount != null ? Number(r.pay_amount) : null, feeId: r.fee_id || null, memberReceived: !!r.member_received,
       drumNote: /drum/i.test(p.member.role || "") ? DRUM_NOTE_FOR_DRUMMER[r.drums] || null : null,
       travel: mine, travelAck: null,
@@ -9525,6 +9648,8 @@ ready.then(() => {
   upgradeOldTravelAlerts().catch((e) => console.error("Upgrading old travel alerts failed (not fatal):", e.message));
   sendTravelReminders();
   setInterval(sendTravelReminders, 30 * 60 * 1000);
+  sendContentReminders();
+  setInterval(sendContentReminders, 30 * 60 * 1000);
   setInterval(() => runCheckinWatch().catch((err) => console.error("Check-in watch failed (not fatal):", err.message)), 10 * 60 * 1000);
   // One-time catch-up: revisions saved before "apply to already-assigned events" existed only changed the suggested
   // rate. Apply them once to unpaid fees of events on/after each artist's earliest revision date.
