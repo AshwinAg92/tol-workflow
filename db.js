@@ -1718,6 +1718,8 @@ Warmly,
   await pool.query(`CREATE TABLE IF NOT EXISTS event_content (
     lead_id TEXT PRIMARY KEY, brief TEXT, shots TEXT, refs TEXT, client_copy BOOLEAN NOT NULL DEFAULT false,
     steps TEXT, updated_at TEXT, updated_by TEXT)`);
+  // Photographers / videographers on the day: [{ id, name, role, phone, link }] (link = the Drive folder they sent).
+  await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS contacts TEXT");
 
   // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
   await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (

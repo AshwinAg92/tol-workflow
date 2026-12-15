@@ -988,3 +988,15 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .cn-dnum{font-size:11px; color:#8A6A54;}
 .cn-marks{font-size:13px; line-height:1.2; word-break:break-all;}
 .cn-month-list{margin-top:10px; font-size:13px; line-height:1.6;}
+
+/* Social media: photographers per event, and All events rows that open */
+.cn-people { display:flex; flex-direction:column; gap:8px; }
+.cn-person { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--hairline); }
+.cn-person:last-of-type { border-bottom:0; }
+.cn-person-btns { display:flex; gap:4px; flex-shrink:0; }
+.cn-person-btns .btn-ghost { font-size:13px; padding:4px 8px; text-decoration:none; }
+.cn-person-form { border:1px dashed #E3C9B3; border-radius:10px; padding:10px; background:#FFFBF6; }
+.cn-grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:6px; }
+@media (max-width:520px) { .cn-grid2 { grid-template-columns:1fr; } }
+.sched-open { cursor:pointer; }
+.sched-open:hover { border-color:var(--terracotta); }

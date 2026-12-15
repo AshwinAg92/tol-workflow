@@ -84,6 +84,12 @@
     .csend { flex-shrink:0; width:42px; height:42px; border-radius:50%; border:0; background:#C7401E; color:#fff; font-size:17px; cursor:pointer; }
     .csend:disabled { opacity:.5; }
     .cn-brief{line-height:1.5;}
+    .cn-back{border:1px solid #E0CFB6; background:#FFFDF8; color:#8A3E14; border-radius:10px; padding:8px 14px; font:inherit; font-size:14px; font-weight:600; cursor:pointer; margin:0 0 10px;}
+    .cn-row{display:block; width:100%; text-align:left; font:inherit; color:inherit; cursor:pointer;}
+    .cn-person{display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-top:1px solid #EFE4D2;}
+    .cn-person:first-of-type{border-top:0;}
+    .cn-pbtns{display:flex; gap:4px; flex-shrink:0;}
+    .cn-pbtns a, .cn-pbtns button{border:1px solid #E0CFB6; background:#FFFDF8; border-radius:8px; padding:4px 8px; font-size:13px; text-decoration:none; cursor:pointer; font-family:inherit;}
     .cn-sub{font-size:12px; color:#8A6A54; margin:10px 0 4px; font-weight:600;}
     .cn-muted{font-size:12.5px; color:#8A6A54;}
     .cn-chip{display:inline-block; border:1px solid #E0CFB6; border-radius:999px; padding:4px 11px; font-size:12.5px; margin:2px 6px 4px 0; background:#FFFDF8; color:#2B2420; cursor:pointer; font-family:inherit;}
@@ -242,24 +248,112 @@
         ${list.length ? `<div class="cn-month-list">${list.map((d) => `<div><b>${esc(fmt(d))}</b> ${marks[d].map((x) => `${x[0]} ${esc(x[1])}`).join(" · ")}</div>`).join("")}</div>` : `<div class="cn-muted" style="margin-top:6px;">Nothing this month.</div>`}`;
     }
     
+
+    // The content window for any event (their own, or any confirmed one when they follow every event).
+    let cnPage = null, cnMsg = "";
+    const cnBase = (id) => `/api/public/me/${encodeURIComponent(token)}/content/${encodeURIComponent(id)}`;
+    async function cnSend(id, method, body) {
+      const r = await fetch(cnBase(id) + (method === "STEP" ? "/step" : ""), { method: method === "STEP" ? "POST" : method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "Something went wrong");
+      return j;
+    }
+    async function cnOpen(id) {
+      try { cnPage = await cnSend(id, "GET"); cnPage.extra = cnPage.content.shots.filter((x) => !cnPage.shotOptions.includes(x)); cnMsg = ""; render(); window.scrollTo(0, 0); }
+      catch (err) { alert(err.message); }
+    }
+    const waNum = (p) => { const dg = String(p || "").replace(/\D/g, ""); return dg.length === 10 ? "91" + dg : dg; };
+    function cnPageHtml() {
+      const d = cnPage, c = d.content, shots = new Set(c.shots);
+      return `<button class="cn-back" data-cn-back>‹ Back</button>
+        <div class="card"><div class="when">${esc(fmtDate(d.date))}</div><div class="title">📸 ${esc(d.place)}</div><div class="muted">${esc(d.experience)}</div>
+          ${d.lineup.length ? `<div class="muted" style="margin-top:4px;">🎤 ${d.lineup.map(esc).join(", ")}</div>` : ""}
+          <div class="muted">📸 ${d.contentTeam.length ? d.contentTeam.map(esc).join(", ") : "No one from the content team on this event"}${d.mine ? "" : " · you're working on it remotely"}</div></div>
+        <div class="card"><div class="sec">Content plan</div>
+          <textarea id="scBrief" rows="4" maxlength="3000" placeholder="What to capture and post: the moments, the feel, reel ideas">${esc(c.brief)}</textarea>
+          <div class="cn-sub">Must-get shots (tap to pick)</div>
+          <div>${[...d.shotOptions, ...d.extra].map((o) => `<button type="button" class="cn-chip${shots.has(o) ? " on" : ""}" data-shot="${esc(o)}">${esc(o)}</button>`).join("")}</div>
+          <input id="scShotAdd" maxlength="80" placeholder="+ Add another shot, then press Enter" style="width:100%; box-sizing:border-box; margin-top:6px;" />
+          <div class="cn-sub">References (links, one per line)</div>
+          <textarea id="scRefs" rows="2" maxlength="1500" placeholder="https://www.instagram.com/reel/…">${esc(c.refs)}</textarea>
+          <label style="display:flex; gap:8px; align-items:center; margin-top:8px;"><input type="checkbox" id="scClient" ${c.clientCopy ? "checked" : ""} style="width:auto; margin:0;" /> Send something to the client after the event</label>
+          <button class="save" id="scSave" style="margin-top:10px;">Save plan</button> <span class="cn-muted">${esc(cnMsg)}</span>
+          ${c.updatedBy ? `<div class="cn-muted" style="margin-top:4px;">Last saved by ${esc(c.updatedBy)}</div>` : ""}</div>
+        <div class="card"><div class="sec">Photographers & videographers</div>
+          ${c.contacts.length ? c.contacts.map((p) => `<div class="cn-person"><div style="flex:1; min-width:0;"><b>${esc(p.name || p.role || "Contact")}</b>${p.role && p.name ? ` <span class="cn-muted">· ${esc(p.role)}</span>` : ""}
+              <div class="cn-muted">${p.phone ? esc(p.phone) : "No number"}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">📁 Open their Drive link</a>` : " · no Drive link yet"}</div></div>
+              <span class="cn-pbtns">${p.phone ? `<a href="tel:${esc(p.phone)}">📞</a><a href="https://wa.me/${waNum(p.phone)}" target="_blank" rel="noopener">💬</a>` : ""}<button data-p-edit="${esc(p.id)}">✏️</button><button data-p-del="${esc(p.id)}">✕</button></span></div>`).join("")
+            : `<div class="cn-muted">No one saved yet. Add the photographers and videographers for this event, with the Drive link each one sends.</div>`}
+          <div id="pForm" hidden style="margin-top:8px;"><input data-pf="name" maxlength="60" placeholder="Name" /><input data-pf="role" maxlength="40" placeholder="Photographer" list="cnRoles" /><datalist id="cnRoles"><option value="Photographer"></option><option value="Videographer"></option><option value="Drone"></option><option value="Editor"></option><option value="Venue contact"></option></datalist>
+            <input data-pf="phone" maxlength="20" inputmode="tel" placeholder="Phone number" /><input data-pf="link" maxlength="500" placeholder="Drive link they sent (optional)" />
+            <button class="save" data-p-save>Save</button> <button class="cn-back" data-p-cancel style="margin:0;">Cancel</button></div>
+          <button class="cn-back" data-p-add style="margin:10px 0 0;">+ Add photographer / videographer</button></div>
+        <div class="card"><div class="sec">Content checklist</div>
+          ${d.past || c.steps.some((s) => s.done) ? cnChecklistHtml(c, esc, (s) => `data-sc-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate) : `<div class="cn-muted">After the event: ${c.steps.map((s) => esc(s.label)).join(" → ")}.</div>`}</div>`;
+    }
+    function wireCnPage() {
+      const d = cnPage, c = d.content, id = d.leadId;
+      const shots = new Set(c.shots);
+      const keep = () => { c.brief = app.querySelector("#scBrief").value; c.refs = app.querySelector("#scRefs").value; c.clientCopy = app.querySelector("#scClient").checked; c.shots = [...shots]; };
+      const reload = (r) => { cnPage = { ...r, extra: d.extra }; render(); };
+      app.querySelector("[data-cn-back]").addEventListener("click", async () => { cnPage = null; try { data = await (await fetch(`/api/public/me/${encodeURIComponent(token)}`)).json(); } catch {} render(); });
+      app.querySelectorAll("[data-shot]").forEach((b) => b.addEventListener("click", () => { const v = b.dataset.shot; shots.has(v) ? shots.delete(v) : shots.add(v); keep(); cnMsg = "Not saved yet"; render(); }));
+      app.querySelector("#scShotAdd").addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter") return; ev.preventDefault();
+        const v = ev.target.value.trim().slice(0, 80); if (!v) return;
+        if (!d.shotOptions.includes(v) && !d.extra.includes(v)) d.extra.push(v);
+        shots.add(v); keep(); cnMsg = "Not saved yet"; render();
+      });
+      app.querySelector("#scSave").addEventListener("click", async (ev) => {
+        keep(); ev.target.disabled = true;
+        try { const r = await cnSend(id, "PUT", { brief: c.brief, shots: c.shots, refs: c.refs, clientCopy: c.clientCopy }); cnMsg = "Saved ✓"; reload(r); }
+        catch (err) { ev.target.disabled = false; alert(err.message); }
+      });
+      const form = app.querySelector("#pForm"), f = (k) => form.querySelector(`[data-pf="${k}"]`);
+      let editing = null;
+      const openForm = (p) => { editing = p ? p.id : null; ["name", "role", "phone", "link"].forEach((k) => { f(k).value = p ? p[k] || "" : k === "role" ? "Photographer" : ""; }); form.hidden = false; app.querySelector("[data-p-add]").hidden = true; f("name").focus(); };
+      const savePeople = async (list, btn) => { keep(); if (btn) btn.disabled = true; try { reload(await cnSend(id, "PUT", { contacts: list })); } catch (err) { if (btn) btn.disabled = false; alert(err.message); } };
+      app.querySelector("[data-p-add]").addEventListener("click", () => openForm(null));
+      app.querySelector("[data-p-cancel]").addEventListener("click", () => { form.hidden = true; app.querySelector("[data-p-add]").hidden = false; });
+      app.querySelectorAll("[data-p-edit]").forEach((b) => b.addEventListener("click", () => openForm(c.contacts.find((p) => p.id === b.dataset.pEdit))));
+      app.querySelectorAll("[data-p-del]").forEach((b) => b.addEventListener("click", () => { const p = c.contacts.find((x) => x.id === b.dataset.pDel); if (confirm(`Remove ${p?.name || "this contact"} from this event?`)) savePeople(c.contacts.filter((x) => x.id !== b.dataset.pDel), b); }));
+      app.querySelector("[data-p-save]").addEventListener("click", (ev) => {
+        const p = { id: editing || Math.random().toString(36).slice(2, 10), name: f("name").value.trim(), role: f("role").value.trim(), phone: f("phone").value.trim(), link: f("link").value.trim() };
+        if (!p.name && !p.phone) return alert("Add a name or a phone number.");
+        if (p.link && !/^https?:\/\/\S+$/i.test(p.link)) return alert("Paste the full Drive link, starting with https://");
+        savePeople(editing ? c.contacts.map((x) => (x.id === editing ? p : x)) : [...c.contacts, p], ev.target);
+      });
+      app.querySelectorAll("[data-sc-step]").forEach((b) => b.addEventListener("click", async () => {
+        keep();
+        const step = c.steps.find((s) => s.key === b.dataset.scStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
+        if (link === undefined) return;
+        b.disabled = true;
+        try { cnPage.content = await cnSend(id, "STEP", { step: step.key, done, link }); render(); } catch (err) { b.disabled = false; alert(err.message); }
+      }));
+    }
+    function scheduleHtml() {
+      const mine = new Set(data.upcoming.map((e) => e.leadId));
+      return `<div class="muted" style="margin:0 0 8px;">Every confirmed event coming up. Tap any event to plan its content and save the photographers and their Drive links.</div>` +
+        ((data.schedule || []).map((e) => `<button class="card cn-row" data-cn-open="${esc(e.leadId)}"><div class="when">${esc(fmtDate(e.date))}${mine.has(e.leadId) ? " · you're going" : ""}</div><div class="title">${esc(e.place)}</div><div class="muted">${esc(e.experience)}</div>${e.lineup.length ? `<div class="muted">🎤 ${e.lineup.map(esc).join(", ")}</div>` : ""}<div class="cn-muted" style="margin-top:4px;">Open ›</div></button>`).join("") || `<div class="card"><div class="muted">No confirmed events coming up.</div></div>`);
+    }
     // The social media person's events, and the ones whose checklist is still open.
     let cnMonth = cnIstDay(Date.now()).slice(0, 7);
-    const cnEvents = () => [...data.upcoming, ...data.past].filter((e) => e.content && e.status !== "declined");
+    const cnEvents = () => [...data.upcoming, ...data.past, ...(data.contentOthers || [])].filter((e) => e.content && e.status !== "declined");
     const cnToDo = () => cnEvents().filter((e) => e.date <= cnIstDay(Date.now()) && e.content.open > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
     const cnAttr = (e) => (st) => `data-cn="${esc(e.leadId)}" data-cn-step="${st.key}" data-done="${st.done ? 0 : 1}"`;
     function cnSection(e) {
       if (data.kind !== "social" || !e.content || e.status === "declined") return "";
       const showList = e.date <= cnIstDay(Date.now()) || e.content.steps.some((x) => x.done);
-      return `<div class="sec">📸 Shoot brief</div>${cnBriefHtml(e.content, esc, "No brief yet. The team will add one if there's anything special to capture.")}
+      return `<div class="sec">📸 Content plan</div>${cnBriefHtml(e.content, esc, "No plan yet.")}${e.content.contacts.length ? `<div class="cn-sub">Photographers</div><div>${e.content.contacts.map((p) => esc(p.name || p.role)).join(", ")}</div>` : ""}<button class="cn-back" data-cn-open="${esc(e.leadId)}" style="margin:8px 0 0;">✏️ Plan, photographers & links</button>
         ${showList ? `<div class="sec">✅ Content checklist</div>${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}` : ""}`;
     }
     function todoHtml() {
       const open = cnToDo(), today = cnIstDay(Date.now());
       const soon = cnEvents().filter((e) => e.date > today).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 6);
       return `<div class="sec" style="margin:4px 0 8px;">To finish</div>
-        ${open.length ? open.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div><div class="muted">${esc(e.experience)}</div>${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}</div>`).join("") : `<div class="card"><div class="muted">All caught up. Nothing to finish.</div></div>`}
+        ${open.length ? open.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div><div class="muted">${esc(e.experience)}</div>${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}<button class="cn-back" data-cn-open="${esc(e.leadId)}" style="margin:8px 0 0;">Plan, photographers & links ›</button></div>`).join("") : `<div class="card"><div class="muted">All caught up. Nothing to finish.</div></div>`}
         <div class="sec" style="margin:14px 0 8px;">Coming up</div>
-        ${soon.length ? soon.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div>${cnBriefHtml(e.content, esc, "No shoot brief yet.")}</div>`).join("") : `<div class="card"><div class="muted">No events coming up.</div></div>`}
+        ${soon.length ? soon.map((e) => `<button class="card cn-row" data-cn-open="${esc(e.leadId)}"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div>${cnBriefHtml(e.content, esc, "No plan yet.")}<div class="cn-muted" style="margin-top:4px;">Open ›</div></button>`).join("") : `<div class="card"><div class="muted">No events coming up.</div></div>`}
         <div class="sec" style="margin:14px 0 8px;">Month view</div>
         <div class="card" id="cnCalCard">${cnMonthHtml(cnEvents(), cnMonth, esc, fmtDate)}</div>`;
     }
@@ -437,6 +531,7 @@
       chatTimer = setInterval(async () => { if (!document.getElementById("cMsgs") || chatThread !== t.id) { clearInterval(chatTimer); chatTimer = null; return; } if (await chatLoad(t)) { paint(); chatRead(t); } }, 8000);
     }
     function render() {
+      if (cnPage) { app.innerHTML = cnPageHtml(); wireCnPage(); return; }
       const list = tab === "upcoming" ? data.upcoming : data.past;
       const cis = data.checkinsNow || [];
       const locked = (data.ratingsDue || []).length > 0;
@@ -446,16 +541,17 @@
           <div class="muted">${esc(MODE[c.mode] || "Travel")} ${esc(c.from || "")} → ${esc(c.to || "")} · photo of yourself at the station/airport ${c.state === "overdue" ? "was due" : "due"} by <b>${esc(istWhen(c.dueAt))}</b>${c.state === "upcoming" ? " · opens " + esc(istWhen(c.opensAt)) : ""}</div>
           ${c.state === "upcoming" ? "" : `<button class="save" data-ci="${esc(c.legId)}" style="background:#6B4488; color:#fff;">📸 Check in</button>`}</div>`).join("")}
         ${locked ? ratingLockHtml() : `${data.hasLogin ? `<div class="card" style="padding:12px 16px;"><div class="muted">You also have a login for the full app${data.username ? ` (username: <b>${esc(data.username)}</b>)` : ""}.</div><a href="/login" style="display:inline-block; margin-top:8px; padding:10px 16px; border-radius:10px; background:#C7401E; color:#fff; font-weight:700; text-decoration:none;">Log in to the app</a></div>` : ""}
-        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button>${data.kind === "social" ? `<button class="tab ${tab === "todo" ? "on" : ""}" data-tab="todo">To do${cnToDo().length ? ` (${cnToDo().length})` : ""}</button>` : ""}<button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button></div>
-        ${tab === "chat" ? `<div id="chatBox"></div>` : tab === "todo" ? todoHtml() : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
+        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button>${data.kind === "social" ? `<button class="tab ${tab === "todo" ? "on" : ""}" data-tab="todo">To do${cnToDo().length ? ` (${cnToDo().length})` : ""}</button>${data.schedule ? `<button class="tab ${tab === "all" ? "on" : ""}" data-tab="all">All events</button>` : ""}` : ""}<button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button></div>
+        ${tab === "chat" ? `<div id="chatBox"></div>` : tab === "todo" ? todoHtml() : tab === "all" ? scheduleHtml() : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
       if (locked) wireRatingLock();
       app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; openClaim = null; if (tab === "chat") chatThread = null; render(); }));
       app.querySelectorAll("[data-chat-ev]").forEach((b) => b.addEventListener("click", () => { tab = "chat"; chatThread = "ev:" + b.dataset.chatEv; render(); window.scrollTo(0, 0); }));
       app.querySelector("#lgPick")?.addEventListener("change", (e) => { ledgerPick = e.target.value; render(); });
       if (tab === "chat" && !locked) drawChat();
-      // Content checklist ticks, and the month view's arrows.
+      // Content checklist ticks, the content window, and the month view's arrows.
+      app.querySelectorAll("[data-cn-open]").forEach((b) => b.addEventListener("click", () => cnOpen(b.dataset.cnOpen)));
       app.querySelectorAll("[data-cn]").forEach((b) => b.addEventListener("click", async () => {
-        const e = [...data.upcoming, ...data.past].find((x) => x.leadId === b.dataset.cn);
+        const e = cnEvents().find((x) => x.leadId === b.dataset.cn);
         const step = e.content.steps.find((x) => x.key === b.dataset.cnStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
         if (link === undefined) return;
         b.disabled = true;

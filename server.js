@@ -6006,7 +6006,32 @@ function contentView(row) {
   const c = row || {};
   const clientCopy = !!c.client_copy, steps = jsonOr(c.steps, {});
   const list = CONTENT_STEPS.filter(([k]) => k !== "client" || clientCopy).map(([key, label, linkLabel]) => ({ key, label, linkLabel, done: !!steps[key], at: steps[key]?.at || null, by: steps[key]?.by || null, link: steps[key]?.link || null }));
-  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null };
+  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts: jsonOr(c.contacts, []), steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
+}
+// Photographers and others on the day, each with an optional Drive link.
+function cleanContentContacts(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 20).map((x) => {
+    const link = String(x?.link || "").trim().slice(0, 500);
+    return { id: String(x?.id || "").slice(0, 40) || uuid().slice(0, 8), name: String(x?.name || "").trim().slice(0, 60), role: String(x?.role || "").trim().slice(0, 40),
+      phone: String(x?.phone || "").replace(/[^\d+ ]/g, "").trim().slice(0, 20), link: /^https?:\/\/\S+$/i.test(link) ? link : "" };
+  }).filter((x) => x.name || x.phone || x.link);
+}
+// Saves the plan (brief, shots, refs, send-to-client) and/or the contacts — only the parts given.
+async function saveContent(leadId, body, byName) {
+  const before = (await contentRows([leadId]))[leadId] || null;
+  const has = (k) => Object.prototype.hasOwnProperty.call(body || {}, k);
+  const brief = has("brief") ? cleanText(body.brief, 3000) : before?.brief || null;
+  const refs = has("refs") ? cleanText(body.refs, 1500) : before?.refs || null;
+  const shots = has("shots") ? JSON.stringify((Array.isArray(body.shots) ? body.shots : []).map((x) => String(x || "").trim().slice(0, 80)).filter(Boolean).slice(0, 20)) : before?.shots || "[]";
+  const clientCopy = has("clientCopy") ? !!body.clientCopy : !!before?.client_copy;
+  const contacts = has("contacts") ? JSON.stringify(cleanContentContacts(body.contacts)) : before?.contacts || "[]";
+  if (has("contacts") && JSON.parse(contacts).some((c, i) => body.contacts[i]?.link && !c.link)) throw Object.assign(new Error("A Drive link doesn't look right — paste the full link starting with https://"), { status: 400 });
+  await pool.query(`INSERT INTO event_content (lead_id, brief, shots, refs, client_copy, contacts, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    ON CONFLICT (lead_id) DO UPDATE SET brief = $2, shots = $3, refs = $4, client_copy = $5, contacts = $6, updated_at = $7, updated_by = $8`,
+    [leadId, brief, shots, refs, clientCopy, contacts, new Date().toISOString(), byName]);
+  const after = (await contentRows([leadId]))[leadId];
+  const planChanged = (before?.brief || "") !== (brief || "") || (before?.shots || "[]") !== shots || (before?.refs || "") !== (refs || "");
+  return { before, after, planChanged };
 }
 async function contentRows(leadIds) {
   if (!leadIds.length) return {};
@@ -6040,14 +6065,11 @@ app.get("/api/leads/:id/content", requireAuth, async (req, res) => {
 });
 app.put("/api/leads/:id/content", requireAuth, async (req, res) => {
   const lead = await staffContentGuard(req, res); if (!lead) return;
-  const brief = cleanText(req.body.brief, 3000), refs = cleanText(req.body.refs, 1500);
-  const shots = (Array.isArray(req.body.shots) ? req.body.shots : []).map((x) => String(x || "").trim().slice(0, 80)).filter(Boolean).slice(0, 20);
-  const before = (await contentRows([lead.id]))[lead.id];
-  await pool.query(`INSERT INTO event_content (lead_id, brief, shots, refs, client_copy, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
-    ON CONFLICT (lead_id) DO UPDATE SET brief = $2, shots = $3, refs = $4, client_copy = $5, updated_at = $6, updated_by = $7`,
-    [lead.id, brief, JSON.stringify(shots), refs, !!req.body.clientCopy, new Date().toISOString(), await actorName(req.user)]);
+  let saved;
+  try { saved = await saveContent(lead.id, req.body, await actorName(req.user)); } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
+  const { before, after, planChanged: changed } = saved;
+  const brief = after.brief, shots = jsonOr(after.shots, []);
   // The content person hears about a new or changed brief for an event still to come.
-  const changed = (before?.brief || "") !== (brief || "") || (before?.shots || "[]") !== JSON.stringify(shots) || (before?.refs || "") !== (refs || "");
   if (changed && (brief || shots.length) && lead.date >= todayIST()) {
     const crew = (await pool.query("SELECT ea.team_id FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = $1 AND t.kind = 'social' AND ea.status <> 'declined'", [lead.id])).rows;
     const what = before && (before.brief || jsonOr(before.shots, []).length) ? "Shoot brief updated" : "Shoot brief added";
@@ -6077,24 +6099,62 @@ app.get("/api/content/open", requireAuth, async (req, res) => {
   if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); list = list.filter((x) => ids && ids.has(x.leadId)); }
   res.json(list.map(({ leadId, name, date, place, who, steps, open }) => ({ leadId, name, date, place, who, open, todo: steps.filter((s) => !s.done).map((s) => s.label) })));
 });
-// The content person ticks their own steps: from the app, or from their link page.
-async function socialMayTick(teamId, leadId) {
-  return !!(await pool.query(`SELECT 1 FROM event_assignments ea JOIN team t ON t.id = ea.team_id
-    WHERE ea.team_id = $1 AND ea.lead_id = $2 AND t.kind = 'social' AND ea.status <> 'declined'`, [teamId, leadId])).rows[0];
+// The content person works on content for their own events and, when they follow every event (on by default for the
+// social media team), for any confirmed or completed event: plan, photographers, Drive links, checklist.
+async function socialContentLead(m, leadId) {
+  if (!m || m.kind !== "social") return null;
+  const lead = (await pool.query("SELECT id, date, venue, city, event_type, stage, event_time FROM leads WHERE id = $1", [String(leadId || "")])).rows[0];
+  if (!lead) return null;
+  const mine = (await pool.query("SELECT 1 FROM event_assignments WHERE team_id = $1 AND lead_id = $2 AND status <> 'declined'", [m.id, lead.id])).rows[0];
+  if (mine && lead.stage !== "Lost") return { lead, mine: true };
+  if (accessOf(m).allEvents && ["Confirmed", "Completed"].includes(lead.stage)) return { lead, mine: false };
+  return null;
 }
-app.post("/api/my/content/:leadId/step", requireAuth, async (req, res) => {
-  if (!req.user.team_id || !(await socialMayTick(req.user.team_id, req.params.leadId))) return res.status(403).json({ error: "This isn't one of your events." });
-  const m = (await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0];
-  try { res.json(await setContentStep(req.params.leadId, String(req.body.step || ""), !!req.body.done, req.body.link, m?.name || "")); }
+async function socialMember(req) {
+  if (req.params.token !== undefined) return String(req.params.token || "").length >= 16 ? (await pool.query("SELECT id, name, kind, access FROM team WHERE portal_token = $1", [String(req.params.token)])).rows[0] || null : null;
+  return req.user?.team_id ? (await pool.query("SELECT id, name, kind, access FROM team WHERE id = $1", [req.user.team_id])).rows[0] || null : null;
+}
+async function socialGuard(req, res) {
+  const m = await socialMember(req);
+  if (!m) { res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." }); return null; }
+  const got = await socialContentLead(m, req.params.leadId);
+  if (!got) { res.status(403).json({ error: "You can't open this event." }); return null; }
+  return { m, ...got };
+}
+// One event's content window: place, date, line-up (never the client's name), plan, photographers, checklist.
+async function socialContentPayload(lead, mine) {
+  const crew = (await pool.query(`SELECT t.name, t.kind FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = $1 AND ea.status <> 'declined' ORDER BY t.name`, [lead.id])).rows;
+  const sortLine = (a) => a.sort((x, y) => (/^Prakriti/.test(y) - /^Prakriti/.test(x)) || (/^Ashwin/.test(y) - /^Ashwin/.test(x)));
+  return { leadId: lead.id, date: lead.date, place: placeOf(lead), experience: packageName(lead.event_type), eventTime: lead.event_time || "", mine,
+    lineup: sortLine(crew.filter((c) => c.kind !== "social").map((c) => c.name)), contentTeam: crew.filter((c) => c.kind === "social").map((c) => c.name),
+    past: lead.date < todayIST(), shotOptions: CONTENT_SHOTS, content: contentView((await contentRows([lead.id]))[lead.id]) };
+}
+const socialGet = async (req, res) => { const g = await socialGuard(req, res); if (g) res.json(await socialContentPayload(g.lead, g.mine)); };
+const socialPut = async (req, res) => {
+  const g = await socialGuard(req, res); if (!g) return;
+  try { await saveContent(g.lead.id, req.body, g.m.name); res.json(await socialContentPayload(g.lead, g.mine)); }
   catch (err) { res.status(err.status || 500).json({ error: err.message }); }
-});
-app.post("/api/public/me/:token/content/:leadId/step", async (req, res) => {
-  const m = String(req.params.token || "").length >= 16 ? (await pool.query("SELECT id, name FROM team WHERE portal_token = $1", [String(req.params.token)])).rows[0] : null;
-  if (!m) return res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." });
-  if (!(await socialMayTick(m.id, req.params.leadId))) return res.status(403).json({ error: "This isn't one of your events." });
-  try { res.json(await setContentStep(req.params.leadId, String(req.body.step || ""), !!req.body.done, req.body.link, m.name)); }
+};
+const socialStep = async (req, res) => {
+  const g = await socialGuard(req, res); if (!g) return;
+  try { res.json(await setContentStep(g.lead.id, String(req.body.step || ""), !!req.body.done, req.body.link, g.m.name)); }
   catch (err) { res.status(err.status || 500).json({ error: err.message }); }
-});
+};
+app.get("/api/my/content/:leadId", requireAuth, socialGet);
+app.put("/api/my/content/:leadId", requireAuth, socialPut);
+app.post("/api/my/content/:leadId/step", requireAuth, socialStep);
+app.get("/api/public/me/:token/content/:leadId", socialGet);
+app.put("/api/public/me/:token/content/:leadId", socialPut);
+app.post("/api/public/me/:token/content/:leadId/step", socialStep);
+// Events the content person isn't on but has started work for (plan, photographers or a ticked step): for their To do.
+async function contentOthersFor(m, mineIds) {
+  if (!m || m.kind !== "social" || !accessOf(m).allEvents) return [];
+  const from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  const rows = (await pool.query(`SELECT l.id, l.date, l.venue, l.city, l.event_type, ec.* FROM event_content ec JOIN leads l ON l.id = ec.lead_id
+    WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 ORDER BY l.date ASC`, [from])).rows;
+  return rows.filter((r) => !mineIds.has(r.lead_id)).map((r) => ({ leadId: r.lead_id, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r) }))
+    .filter((e) => e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.steps.some((s) => s.done));
+}
 // Reminders to the content person while an event's checklist is open: the day after, then days 3, 7, 14, 21 and 30.
 const CONTENT_REMIND_DAYS = [1, 3, 7, 14, 21, 30];
 async function sendContentReminders() {
@@ -8020,7 +8080,14 @@ app.get("/api/public/me/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const p = await loadArtistPortal(req.params.token);
   if (!p) return res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." });
-  res.json(await buildArtistPortal(p));
+  const out = await buildArtistPortal(p);
+  if (p.member.kind === "social") {
+    const m = (await pool.query("SELECT id, name, kind, access FROM team WHERE id = $1", [p.member.id])).rows[0];
+    out.contentOthers = await contentOthersFor(m, new Set([...(out.upcoming || []), ...(out.past || [])].map((e) => e.leadId)));
+    // Every confirmed event coming up (place only), so they can plan content for any of them.
+    if (accessOf(m).allEvents) out.schedule = (await teamSchedule(false)).map(({ leadId, date, place, eventType, eventTime, lineup }) => ({ leadId, date, place, experience: packageName(eventType), eventTime, lineup }));
+  }
+  res.json(out);
 });
 // The same for an artist logged into the app.
 app.get("/api/my/portal", requireAuth, async (req, res) => {
@@ -8040,6 +8107,10 @@ app.get("/api/my/portal", requireAuth, async (req, res) => {
     for (const e of [...(portal.upcoming || []), ...(portal.past || [])]) { const n = names[e.leadId || e.lead_id]; if (n) e.clientName = n; }
   }
   if (access.allEvents) portal.schedule = await teamSchedule(access.clientNames);
+  if (m.kind === "social") {
+    portal.contentOthers = await contentOthersFor(m, new Set([...(portal.upcoming || []), ...(portal.past || [])].map((e) => e.leadId)));
+    if (portal.schedule) { const cr = await contentRows(portal.schedule.map((e) => e.leadId)); for (const e of portal.schedule) { const v = contentView(cr[e.leadId]); e.cn = { plan: !!(v.brief || v.shots.length), people: v.contacts.length }; } }
+  }
   res.json(portal);
 });
 
