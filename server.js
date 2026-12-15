@@ -9130,8 +9130,11 @@ app.get("/api/member-registrations/:id/file/:fid", requireAuth, requireAdmin, as
 app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, async (req, res) => {
   const reg = (await pool.query("SELECT * FROM member_registrations WHERE id = $1 AND status = 'pending'", [req.params.id])).rows[0];
   if (!reg) return res.status(404).json({ error: "Already handled or not found" });
-  const d = JSON.parse(reg.data);
   const b = req.body || {};
+  // The admin may correct any detail before approving; what they send replaces what was submitted.
+  const d = JSON.parse(reg.data);
+  const EDITABLE = { email: 120, dob: 12, gender: 12, emName: 80, emPhone: 20, instagram: 80, fee: 120, notes: 600, portfolio: 200 };
+  for (const [k, max] of Object.entries(EDITABLE)) if (typeof b[k] === "string") d[k] = b[k].trim().slice(0, max);
   const name = (b.name || d.name || "").trim();
   if (!name) return res.status(400).json({ error: "Name is required" });
   const teamId = uuid();
@@ -9150,7 +9153,8 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$11,$9,$10)`,
     [teamId, name, instruments || (social ? "Social media" : "Musician"), (b.phone ?? d.phone) || null, d.email || null, instruments || null,
      canon((b.baseCity ?? d.city) || "", knownCities) || null, JSON.stringify(details), instruments || null, notes || null, social ? "social" : "freelance"]);
-  const files = (await pool.query("SELECT * FROM member_registration_files WHERE registration_id = $1", [reg.id])).rows;
+  const drop = new Set(Array.isArray(b.dropFiles) ? b.dropFiles.map(String) : []);
+  const files = (await pool.query("SELECT * FROM member_registration_files WHERE registration_id = $1", [reg.id])).rows.filter((f) => !drop.has(f.id));
   for (const f of files) {
     await pool.query("INSERT INTO team_id_docs (id, team_id, label, original_name, mime_type, file_data, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
       [uuid(), teamId, f.label, f.original_name, f.mime_type, f.file_data, new Date().toISOString()]);

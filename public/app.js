@@ -8297,16 +8297,15 @@ function openRegistrationReviewModal(reg, onDone) {
         <label>Name</label><input id="rvName" value="${esc(d.name)}" />
         <div class="row-2"><div><label>Role</label><input id="rvRole" value="${esc(d.role)}" /></div><div><label>Base city</label><input id="rvCity" value="${esc(d.city)}" /></div></div>
         <label>Phone</label><input id="rvPhone" value="${esc(d.phone)}" />
-        <div id="rvFeeBox" style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;">
-          <div class="muted small" style="font-weight:600; letter-spacing:.04em;">\uD83D\uDCB0 ${d.team === "social" ? "SALARY EXPECTATION (per month)" : "FEE EXPECTATION (per performance)"}</div>
-          <div style="font-size:16px; font-weight:700; color:#8A5A1F;">${d.fee ? esc(d.fee) : `<span class="muted" style="font-weight:400; font-size:13px;"><i>Not stated \u2014 agree it when you first book them</i></span>`}</div>
-        </div>
-        <div class="muted small" style="margin-top:10px; line-height:1.6;">
-          ${[["Email", d.email], ["DOB", d.dob], ["Gender", d.gender], ["Emergency contact", [d.emName, d.emPhone].filter(Boolean).join(" ")], ["Instagram", d.instagram], ...(d.team === "social" ? [["Portfolio", d.portfolio]] : []), ["Notes", d.notes]]
-            .map(([k, v]) => `<span>${k}: ${v ? esc(v) : `<i>not provided</i>`}</span>`).join("<br>")}
-        </div>
-        <div style="margin-top:10px; font-weight:700;">Documents</div>
-        ${reg.files.map((f) => `<div style="font-size:13px; margin-top:4px;">📎 ${esc(f.label)} — <a href="${f.url}" target="_blank" rel="noopener">${esc(f.original_name)}</a></div>`).join("")}
+        <div style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;"><label style="margin-top:0; font-weight:600;">💰 ${d.team === "social" ? "Salary expectation (per month)" : "Fee expectation (per performance)"}</label><input id="rv_fee" value="${esc(d.fee)}" placeholder="Not stated — agree it when you first book them" /></div>
+        <div class="row-2"><div><label>Email</label><input id="rv_email" type="email" value="${esc(d.email)}" /></div><div><label>Date of birth</label><input id="rv_dob" type="date" value="${esc(d.dob)}" /></div></div>
+        <div class="row-2"><div><label>Gender</label><select id="rv_gender">${["", "Male", "Female", "Other"].map((g) => `<option value="${g}"${(d.gender || "") === g ? " selected" : ""}>${g || "—"}</option>`).join("")}</select></div><div><label>Instagram</label><input id="rv_instagram" value="${esc(d.instagram)}" /></div></div>
+        <div class="row-2"><div><label>Emergency contact name</label><input id="rv_emName" value="${esc(d.emName)}" /></div><div><label>Emergency contact phone</label><input id="rv_emPhone" value="${esc(d.emPhone)}" /></div></div>
+        ${d.team === "social" ? `<label>Portfolio</label><input id="rv_portfolio" value="${esc(d.portfolio)}" />` : ""}
+        <label>Notes</label><textarea id="rv_notes" rows="2">${esc(d.notes)}</textarea>
+        <div style="margin-top:14px; font-weight:700;">Documents</div>
+        ${reg.files.map((f) => `<div class="rv-doc" data-fid="${esc(f.id)}" style="font-size:13px; margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">📎 <span>${esc(f.label)} — <a href="${f.url}" target="_blank" rel="noopener">${esc(f.original_name)}</a></span><button type="button" class="link small" data-rv-drop="${esc(f.id)}" style="color:#A6432B;">Don't keep</button></div>`).join("")}
+        <p class="muted small" style="margin-top:6px;">Every detail above can be corrected before you approve. Tap "Don't keep" on a duplicate or wrong document.</p>
         <p class="muted small" style="margin-top:12px;">${d.team === "social" ? "Approving adds them to your Team list as Social media team, with their documents saved as travel IDs. Then set their pay under 💼 Salary & access on their card." : "Approving adds them to your Team list as Freelance, with their documents saved as travel IDs. You can change them to Core any time from their card."}</p>
       </div>
       <div class="modal-foot"><button class="btn-ghost" id="rvReject" style="color:#A6432B;">Reject</button><button class="btn-primary" id="rvApprove">Approve & add to Team</button></div>
@@ -8314,12 +8313,22 @@ function openRegistrationReviewModal(reg, onDone) {
   const close = () => (root.innerHTML = "");
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const dropFiles = new Set();
+  root.querySelectorAll("[data-rv-drop]").forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.rvDrop, row = b.closest(".rv-doc"), off = !dropFiles.has(id);
+    off ? dropFiles.add(id) : dropFiles.delete(id);
+    row.querySelector("span").style.textDecoration = off ? "line-through" : ""; row.style.opacity = off ? ".55" : "";
+    b.textContent = off ? "Keep it" : "Don't keep";
+  }));
   root.querySelector("#rvApprove").addEventListener("click", async (e) => {
     const btn = e.currentTarget; if (btn.disabled) return; btn.disabled = true;
+    const extra = {};
+    ["fee", "email", "dob", "gender", "instagram", "emName", "emPhone", "portfolio", "notes"].forEach((k) => { const el = root.querySelector("#rv_" + k); if (el) extra[k] = el.value; });
     try {
       await api(`/api/member-registrations/${reg.id}/approve`, { method: "POST", body: JSON.stringify({
         name: root.querySelector("#rvName").value, role: root.querySelector("#rvRole").value,
         baseCity: root.querySelector("#rvCity").value, phone: root.querySelector("#rvPhone").value,
+        ...extra, dropFiles: [...dropFiles],
       }) });
       close(); await onDone();
     } catch (err) { alert(err.message); btn.disabled = false; }
