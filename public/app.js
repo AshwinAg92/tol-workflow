@@ -6740,6 +6740,7 @@ function eventHubHtml(lead) {
       ${hasLeadsAccess() ? `<div class="ev-sticky"><div class="ev-sticky-head"><span>📌 Sticky note</span><span class="muted small" id="evNoteStatus"></span></div><textarea id="evNoteInput" rows="2" placeholder="Jot anything down — only your team sees this…">${escH(lead.notes || "")}</textarea>${CURRENT_USER?.accessLevel === "admin" ? `<div class="ev-talk" data-talk hidden></div>` : ""}</div>` : lead.notes ? `<div class="ev-note">📌 ${escH(lead.notes)}</div>` : ""}
       ${hasLeadsAccess() ? `<div class="ev-actions">
         <button class="btn-ghost" type="button" data-ev="detail">🕘 Full details &amp; history</button>
+        ${(lead.stage === "Confirmed" || lead.stage === "Completed") ? `<button class="btn-ghost" type="button" data-ev="content">📁 Photo links &amp; content</button>` : ""}
         ${lead.stage !== "Completed" ? `<button class="btn-ghost" type="button" data-ev="edit">✎ Edit event</button>` : ""}
       </div>` : ""}
     </div>`;
@@ -6793,7 +6794,7 @@ function eventHubHtml(lead) {
 function wireEventHub(root, lead) {
   const back = () => whenModalCloses(() => { if (document.getElementById("modalRoot").children.length === 0) openAssignTeamModal(lead.id); });
   const open = (fn) => () => { root.innerHTML = ""; back(); fn(); };
-  const on = (key, fn) => root.querySelector(`[data-ev="${key}"]`)?.addEventListener("click", fn);
+  const on = (key, fn) => root.querySelectorAll(`[data-ev="${key}"]`).forEach((b) => b.addEventListener("click", fn));
   // The conversation with the client, inside the sticky note: newest first, shown live (nothing is copied, so it can't
   // go out of date). A combo's conversation sits on its main date and shows on all of them.
   const talk = root.querySelector("[data-talk]");
