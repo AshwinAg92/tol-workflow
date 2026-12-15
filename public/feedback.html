@@ -115,7 +115,7 @@
     function render(data) {
       const sub = [data.occasion ? `Your ${data.occasion}` : "", fmtDate(data.date), data.city].filter(Boolean).join(" · ");
       card.innerHTML = `
-        <img class="hero" src="/logo-icon.png" alt="" />
+        <img class="hero" src="/logo-icon.png?v=3" alt="" />
         <div class="greet">Hi ${esc(data.firstName)} 👋</div>
         ${sub ? `<div class="event-sub">${esc(sub)}</div>` : ""}
         <div class="ask">How did it feel?</div>

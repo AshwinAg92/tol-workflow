@@ -899,7 +899,7 @@ function loadLogoDataUrl() {
       resolve(_logoDataUrl);
     };
     img.onerror = () => resolve(null); // PDF still works without the logo if it fails to load
-    img.src = "/logo.png?v=2";
+    img.src = "/logo.png?v=3";
   });
 }
 
@@ -1108,7 +1108,7 @@ async function makeEventCard(lead, kind) {
 
   // Logo + brand
   try {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=2"; });
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=3"; });
     const lh = 150, lw = (img.width / img.height) * lh;
     g.drawImage(img, W / 2 - lw / 2, 105, lw, lh);
   } catch { /* card still looks fine without the logo */ }
@@ -1184,7 +1184,7 @@ async function makeEventCardWide(lead, kind) {
     if ("letterSpacing" in g) g.letterSpacing = "0px";
   };
   try {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=2"; });
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=3"; });
     const lh = 92, lw = (img.width / img.height) * lh;
     g.drawImage(img, W / 2 - lw / 2, 52, lw, lh);
   } catch { /* fine without logo */ }
@@ -1281,7 +1281,7 @@ async function makeQuoteCard(lead, f, wide) {
     g.fillStyle = "#F0A438"; g.beginPath(); g.arc(W / 2, y, 6, 0, Math.PI * 2); g.fill();
   };
   let logo = null;
-  try { logo = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=2"; }); } catch { /* fine without */ }
+  try { logo = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=3"; }); } catch { /* fine without */ }
 
   if (wide) {
     // Left: greeting; right: the amount panel.
@@ -14889,7 +14889,7 @@ async function openThankYouMessageModal(lead) {
         <div class="modal-head"><h3>Thank ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${!hasFeedbackLink ? `<p class="muted small" style="margin-top:0; color:#B6752C;">Couldn't create the feedback link just now, so this message goes without it.</p>` : ""}
-          <img src="/thank-you-image.png" alt="Thank you" style="width:100%; max-width:220px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
+          <img src="/thank-you-image.png?v=3" alt="Thank you" style="width:100%; max-width:220px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
           <textarea id="tyMessage" rows="8" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${escH(message)}</textarea>
           <p class="muted small" style="margin-top:6px; margin-bottom:0;">Opens WhatsApp straight to ${lead.name}'s number. The link in the message unfurls into the thank-you image as a preview card — WhatsApp can't attach a file to a specific chat from here directly.</p>
         </div>
@@ -14990,7 +14990,7 @@ function openBulkThankYouModal(leadIds, main) {
           <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
-          <img src="/thank-you-image.png" alt="Thank you" style="width:100%; max-width:160px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
+          <img src="/thank-you-image.png?v=3" alt="Thank you" style="width:100%; max-width:160px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
           <div class="card" style="background:#FBEFD9; white-space:pre-wrap; font-size:13.5px; margin-bottom:14px;">${message}</div>
           <p class="muted small" style="margin-top:-6px; margin-bottom:14px;">Opens WhatsApp straight to ${lead.name}'s number — the link in the message unfurls into the thank-you image above as a preview card.</p>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -17209,7 +17209,7 @@ function renderLoginScreen(errorMsg) {
   app.innerHTML = `
     <div class="login-screen">
       <div class="login-card card">
-        <img src="/logo.png?v=2" class="brand-mark" style="display:block; width:120px; height:120px; margin:0 auto 14px;" alt="Together, Out Loud" />
+        <img src="/logo.png?v=3" class="brand-mark" style="display:block; width:120px; height:120px; margin:0 auto 14px;" alt="Together, Out Loud" />
         <h2 style="text-align:center; margin-bottom:4px;">Together, Out Loud</h2>
         <p class="muted" style="text-align:center; margin-bottom:20px;">Sign in to the workflow app</p>
         ${errorMsg ? `<p style="color:#A6432B; font-size:13px; margin-bottom:10px;">${errorMsg}</p>` : ""}
@@ -17607,7 +17607,7 @@ async function renderPerformerApp() {
   app.innerHTML = `
     <div class="performer-app">
       <div class="performer-header">
-        <img src="/logo.png?v=2" class="brand-mark" alt="Together, Out Loud" />
+        <img src="/logo.png?v=3" class="brand-mark" alt="Together, Out Loud" />
         <div>
           <div class="brand-name">${perfEsc(CURRENT_USER.name || CURRENT_USER.username)}</div>
           <div class="muted small">Together, Out Loud</div>
