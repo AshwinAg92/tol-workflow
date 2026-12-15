@@ -6017,7 +6017,7 @@ function contentView(row) {
   const clientCopy = !!c.client_copy, steps = jsonOr(c.steps, {}), contacts = jsonOr(c.contacts, []);
   const ours = contacts.some((p) => p.side === "ours") || !!steps.footage_ours;
   const list = CONTENT_STEPS.filter(([k]) => (k !== "client" || clientCopy) && (k !== "footage_ours" || ours)).map(([key, label, linkLabel]) => ({ key, label, linkLabel, done: !!steps[key], at: steps[key]?.at || null, by: steps[key]?.by || null, link: steps[key]?.link || null }));
-  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts, steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
+  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts, links: jsonOr(c.media_links, []), steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
 }
 // Photographers and others on the day, each with an optional Drive link.
 function cleanContentContacts(list) {
@@ -6026,6 +6026,15 @@ function cleanContentContacts(list) {
     return { id: String(x?.id || "").slice(0, 40) || uuid().slice(0, 8), side: x?.side === "ours" ? "ours" : "client", name: String(x?.name || "").trim().slice(0, 60), role: String(x?.role || "").trim().slice(0, 40),
       phone: String(x?.phone || "").replace(/[^\d+ ]/g, "").trim().slice(0, 20), link: /^https?:\/\/\S+$/i.test(link) ? link : "" };
   }).filter((x) => x.name || x.phone || x.link);
+}
+// Photo / video links: keeps when and who added each one.
+function cleanMediaLinks(list, prev, byName) {
+  const old = Object.fromEntries((prev || []).map((x) => [x.id, x]));
+  return (Array.isArray(list) ? list : []).slice(0, 40).map((x) => {
+    const url = String(x?.url || "").trim().slice(0, 500), id = String(x?.id || "").slice(0, 40) || uuid().slice(0, 8);
+    return { id, url, from: ["ours", "client", "other"].includes(x?.from) ? x.from : "client", note: String(x?.note || "").trim().slice(0, 80),
+      at: old[id]?.at || new Date().toISOString(), by: old[id]?.by || byName || "" };
+  }).filter((x) => /^https?:\/\/\S+$/i.test(x.url));
 }
 // Saves the plan (brief, shots, refs, send-to-client) and/or the contacts — only the parts given.
 async function saveContent(leadId, body, byName) {
@@ -6036,14 +6045,19 @@ async function saveContent(leadId, body, byName) {
   const shots = has("shots") ? JSON.stringify((Array.isArray(body.shots) ? body.shots : []).map((x) => String(x || "").trim().slice(0, 80)).filter(Boolean).slice(0, 20)) : before?.shots || "[]";
   const clientCopy = has("clientCopy") ? !!body.clientCopy : !!before?.client_copy;
   const contacts = has("contacts") ? JSON.stringify(cleanContentContacts(body.contacts)) : before?.contacts || "[]";
+  if (has("links") && (Array.isArray(body.links) ? body.links : []).some((x) => x?.url && !/^https?:\/\/\S+$/i.test(String(x.url).trim()))) throw Object.assign(new Error("That link doesn't look right — paste the full link starting with https://"), { status: 400 });
+  const prevLinks = jsonOr(before?.media_links, []);
+  const links = has("links") ? JSON.stringify(cleanMediaLinks(body.links, prevLinks, byName)) : before?.media_links || "[]";
+  const addedLinks = jsonOr(links, []).filter((x) => !prevLinks.some((p) => p.id === x.id));
   if (has("contacts") && JSON.parse(contacts).some((c, i) => body.contacts[i]?.link && !c.link)) throw Object.assign(new Error("A Drive link doesn't look right — paste the full link starting with https://"), { status: 400 });
-  await pool.query(`INSERT INTO event_content (lead_id, brief, shots, refs, client_copy, contacts, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-    ON CONFLICT (lead_id) DO UPDATE SET brief = $2, shots = $3, refs = $4, client_copy = $5, contacts = $6, updated_at = $7, updated_by = $8`,
-    [leadId, brief, shots, refs, clientCopy, contacts, new Date().toISOString(), byName]);
+  await pool.query(`INSERT INTO event_content (lead_id, brief, shots, refs, client_copy, contacts, media_links, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    ON CONFLICT (lead_id) DO UPDATE SET brief = $2, shots = $3, refs = $4, client_copy = $5, contacts = $6, media_links = $7, updated_at = $8, updated_by = $9`,
+    [leadId, brief, shots, refs, clientCopy, contacts, links, new Date().toISOString(), byName]);
   let after = (await contentRows([leadId]))[leadId];
   // A photographer's Drive link saved = their footage is in: tick that footage step (if not ticked yet).
-  if (has("contacts")) {
-    const steps = jsonOr(after.steps, {}), list = jsonOr(after.contacts, []);
+  // The same for a photo link received from that photographer team.
+  if (has("contacts") || has("links")) {
+    const steps = jsonOr(after.steps, {}), list = [...jsonOr(after.contacts, []), ...jsonOr(after.media_links, []).map((x) => ({ side: x.from, link: x.url }))];
     let ticked = false;
     for (const [side, key] of [["ours", "footage_ours"], ["client", "footage"]]) {
       const p = list.find((x) => x.side === side && x.link);
@@ -6052,7 +6066,7 @@ async function saveContent(leadId, body, byName) {
     if (ticked) { await pool.query("UPDATE event_content SET steps = $1 WHERE lead_id = $2", [JSON.stringify(steps), leadId]); after = { ...after, steps: JSON.stringify(steps) }; }
   }
   const planChanged = (before?.brief || "") !== (brief || "") || (before?.shots || "[]") !== shots || (before?.refs || "") !== (refs || "");
-  return { before, after, planChanged };
+  return { before, after, planChanged, addedLinks };
 }
 async function contentRows(leadIds) {
   if (!leadIds.length) return {};
@@ -6088,7 +6102,14 @@ app.put("/api/leads/:id/content", requireAuth, async (req, res) => {
   const lead = await staffContentGuard(req, res); if (!lead) return;
   let saved;
   try { saved = await saveContent(lead.id, req.body, await actorName(req.user)); } catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
-  const { before, after, planChanged: changed } = saved;
+  const { before, after, planChanged: changed, addedLinks } = saved;
+  // New photo / video links from the office: the content people (on the event, or following every event) hear about it.
+  if (addedLinks.length) {
+    const on = (await pool.query("SELECT ea.team_id FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = $1 AND t.kind = 'social' AND ea.status <> 'declined'", [lead.id])).rows.map((r) => r.team_id);
+    const followers = lead.date >= CONTENT_START ? (await contentFollowers()).map((m) => m.id) : [];
+    const phrase = await artistEventPhrase(lead.id);
+    for (const tid of new Set([...on, ...followers])) await addTeamNotification(tid, `📁 ${addedLinks.length === 1 ? "A photo/video link was" : `${addedLinks.length} photo/video links were`} added for ${phrase} (${lead.date}). Open the event's content to see ${addedLinks.length === 1 ? "it" : "them"}.`);
+  }
   const brief = after.brief, shots = jsonOr(after.shots, []);
   // The content person hears about a new or changed brief for an event still to come.
   if (changed && (brief || shots.length) && lead.date >= todayIST()) {
@@ -6199,7 +6220,7 @@ async function contentOthersFor(m, mineIds) {
   const rows = (await pool.query(`SELECT l.id AS lid, l.date, l.venue, l.city, l.event_type, ec.* FROM leads l LEFT JOIN event_content ec ON ec.lead_id = l.id
     WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 ORDER BY l.date ASC`, [from])).rows;
   return rows.filter((r) => !mineIds.has(r.lid)).map((r) => ({ leadId: r.lid, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r.lead_id ? r : null) }))
-    .filter((e) => e.date >= CONTENT_START).filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.steps.some((s) => s.done));
+    .filter((e) => e.date >= CONTENT_START).filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.links.length || e.content.steps.some((s) => s.done));
 }
 // Reminders to the content person while an event's checklist is open: the day after, then days 3, 7, 14, 21 and 30.
 const CONTENT_REMIND_DAYS = [1, 3, 7, 14, 21, 30];

@@ -281,6 +281,14 @@
           <label style="display:flex; gap:8px; align-items:center; margin-top:8px;"><input type="checkbox" id="scClient" ${c.clientCopy ? "checked" : ""} style="width:auto; margin:0;" /> Send something to the client after the event</label>
           <button class="save" id="scSave" style="margin-top:10px;">Save plan</button> <span class="cn-muted">${esc(cnMsg)}</span>
           ${c.updatedBy ? `<div class="cn-muted" style="margin-top:4px;">Last saved by ${esc(c.updatedBy)}</div>` : ""}</div>
+        <div class="card"><div class="sec">📁 Photo & video links</div>
+          ${(c.links || []).length ? c.links.map((l) => `<div class="cn-person"><div style="flex:1; min-width:0;"><a href="${esc(l.url)}" target="_blank" rel="noopener"><b>📁 ${esc(l.note || l.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 48))}</b></a>
+              <div class="cn-muted">${esc({ client: "Client's photographer", ours: "Our photographer" }[l.from] || "Other")} · added ${esc(fmtDate(cnIstDay(l.at)))}${l.by ? ` by ${esc(l.by)}` : ""}</div></div>
+              <span class="cn-pbtns"><button data-l-del="${esc(l.id)}">✕</button></span></div>`).join("") : `<div class="cn-muted">No links yet. Paste the link here when photos or videos come in.</div>`}
+          <input data-lf="url" maxlength="500" placeholder="Paste the link (https://…)" style="margin-top:8px;" />
+          <select data-lf="from"><option value="client">Client's photographer</option><option value="ours">Our photographer</option><option value="other">Other</option></select>
+          <input data-lf="note" maxlength="80" placeholder="Note (optional), e.g. Haldi photos" />
+          <button class="save" data-l-add>Add link</button></div>
         <div class="card"><div class="sec">Photographers & videographers</div>
           ${[["ours", "Our photographer (TOL)"], ["client", "Client's photographers"]].map(([side, label]) => { const mine = c.contacts.filter((p) => (p.side || "client") === side); return `<div class="cn-sub">${label}</div>` + (mine.length ? mine.map((p) => `<div class="cn-person"><div style="flex:1; min-width:0;"><b>${esc(p.name || p.role || "Contact")}</b>${p.role && p.name ? ` <span class="cn-muted">· ${esc(p.role)}</span>` : ""}
               <div class="cn-muted">${p.phone ? esc(p.phone) : "No number"}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">📁 Open their Drive link</a>` : " · no Drive link yet"}</div>
@@ -327,6 +335,18 @@
         if (p.link && !/^https?:\/\/\S+$/i.test(p.link)) return alert("Paste the full Drive link, starting with https://");
         savePeople(editing ? c.contacts.map((x) => (x.id === editing ? p : x)) : [...c.contacts, p], ev.target);
       });
+      const lf = (k) => app.querySelector(`[data-lf="${k}"]`);
+      app.querySelector("[data-l-add]").addEventListener("click", async (ev) => {
+        const url = lf("url").value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) return alert("Paste the full link, starting with https://");
+        keep(); ev.target.disabled = true;
+        try { reload(await cnSend(id, "PUT", { links: [...(c.links || []), { id: Math.random().toString(36).slice(2, 10), url, from: lf("from").value, note: lf("note").value.trim() }] })); } catch (err) { ev.target.disabled = false; alert(err.message); }
+      });
+      app.querySelectorAll("[data-l-del]").forEach((b) => b.addEventListener("click", async () => {
+        if (!confirm("Remove this link?")) return;
+        keep(); b.disabled = true;
+        try { reload(await cnSend(id, "PUT", { links: (c.links || []).filter((x) => x.id !== b.dataset.lDel) })); } catch (err) { b.disabled = false; alert(err.message); }
+      }));
       app.querySelectorAll("[data-sc-step]").forEach((b) => b.addEventListener("click", async () => {
         keep();
         const step = c.steps.find((s) => s.key === b.dataset.scStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
@@ -355,7 +375,7 @@
       const open = cnToDo(), today = cnIstDay(Date.now());
       const soon = cnEvents().filter((e) => e.date > today).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 6);
       return `<div class="sec" style="margin:4px 0 8px;">To finish</div>
-        ${open.length ? open.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div><div class="muted">${esc(e.experience)}</div>${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}<button class="cn-back" data-cn-open="${esc(e.leadId)}" style="margin:8px 0 0;">Plan, photographers & links ›</button></div>`).join("") : `<div class="card"><div class="muted">All caught up. Nothing to finish.</div></div>`}
+        ${open.length ? open.map((e) => `<div class="card"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div><div class="muted">${esc(e.experience)}</div>${(e.content.links || []).length ? `<div style="margin:6px 0;">${e.content.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">📁 ${esc(l.note || "Photo link")}</a>`).join(" · ")}</div>` : ""}${cnChecklistHtml(e.content, esc, cnAttr(e), fmtDate)}<button class="cn-back" data-cn-open="${esc(e.leadId)}" style="margin:8px 0 0;">Plan, photographers & links ›</button></div>`).join("") : `<div class="card"><div class="muted">All caught up. Nothing to finish.</div></div>`}
         <div class="sec" style="margin:14px 0 8px;">Coming up</div>
         ${soon.length ? soon.map((e) => `<button class="card cn-row" data-cn-open="${esc(e.leadId)}"><div class="when">${esc(fmtDate(e.date))}</div><div class="title">${esc(e.place)}</div>${cnBriefHtml(e.content, esc, "No plan yet.")}<div class="cn-muted" style="margin-top:4px;">Open ›</div></button>`).join("") : `<div class="card"><div class="muted">No events coming up.</div></div>`}
         <div class="sec" style="margin:14px 0 8px;">Month view</div>

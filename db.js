@@ -1720,6 +1720,8 @@ Warmly,
     steps TEXT, updated_at TEXT, updated_by TEXT)`);
   // Photographers / videographers on the day: [{ id, name, role, phone, link }] (link = the Drive folder they sent).
   await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS contacts TEXT");
+  // Photo / video links received for the event (from the client's photographer, ours, or anyone): [{ id, url, from, note, at, by }].
+  await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS media_links TEXT");
 
   // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
   await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (

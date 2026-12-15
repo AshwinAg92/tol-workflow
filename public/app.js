@@ -6776,7 +6776,7 @@ function eventHubHtml(lead) {
     booked && agreementOn() && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="needs">📋 Send requirements</button>` : "",
     lead.stage === "Confirmed" && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="prep">${prepSent(lead) ? "🗓 Pre-event confirmation ✓ sent" : "🗓 Pre-event confirmation"}</button>` : "",
     booked && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client event page</button>` : "",
-    booked && (hasLeadsAccess() || canAssignTeam()) ? `<button class="btn-ghost" type="button" data-ev="content">📸 Content &amp; shoot brief</button>` : "",
+    booked && (hasLeadsAccess() || canAssignTeam()) ? `<button class="btn-ghost" type="button" data-ev="content">📸 Content, photo links &amp; shoot brief</button>` : "",
     `<button class="btn-ghost" type="button" data-ev="chat">💬 Event chat</button>`,
     lead.stage === "Completed" && hasLeadsAccess() && phone ? `<button class="btn-ghost" type="button" data-ev="thanks">${lead.thanked_at ? "🙏 Thanked ✓ — send again" : "🙏 Thank client"}</button>` : "",
     lead.stage === "Completed" && CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess() ? `<button class="btn-ghost" type="button" data-ev="wrapup">${lead.closed_at ? "✅ Closed" : "✅ Wrap-up"}</button>` : "",
@@ -6928,6 +6928,33 @@ function cnMonthHtml(evs, ym, esc, fmt) {
 }
 
 
+// Photo / video links received for an event. Shared by the office and the content person.
+const CN_FROM = [["client", "Client's photographer"], ["ours", "Our photographer"], ["other", "Other"]];
+function cnLinksHtml(list, esc) {
+  const fromL = Object.fromEntries(CN_FROM);
+  return `<div class="cn-links">${list.length ? list.map((l) => `<div class="cn-person">
+      <div style="flex:1; min-width:0;"><a href="${esc(l.url)}" target="_blank" rel="noopener"><b>📁 ${esc(l.note || l.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 48))}</b></a>
+        <div class="cn-muted">${esc(fromL[l.from] || "Other")} · added ${esc(fmtDate(cnIstDay(l.at)))}${l.by ? ` by ${esc(l.by)}` : ""}</div></div>
+      <span class="cn-person-btns"><button type="button" class="btn-ghost" data-l-del="${esc(l.id)}" title="Remove">✕</button></span></div>`).join("")
+    : `<div class="cn-muted">No links yet. Paste the Google Drive (or any) link here when you receive photos or videos.</div>`}
+    <div class="cn-person-form" data-l-form>
+      <input data-lf="url" maxlength="500" placeholder="Paste the link (https://…)" />
+      <div class="cn-grid2" style="margin-top:6px;"><select data-lf="from">${CN_FROM.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select><input data-lf="note" maxlength="80" placeholder="Note (optional), e.g. Haldi photos" /></div>
+      <button type="button" class="btn-primary" data-l-add>Add link</button>
+    </div></div>`;
+}
+function cnLinksWire(box, list, save, onSaved) {
+  const f = (k) => box.querySelector(`[data-lf="${k}"]`);
+  const commit = async (next, btn) => { if (btn) btn.disabled = true; try { onSaved(await save(next)); } catch (err) { if (btn) btn.disabled = false; alert(err.message); } };
+  box.querySelector("[data-l-add]").addEventListener("click", (ev) => {
+    const url = f("url").value.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) return alert("Paste the full link, starting with https://");
+    commit([...list, { id: Math.random().toString(36).slice(2, 10), url, from: f("from").value, note: f("note").value.trim() }], ev.target);
+  });
+  f("url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); box.querySelector("[data-l-add]").click(); } });
+  box.querySelectorAll("[data-l-del]").forEach((b) => b.addEventListener("click", () => { if (confirm("Remove this link?")) commit(list.filter((x) => x.id !== b.dataset.lDel), b); }));
+}
+
 // Photographers / videographers on the day, with the Drive link each one sent. Two teams: ours (optional) and the client's.
 // Shared by the office and the content person. ctx = { directory, driveAsk, place, date, sender }.
 const CN_ROLES = ["Photographer", "Videographer", "Drone", "Editor", "Venue contact"];
@@ -7028,6 +7055,8 @@ async function openSocialContent(leadId) {
       <label style="display:flex; gap:8px; align-items:center; margin-top:10px; cursor:pointer; font-size:14px;"><input type="checkbox" id="scClient" ${c.clientCopy ? "checked" : ""} style="width:auto;" /> Send something to the client after the event</label>
       <div style="display:flex; gap:10px; align-items:center; margin-top:12px;"><button class="btn-primary" id="scSave">Save plan</button><span class="muted small">${perfEsc(msg)}</span></div>
       ${c.updatedBy ? `<div class="muted small" style="margin-top:4px;">Last saved by ${perfEsc(c.updatedBy)}</div>` : ""}
+      <div class="section-label" style="margin-top:20px;">📁 Photo & video links</div>
+      <div class="card perf-detail" id="scLinks">${cnLinksHtml(c.links || [], perfEsc)}</div>
       <div class="section-label" style="margin-top:20px;">Photographers & videographers</div>
       <div class="card perf-detail" id="scPeople">${cnPeopleHtml(c.contacts, perfEsc, ctx)}</div>
       <p class="muted small" style="margin-top:6px;">Saving a photographer's Drive link ticks their footage step below.</p>
@@ -7047,6 +7076,8 @@ async function openSocialContent(leadId) {
       catch (err) { msg = err.message; }
       draw();
     });
+    cnLinksWire(body.querySelector("#scLinks"), c.links || [], async (list) => (await api(base, { method: "PUT", body: JSON.stringify({ links: list }) })).content,
+      (saved) => { keep(); c.links = saved.links; c.steps = saved.steps; c.open = saved.open; changed = true; draw(); });
     cnPeopleWire(body.querySelector("#scPeople"), c.contacts, async (list) => (await api(base, { method: "PUT", body: JSON.stringify({ contacts: list }) })).content,
       (saved) => { keep(); c.contacts = saved.contacts; c.steps = saved.steps; c.open = saved.open; changed = true; draw(); }, ctx);
     body.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
@@ -7082,7 +7113,10 @@ async function openEventContentModal(lead) {
     const firstNames = c.who.map((w) => w.name.split(" ")[0]).join(", ");
     body.innerHTML = `
       <div class="muted small" style="margin-bottom:12px;">${fmtDate(c.date)} · ${c.who.length ? `📸 Covering: <b>${c.who.map((w) => escH(w.name) + (w.status === "accepted" ? " ✓" : " (awaiting)")).join(", ")}</b>` : "No one from the social media team is on this event yet. Add them in the Team tab."}</div>
-      <div class="section-label" style="margin-top:0;">Shoot brief</div>
+      <div class="section-label" style="margin-top:0;">📁 Photo &amp; video links</div>
+      <div id="cnLinks">${cnLinksHtml(c.links || [], escH)}</div>
+      <p class="muted small" style="margin-top:4px;">${firstNames ? escH(firstNames) + " sees" : "The social media team sees"} these straight away in their app, and gets a notification.</p>
+      <div class="section-label" style="margin-top:20px;">Shoot brief</div>
       <textarea id="cnBrief" rows="4" maxlength="3000" placeholder="What to capture and the feel you want, e.g. the couple's entry, close-ups during the pheras, a 30-second reel of the jam" style="width:100%;">${escH(c.brief)}</textarea>
       <div class="cn-sub">Must-get shots (tap to pick)</div>
       <div>${[...c.shotOptions, ...extra].map((o) => `<button type="button" class="cn-chip${shots.has(o) ? " on" : ""}" data-shot="${escH(o)}">${escH(o)}</button>`).join("")}</div>
@@ -7116,6 +7150,8 @@ async function openEventContentModal(lead) {
       } catch (err) { msg = err.message; }
       draw();
     });
+    cnLinksWire(body.querySelector("#cnLinks"), c.links || [], async (list) => api(`/api/leads/${encodeURIComponent(lead.id)}/content`, { method: "PUT", body: JSON.stringify({ links: list }) }),
+      (saved) => { keepTyping(); c.links = saved.links; c.steps = saved.steps; msg = ""; draw(); });
     cnPeopleWire(body.querySelector("#cnPeople"), c.contacts || [], async (list) => api(`/api/leads/${encodeURIComponent(lead.id)}/content`, { method: "PUT", body: JSON.stringify({ contacts: list }) }),
       (saved) => { keepTyping(); c.contacts = saved.contacts; c.steps = saved.steps; draw(); }, { directory: c.directory });
     body.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
@@ -17744,6 +17780,7 @@ function renderPerformerTabContent() {
         <div style="display:flex; justify-content:space-between; gap:8px;"><b>${perfEsc(e.place)}</b><span class="muted small">${fmtDate(e.date)}</span></div>
         <div class="muted small" style="margin-bottom:4px;">${perfEsc(e.experience)}</div>
         ${cnChecklistHtml(e.content, perfEsc, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate)}
+        ${(e.content.links || []).length ? `<div class="small" style="margin-top:6px;">${e.content.links.map((l) => `<a href="${perfEsc(l.url)}" target="_blank" rel="noopener">📁 ${perfEsc(l.note || "Photo link")}</a>`).join(" · ")}</div>` : ""}
         ${e.content.contacts.length ? `<div class="muted small" style="margin-top:6px;">👥 ${e.content.contacts.map((p) => perfEsc(p.name || p.role)).join(", ")}${e.content.contacts.some((p) => p.link) ? " · 📁 Drive links saved" : ""}</div>` : ""}
         <button type="button" class="btn-ghost" data-cn-open="${perfEsc(e.leadId)}" style="font-size:12.5px; padding:5px 12px; margin-top:6px;">Plan, photographers & links ›</button>
       </div>`).join("") : `<p class="muted small">All caught up. Nothing to finish.</p>`}
