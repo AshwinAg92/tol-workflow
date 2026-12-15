@@ -88,6 +88,7 @@
     .cn-row{display:block; width:100%; text-align:left; font:inherit; color:inherit; cursor:pointer;}
     .cn-person{display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-top:1px solid #EFE4D2;}
     .cn-person:first-of-type{border-top:0;}
+    .cn-ask{display:inline-block; margin-top:5px; font-size:12.5px; font-weight:600; color:#1C7A80;}
     .cn-pbtns{display:flex; gap:4px; flex-shrink:0;}
     .cn-pbtns a, .cn-pbtns button{border:1px solid #E0CFB6; background:#FFFDF8; border-radius:8px; padding:4px 8px; font-size:13px; text-decoration:none; cursor:pointer; font-family:inherit;}
     .cn-sub{font-size:12px; color:#8A6A54; margin:10px 0 4px; font-weight:600;}
@@ -265,6 +266,7 @@
     const waNum = (p) => { const dg = String(p || "").replace(/\D/g, ""); return dg.length === 10 ? "91" + dg : dg; };
     function cnPageHtml() {
       const d = cnPage, c = d.content, shots = new Set(c.shots);
+      const askHref = (p) => `https://wa.me/${waNum(p.phone)}?text=${encodeURIComponent(String(d.driveAsk || "").replace(/\{(\w+)\}/g, (_, k) => ({ name: String(p.name || "").split(" ")[0] || "there", sender: String(data.name || "").split(" ")[0], place: d.place, date: fmtDate(d.date) })[k] ?? ""))}`;
       return `<button class="cn-back" data-cn-back>‹ Back</button>
         <div class="card"><div class="when">${esc(fmtDate(d.date))}</div><div class="title">📸 ${esc(d.place)}</div><div class="muted">${esc(d.experience)}</div>
           ${d.lineup.length ? `<div class="muted" style="margin-top:4px;">🎤 ${d.lineup.map(esc).join(", ")}</div>` : ""}
@@ -280,14 +282,15 @@
           <button class="save" id="scSave" style="margin-top:10px;">Save plan</button> <span class="cn-muted">${esc(cnMsg)}</span>
           ${c.updatedBy ? `<div class="cn-muted" style="margin-top:4px;">Last saved by ${esc(c.updatedBy)}</div>` : ""}</div>
         <div class="card"><div class="sec">Photographers & videographers</div>
-          ${c.contacts.length ? c.contacts.map((p) => `<div class="cn-person"><div style="flex:1; min-width:0;"><b>${esc(p.name || p.role || "Contact")}</b>${p.role && p.name ? ` <span class="cn-muted">· ${esc(p.role)}</span>` : ""}
-              <div class="cn-muted">${p.phone ? esc(p.phone) : "No number"}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">📁 Open their Drive link</a>` : " · no Drive link yet"}</div></div>
-              <span class="cn-pbtns">${p.phone ? `<a href="tel:${esc(p.phone)}">📞</a><a href="https://wa.me/${waNum(p.phone)}" target="_blank" rel="noopener">💬</a>` : ""}<button data-p-edit="${esc(p.id)}">✏️</button><button data-p-del="${esc(p.id)}">✕</button></span></div>`).join("")
-            : `<div class="cn-muted">No one saved yet. Add the photographers and videographers for this event, with the Drive link each one sends.</div>`}
-          <div id="pForm" hidden style="margin-top:8px;"><input data-pf="name" maxlength="60" placeholder="Name" /><input data-pf="role" maxlength="40" placeholder="Photographer" list="cnRoles" /><datalist id="cnRoles"><option value="Photographer"></option><option value="Videographer"></option><option value="Drone"></option><option value="Editor"></option><option value="Venue contact"></option></datalist>
+          ${[["ours", "Our photographer (TOL)"], ["client", "Client's photographers"]].map(([side, label]) => { const mine = c.contacts.filter((p) => (p.side || "client") === side); return `<div class="cn-sub">${label}</div>` + (mine.length ? mine.map((p) => `<div class="cn-person"><div style="flex:1; min-width:0;"><b>${esc(p.name || p.role || "Contact")}</b>${p.role && p.name ? ` <span class="cn-muted">· ${esc(p.role)}</span>` : ""}
+              <div class="cn-muted">${p.phone ? esc(p.phone) : "No number"}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">📁 Open their Drive link</a>` : " · no Drive link yet"}</div>
+              ${p.phone && !p.link ? `<a class="cn-ask" href="${esc(askHref(p))}" target="_blank" rel="noopener">📨 Ask for the Drive link on WhatsApp</a>` : ""}</div>
+              <span class="cn-pbtns">${p.phone ? `<a href="tel:${esc(p.phone)}">📞</a><a href="https://wa.me/${waNum(p.phone)}" target="_blank" rel="noopener">💬</a>` : ""}<button data-p-edit="${esc(p.id)}">✏️</button><button data-p-del="${esc(p.id)}">✕</button></span></div>`).join("") : `<div class="cn-muted">${side === "ours" ? "None booked by us for this event." : "None saved yet."}</div>`); }).join("")}
+          <div id="pForm" hidden style="margin-top:8px;"><select data-pf="side"><option value="ours">Our photographer (TOL)</option><option value="client">Client's photographer</option></select><input data-pf="name" maxlength="60" placeholder="Name" list="cnDir" autocomplete="off" /><datalist id="cnDir">${(d.directory || []).map((p) => `<option value="${esc(p.name)}">${esc([p.role, p.phone].filter(Boolean).join(" · "))}</option>`).join("")}</datalist><input data-pf="role" maxlength="40" placeholder="Photographer" list="cnRoles" /><datalist id="cnRoles"><option value="Photographer"></option><option value="Videographer"></option><option value="Drone"></option><option value="Editor"></option><option value="Venue contact"></option></datalist>
             <input data-pf="phone" maxlength="20" inputmode="tel" placeholder="Phone number" /><input data-pf="link" maxlength="500" placeholder="Drive link they sent (optional)" />
             <button class="save" data-p-save>Save</button> <button class="cn-back" data-p-cancel style="margin:0;">Cancel</button></div>
-          <button class="cn-back" data-p-add style="margin:10px 0 0;">+ Add photographer / videographer</button></div>
+          <button class="cn-back" data-p-add style="margin:10px 0 0;">+ Add photographer / videographer</button>
+          <div class="cn-muted" style="margin-top:6px;">Saving a photographer's Drive link ticks their footage step.</div></div>
         <div class="card"><div class="sec">Content checklist</div>
           ${d.past || c.steps.some((s) => s.done) ? cnChecklistHtml(c, esc, (s) => `data-sc-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate) : `<div class="cn-muted">After the event: ${c.steps.map((s) => esc(s.label)).join(" → ")}.</div>`}</div>`;
     }
@@ -311,14 +314,15 @@
       });
       const form = app.querySelector("#pForm"), f = (k) => form.querySelector(`[data-pf="${k}"]`);
       let editing = null;
-      const openForm = (p) => { editing = p ? p.id : null; ["name", "role", "phone", "link"].forEach((k) => { f(k).value = p ? p[k] || "" : k === "role" ? "Photographer" : ""; }); form.hidden = false; app.querySelector("[data-p-add]").hidden = true; f("name").focus(); };
+      f("name").addEventListener("change", () => { const hit = (d.directory || []).find((p) => p.name && p.name.toLowerCase() === f("name").value.trim().toLowerCase()); if (!hit) return; if (!f("phone").value) f("phone").value = hit.phone || ""; if (hit.role) f("role").value = hit.role; f("side").value = hit.side || "client"; });
+      const openForm = (p) => { editing = p ? p.id : null; ["side", "name", "role", "phone", "link"].forEach((k) => { f(k).value = p ? p[k] || (k === "side" ? "client" : "") : k === "role" ? "Photographer" : k === "side" ? "client" : ""; }); form.hidden = false; app.querySelector("[data-p-add]").hidden = true; f("name").focus(); };
       const savePeople = async (list, btn) => { keep(); if (btn) btn.disabled = true; try { reload(await cnSend(id, "PUT", { contacts: list })); } catch (err) { if (btn) btn.disabled = false; alert(err.message); } };
       app.querySelector("[data-p-add]").addEventListener("click", () => openForm(null));
       app.querySelector("[data-p-cancel]").addEventListener("click", () => { form.hidden = true; app.querySelector("[data-p-add]").hidden = false; });
       app.querySelectorAll("[data-p-edit]").forEach((b) => b.addEventListener("click", () => openForm(c.contacts.find((p) => p.id === b.dataset.pEdit))));
       app.querySelectorAll("[data-p-del]").forEach((b) => b.addEventListener("click", () => { const p = c.contacts.find((x) => x.id === b.dataset.pDel); if (confirm(`Remove ${p?.name || "this contact"} from this event?`)) savePeople(c.contacts.filter((x) => x.id !== b.dataset.pDel), b); }));
       app.querySelector("[data-p-save]").addEventListener("click", (ev) => {
-        const p = { id: editing || Math.random().toString(36).slice(2, 10), name: f("name").value.trim(), role: f("role").value.trim(), phone: f("phone").value.trim(), link: f("link").value.trim() };
+        const p = { id: editing || Math.random().toString(36).slice(2, 10), side: f("side").value, name: f("name").value.trim(), role: f("role").value.trim(), phone: f("phone").value.trim(), link: f("link").value.trim() };
         if (!p.name && !p.phone) return alert("Add a name or a phone number.");
         if (p.link && !/^https?:\/\/\S+$/i.test(p.link)) return alert("Paste the full Drive link, starting with https://");
         savePeople(editing ? c.contacts.map((x) => (x.id === editing ? p : x)) : [...c.contacts, p], ev.target);

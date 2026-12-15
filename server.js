@@ -257,7 +257,7 @@ async function notifyScheduleWatchers(before, after) {
   const wasOn = before.stage === "Confirmed", isOn = after.stage === "Confirmed";
   let msg = null;
   const what = `the ${packageName(after.event_type)} in ${placeOf(after)}`;
-  if (!wasOn && isOn) msg = `📅 New event confirmed: ${what} on ${after.date}.`;
+  if (!wasOn && isOn) msg = `📅 New event confirmed: ${what} on ${after.date}. Open it in All events to plan its content.`;
   else if (wasOn && after.stage === "Cancelled") msg = `❌ Event cancelled: ${what} on ${before.date}.`;
   else if (wasOn && isOn) {
     const ch = [];
@@ -1824,7 +1824,15 @@ app.get("/api/public/reels/:page(pheras|jam)", async (req, res) => {
 });
 // Admin: every reel from the last two years, for picking in CRM → Website.
 app.get("/api/admin/reels", requireAuth, requireAdmin, async (req, res) => {
-  res.json({ reels: await allReels(), connected: !!process.env.WINDSOR_API_KEY });
+  const reels = await allReels();
+  // Reels the content person ticked as "Posted" for an event: show which event and format, so they're easy to pick for the right page.
+  const code = (u) => (String(u || "").match(/instagram\.com\/(?:[^/]+\/)?(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/i) || [])[1] || null;
+  const posted = {};
+  for (const r of (await pool.query("SELECT ec.steps, l.date, l.venue, l.city, l.event_type FROM event_content ec JOIN leads l ON l.id = ec.lead_id WHERE ec.steps LIKE '%instagram.com%'")).rows) {
+    const c = code(jsonOr(r.steps, {}).posted?.link);
+    if (c) posted[c] = { place: placeOf(r), date: r.date, format: r.event_type, formatName: packageName(r.event_type) };
+  }
+  res.json({ reels: (reels || []).map((x) => { const p = posted[code(x.permalink)]; return p ? { ...x, fromEvent: p } : x; }), connected: !!process.env.WINDSOR_API_KEY });
 });
 
 // ---------- Google Calendar sync (Confirmed/Completed events) ----------
@@ -6000,19 +6008,22 @@ async function teamSchedule(withClient) {
 // ---------- Social media content: a shoot brief per event, and the checklist the content person ticks off ----------
 const CONTENT_SHOTS = ["Couple / family entry", "Pheras close-ups", "Crowd singing", "Band behind the scenes", "Guest reactions", "A few words from the family", "A 30-second reel moment"];
 // [key, label, what the link is] — "client" only shows when the event is set to send something to the client.
-const CONTENT_STEPS = [["footage", "Footage uploaded", "Google Drive link"], ["edited", "Reel edited", null], ["posted", "Posted", "Instagram link"], ["client", "Sent to client", "link you sent"]];
+// "footage_ours" only shows when we have our own photographer on the event; "footage" is the client's photographer's.
+const CONTENT_STEPS = [["footage_ours", "Footage from our photographer", "Google Drive link"], ["footage", "Footage from the client's photographer", "Google Drive link"], ["edited", "Reel edited", null], ["posted", "Posted", "Instagram link"], ["client", "Sent to client", "link you sent"]];
+const DRIVE_ASK_DEFAULT = "Hi {name}, this is {sender} from Together, Out Loud. Could you please share the Google Drive link with the photos and videos from {place} on {date}? Thank you!";
 const jsonOr = (s, d) => { try { const v = JSON.parse(s || "null"); return v == null ? d : v; } catch { return d; } };
 function contentView(row) {
   const c = row || {};
-  const clientCopy = !!c.client_copy, steps = jsonOr(c.steps, {});
-  const list = CONTENT_STEPS.filter(([k]) => k !== "client" || clientCopy).map(([key, label, linkLabel]) => ({ key, label, linkLabel, done: !!steps[key], at: steps[key]?.at || null, by: steps[key]?.by || null, link: steps[key]?.link || null }));
-  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts: jsonOr(c.contacts, []), steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
+  const clientCopy = !!c.client_copy, steps = jsonOr(c.steps, {}), contacts = jsonOr(c.contacts, []);
+  const ours = contacts.some((p) => p.side === "ours") || !!steps.footage_ours;
+  const list = CONTENT_STEPS.filter(([k]) => (k !== "client" || clientCopy) && (k !== "footage_ours" || ours)).map(([key, label, linkLabel]) => ({ key, label, linkLabel, done: !!steps[key], at: steps[key]?.at || null, by: steps[key]?.by || null, link: steps[key]?.link || null }));
+  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts, steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
 }
 // Photographers and others on the day, each with an optional Drive link.
 function cleanContentContacts(list) {
   return (Array.isArray(list) ? list : []).slice(0, 20).map((x) => {
     const link = String(x?.link || "").trim().slice(0, 500);
-    return { id: String(x?.id || "").slice(0, 40) || uuid().slice(0, 8), name: String(x?.name || "").trim().slice(0, 60), role: String(x?.role || "").trim().slice(0, 40),
+    return { id: String(x?.id || "").slice(0, 40) || uuid().slice(0, 8), side: x?.side === "ours" ? "ours" : "client", name: String(x?.name || "").trim().slice(0, 60), role: String(x?.role || "").trim().slice(0, 40),
       phone: String(x?.phone || "").replace(/[^\d+ ]/g, "").trim().slice(0, 20), link: /^https?:\/\/\S+$/i.test(link) ? link : "" };
   }).filter((x) => x.name || x.phone || x.link);
 }
@@ -6029,7 +6040,17 @@ async function saveContent(leadId, body, byName) {
   await pool.query(`INSERT INTO event_content (lead_id, brief, shots, refs, client_copy, contacts, updated_at, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT (lead_id) DO UPDATE SET brief = $2, shots = $3, refs = $4, client_copy = $5, contacts = $6, updated_at = $7, updated_by = $8`,
     [leadId, brief, shots, refs, clientCopy, contacts, new Date().toISOString(), byName]);
-  const after = (await contentRows([leadId]))[leadId];
+  let after = (await contentRows([leadId]))[leadId];
+  // A photographer's Drive link saved = their footage is in: tick that footage step (if not ticked yet).
+  if (has("contacts")) {
+    const steps = jsonOr(after.steps, {}), list = jsonOr(after.contacts, []);
+    let ticked = false;
+    for (const [side, key] of [["ours", "footage_ours"], ["client", "footage"]]) {
+      const p = list.find((x) => x.side === side && x.link);
+      if (p && !steps[key]) { steps[key] = { at: new Date().toISOString(), by: byName, link: p.link }; ticked = true; }
+    }
+    if (ticked) { await pool.query("UPDATE event_content SET steps = $1 WHERE lead_id = $2", [JSON.stringify(steps), leadId]); after = { ...after, steps: JSON.stringify(steps) }; }
+  }
   const planChanged = (before?.brief || "") !== (brief || "") || (before?.shots || "[]") !== shots || (before?.refs || "") !== (refs || "");
   return { before, after, planChanged };
 }
@@ -6061,7 +6082,7 @@ app.get("/api/leads/:id/content", requireAuth, async (req, res) => {
   const row = (await contentRows([lead.id]))[lead.id];
   const who = (await pool.query(`SELECT t.id, t.name, ea.status FROM event_assignments ea JOIN team t ON t.id = ea.team_id
     WHERE ea.lead_id = $1 AND t.kind = 'social' AND ea.status <> 'declined' ORDER BY t.name`, [lead.id])).rows;
-  res.json({ ...contentView(row), who, shotOptions: CONTENT_SHOTS, date: lead.date, past: lead.date < todayIST() });
+  res.json({ ...contentView(row), who, shotOptions: CONTENT_SHOTS, date: lead.date, place: placeOf(lead), past: lead.date < todayIST(), directory: await contentDirectory(), driveAsk: await driveAskTemplate() });
 });
 app.put("/api/leads/:id/content", requireAuth, async (req, res) => {
   const lead = await staffContentGuard(req, res); if (!lead) return;
@@ -6084,12 +6105,19 @@ app.post("/api/leads/:id/content/step", requireAuth, async (req, res) => {
   catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 // Events already shot whose content isn't finished: for the office's Dashboard.
+// The social media people who follow every event.
+async function contentFollowers() { return (await pool.query("SELECT id, name, kind, access FROM team WHERE kind = 'social'")).rows.filter((m) => accessOf(m).allEvents); }
+// They're expected to cover every event from this many days back (older events don't flood the list).
+const CONTENT_ALL_DAYS = 30;
+const contentAllFrom = () => new Date(Date.now() + 19800000 - CONTENT_ALL_DAYS * 86400000).toISOString().slice(0, 10);
 async function openContent() {
   const today = todayIST(), from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const rows = (await pool.query(`SELECT l.id, l.name, l.date, l.venue, l.city, l.event_type, string_agg(t.name, ', ' ORDER BY t.name) AS who
-    FROM leads l JOIN event_assignments ea ON ea.lead_id = l.id JOIN team t ON t.id = ea.team_id
-    WHERE t.kind = 'social' AND ea.status <> 'declined' AND l.stage IN ('Confirmed', 'Completed') AND l.date < $1 AND l.date >= $2
-    GROUP BY l.id ORDER BY l.date ASC`, [today, from])).rows;
+  const followers = await contentFollowers();
+  const all = (await pool.query(`SELECT l.id, l.name, l.date, l.venue, l.city, l.event_type,
+      (SELECT string_agg(t.name, ', ' ORDER BY t.name) FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = l.id AND t.kind = 'social' AND ea.status <> 'declined') AS who
+    FROM leads l WHERE l.stage IN ('Confirmed', 'Completed') AND l.date < $1 AND l.date >= $2 ORDER BY l.date ASC`, [today, from])).rows;
+  const allFrom = contentAllFrom();
+  const rows = all.filter((r) => r.who || (followers.length && r.date >= allFrom)).map((r) => ({ ...r, who: r.who || followers.map((m) => m.name).join(", ") }));
   const content = await contentRows(rows.map((r) => r.id));
   return rows.map((r) => ({ leadId: r.id, name: r.name, date: r.date, place: placeOf(r), who: r.who, ...contentView(content[r.id]) })).filter((r) => r.open > 0);
 }
@@ -6099,6 +6127,21 @@ app.get("/api/content/open", requireAuth, async (req, res) => {
   if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); list = list.filter((x) => ids && ids.has(x.leadId)); }
   res.json(list.map(({ leadId, name, date, place, who, steps, open }) => ({ leadId, name, date, place, who, open, todo: steps.filter((s) => !s.done).map((s) => s.label) })));
 });
+// Everyone saved on any event before, newest first: so a regular photographer is a tap away.
+async function contentDirectory() {
+  const rows = (await pool.query("SELECT contacts FROM event_content WHERE contacts IS NOT NULL AND contacts <> '[]' ORDER BY updated_at DESC NULLS LAST LIMIT 400")).rows;
+  const seen = new Set(), out = [];
+  for (const r of rows) for (const p of jsonOr(r.contacts, [])) {
+    const k = String(p.phone || "").replace(/\D/g, "").slice(-10) || String(p.name || "").toLowerCase().trim();
+    if (!k || seen.has(k)) continue;
+    seen.add(k); out.push({ name: p.name || "", role: p.role || "", phone: p.phone || "", side: p.side === "ours" ? "ours" : "client" });
+  }
+  return out.slice(0, 300);
+}
+async function driveAskTemplate() {
+  const r = (await pool.query("SELECT template FROM message_templates WHERE key = 'photog_drive_ask'")).rows[0];
+  return r && r.template ? r.template : DRIVE_ASK_DEFAULT;
+}
 // The content person works on content for their own events and, when they follow every event (on by default for the
 // social media team), for any confirmed or completed event: plan, photographers, Drive links, checklist.
 async function socialContentLead(m, leadId) {
@@ -6127,7 +6170,7 @@ async function socialContentPayload(lead, mine) {
   const sortLine = (a) => a.sort((x, y) => (/^Prakriti/.test(y) - /^Prakriti/.test(x)) || (/^Ashwin/.test(y) - /^Ashwin/.test(x)));
   return { leadId: lead.id, date: lead.date, place: placeOf(lead), experience: packageName(lead.event_type), eventTime: lead.event_time || "", mine,
     lineup: sortLine(crew.filter((c) => c.kind !== "social").map((c) => c.name)), contentTeam: crew.filter((c) => c.kind === "social").map((c) => c.name),
-    past: lead.date < todayIST(), shotOptions: CONTENT_SHOTS, content: contentView((await contentRows([lead.id]))[lead.id]) };
+    past: lead.date < todayIST(), shotOptions: CONTENT_SHOTS, content: contentView((await contentRows([lead.id]))[lead.id]), directory: await contentDirectory(), driveAsk: await driveAskTemplate() };
 }
 const socialGet = async (req, res) => { const g = await socialGuard(req, res); if (g) res.json(await socialContentPayload(g.lead, g.mine)); };
 const socialPut = async (req, res) => {
@@ -6149,11 +6192,12 @@ app.post("/api/public/me/:token/content/:leadId/step", socialStep);
 // Events the content person isn't on but has started work for (plan, photographers or a ticked step): for their To do.
 async function contentOthersFor(m, mineIds) {
   if (!m || m.kind !== "social" || !accessOf(m).allEvents) return [];
-  const from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const rows = (await pool.query(`SELECT l.id, l.date, l.venue, l.city, l.event_type, ec.* FROM event_content ec JOIN leads l ON l.id = ec.lead_id
+  // Every event of the last CONTENT_ALL_DAYS days goes in their To do; later ones once work on them has started.
+  const from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10), allFrom = contentAllFrom(), today = todayIST();
+  const rows = (await pool.query(`SELECT l.id AS lid, l.date, l.venue, l.city, l.event_type, ec.* FROM leads l LEFT JOIN event_content ec ON ec.lead_id = l.id
     WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 ORDER BY l.date ASC`, [from])).rows;
-  return rows.filter((r) => !mineIds.has(r.lead_id)).map((r) => ({ leadId: r.lead_id, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r) }))
-    .filter((e) => e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.steps.some((s) => s.done));
+  return rows.filter((r) => !mineIds.has(r.lid)).map((r) => ({ leadId: r.lid, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r.lead_id ? r : null) }))
+    .filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.steps.some((s) => s.done));
 }
 // Reminders to the content person while an event's checklist is open: the day after, then days 3, 7, 14, 21 and 30.
 const CONTENT_REMIND_DAYS = [1, 3, 7, 14, 21, 30];
@@ -6164,6 +6208,26 @@ async function sendContentReminders() {
     const today = ist.toISOString().slice(0, 10), from = new Date(ist.getTime() - 31 * 86400000).toISOString().slice(0, 10);
     const rows = (await pool.query(`SELECT ea.team_id, l.id AS lead_id, l.date FROM event_assignments ea JOIN team t ON t.id = ea.team_id JOIN leads l ON l.id = ea.lead_id
       WHERE t.kind = 'social' AND ea.status <> 'declined' AND l.stage IN ('Confirmed', 'Completed') AND l.date < $1 AND l.date >= $2`, [today, from])).rows;
+    // Those who follow every event are reminded about every event too.
+    const followers = await contentFollowers(), allFrom = contentAllFrom();
+    if (followers.length) {
+      const evs = (await pool.query("SELECT id, date FROM leads WHERE stage IN ('Confirmed', 'Completed') AND date < $1 AND date >= $2", [today, allFrom > from ? allFrom : from])).rows;
+      const have = new Set(rows.map((r) => r.team_id + "|" + r.lead_id));
+      for (const m of followers) for (const e of evs) if (!have.has(m.id + "|" + e.id)) rows.push({ team_id: m.id, lead_id: e.id, date: e.date });
+    }
+    // Three days before an event with no content plan yet: a nudge to plan it.
+    const in3 = new Date(ist.getTime() + 3 * 86400000).toISOString().slice(0, 10);
+    const soon = (await pool.query("SELECT id, date, venue, city, event_type FROM leads WHERE stage = 'Confirmed' AND date = $1", [in3])).rows;
+    const soonContent = await contentRows(soon.map((l) => l.id));
+    for (const l of soon) {
+      const v = contentView(soonContent[l.id]);
+      if (v.brief || v.shots.length) continue;
+      const on = (await pool.query("SELECT ea.team_id FROM event_assignments ea JOIN team t ON t.id = ea.team_id WHERE ea.lead_id = $1 AND t.kind = 'social' AND ea.status <> 'declined'", [l.id])).rows.map((r) => r.team_id);
+      for (const tid of new Set([...on, ...followers.map((m) => m.id)])) {
+        const won = await pool.query("INSERT INTO app_flags (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [`content-plan:${l.id}:${tid}`, new Date().toISOString()]);
+        if (won.rows.length) await addTeamNotification(tid, `📝 No content plan yet for the ${packageName(l.event_type)} in ${placeOf(l)} on ${l.date} (3 days away). Open it in All events to plan it.`);
+      }
+    }
     const content = await contentRows([...new Set(rows.map((r) => r.lead_id))]);
     for (const r of rows) {
       const day = Math.round((new Date(today + "T00:00:00Z") - new Date(r.date + "T00:00:00Z")) / 86400000);

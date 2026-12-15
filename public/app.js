@@ -6928,32 +6928,54 @@ function cnMonthHtml(evs, ym, esc, fmt) {
 }
 
 
-// Photographers / videographers on the day, with the Drive link each one sent. Shared by the office and the content person.
+// Photographers / videographers on the day, with the Drive link each one sent. Two teams: ours (optional) and the client's.
+// Shared by the office and the content person. ctx = { directory, driveAsk, place, date, sender }.
 const CN_ROLES = ["Photographer", "Videographer", "Drone", "Editor", "Venue contact"];
-function cnPeopleHtml(list, esc) {
-  const wa = (p) => { const dg = String(p || "").replace(/\D/g, ""); return dg.length === 10 ? "91" + dg : dg; };
-  return `<div class="cn-people">${list.length ? list.map((p) => `<div class="cn-person" data-pid="${esc(p.id)}">
+const CN_SIDES = [["ours", "Our photographer (TOL)"], ["client", "Client's photographers"]];
+const cnWa = (p) => { const dg = String(p || "").replace(/\D/g, ""); return dg.length === 10 ? "91" + dg : dg; };
+function cnDriveAskHref(p, ctx) {
+  const msg = fillTemplate(ctx.driveAsk || "", { name: String(p.name || "").split(" ")[0] || "there", sender: String(ctx.sender || "").split(" ")[0] || "Team TOL", place: ctx.place || "", date: ctx.date ? fmtDate(ctx.date) : "" });
+  return `https://wa.me/${cnWa(p.phone)}?text=${encodeURIComponent(msg)}`;
+}
+function cnPeopleHtml(list, esc, ctx) {
+  ctx = ctx || {};
+  const row = (p) => `<div class="cn-person" data-pid="${esc(p.id)}">
       <div style="flex:1; min-width:0;"><b>${esc(p.name || p.role || "Contact")}</b>${p.role && p.name ? ` <span class="cn-muted">· ${esc(p.role)}</span>` : ""}
-        <div class="cn-muted">${p.phone ? esc(p.phone) : "No number"}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">📁 Open their Drive link</a>` : " · no Drive link yet"}</div></div>
-      <span class="cn-person-btns">${p.phone ? `<a class="btn-ghost" href="tel:${esc(p.phone)}" title="Call">📞</a><a class="btn-ghost" href="https://wa.me/${wa(p.phone)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>` : ""}<button type="button" class="btn-ghost" data-p-edit="${esc(p.id)}" title="Edit">✏️</button><button type="button" class="btn-ghost" data-p-del="${esc(p.id)}" title="Remove">✕</button></span>
-    </div>`).join("") : `<div class="cn-muted">No one saved yet. Add the photographers and videographers for this event, so you can reach them and keep their Drive links in one place.</div>`}
+        <div class="cn-muted">${p.phone ? esc(p.phone) : "No number"}${p.link ? ` · <a href="${esc(p.link)}" target="_blank" rel="noopener">📁 Open their Drive link</a>` : " · no Drive link yet"}</div>
+        ${p.phone && !p.link ? `<a class="cn-ask" href="${esc(cnDriveAskHref(p, ctx))}" target="_blank" rel="noopener">📨 Ask for the Drive link on WhatsApp</a>` : ""}</div>
+      <span class="cn-person-btns">${p.phone ? `<a class="btn-ghost" href="tel:${esc(p.phone)}" title="Call">📞</a><a class="btn-ghost" href="https://wa.me/${cnWa(p.phone)}" target="_blank" rel="noopener" title="WhatsApp">💬</a>` : ""}<button type="button" class="btn-ghost" data-p-edit="${esc(p.id)}" title="Edit">✏️</button><button type="button" class="btn-ghost" data-p-del="${esc(p.id)}" title="Remove">✕</button></span>
+    </div>`;
+  const dir = ctx.directory || [];
+  return `<div class="cn-people">
+    ${CN_SIDES.map(([side, label]) => { const mine = list.filter((p) => (p.side || "client") === side); return `<div class="cn-sub">${label}</div>${mine.length ? mine.map(row).join("") : `<div class="cn-muted">${side === "ours" ? "None booked by us for this event." : "None saved yet."}</div>`}`; }).join("")}
     <div class="cn-person-form" hidden>
-      <div class="cn-grid2"><input data-pf="name" maxlength="60" placeholder="Name" /><input data-pf="role" maxlength="40" list="cnRoleList" placeholder="Photographer" /></div>
+      <select data-pf="side">${CN_SIDES.map(([v, l]) => `<option value="${v}">${l.replace("photographers", "photographer")}</option>`).join("")}</select>
+      <div class="cn-grid2"><input data-pf="name" maxlength="60" placeholder="Name" list="cnPeopleDir" autocomplete="off" /><input data-pf="role" maxlength="40" list="cnRoleList" placeholder="Photographer" /></div>
       <div class="cn-grid2"><input data-pf="phone" maxlength="20" inputmode="tel" placeholder="Phone number" /><input data-pf="link" maxlength="500" placeholder="Drive link they sent (optional)" /></div>
       <datalist id="cnRoleList">${CN_ROLES.map((r) => `<option value="${r}"></option>`).join("")}</datalist>
+      <datalist id="cnPeopleDir">${dir.map((p) => `<option value="${esc(p.name)}">${esc([p.role, p.phone].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>
+      ${dir.length ? `<div class="cn-muted">Start typing a name to pick someone saved on an earlier event.</div>` : ""}
       <div style="display:flex; gap:8px; margin-top:6px;"><button type="button" class="btn-primary" data-p-save>Save</button><button type="button" class="btn-ghost" data-p-cancel>Cancel</button></div>
     </div>
     <button type="button" class="btn-ghost" data-p-add style="margin-top:8px;">+ Add photographer / videographer</button></div>`;
 }
-// save(list) stores the whole list and resolves to the saved list.
-function cnPeopleWire(box, list, save, onSaved) {
+// save(list) stores the whole list and resolves to the saved content ({ contacts, steps… }).
+function cnPeopleWire(box, list, save, onSaved, ctx) {
   const form = box.querySelector(".cn-person-form"), f = (k) => form.querySelector(`[data-pf="${k}"]`);
   let editing = null;
   const openForm = (p) => {
     editing = p ? p.id : null;
-    ["name", "role", "phone", "link"].forEach((k) => { f(k).value = p ? p[k] || "" : k === "role" ? "Photographer" : ""; });
+    ["side", "name", "role", "phone", "link"].forEach((k) => { f(k).value = p ? p[k] || (k === "side" ? "client" : "") : k === "role" ? "Photographer" : k === "side" ? "client" : ""; });
     form.hidden = false; box.querySelector("[data-p-add]").hidden = true; f("name").focus();
   };
+  // Picking a name saved before fills in their number, role and team.
+  f("name").addEventListener("change", () => {
+    const hit = ((ctx && ctx.directory) || []).find((p) => p.name && p.name.toLowerCase() === f("name").value.trim().toLowerCase());
+    if (!hit) return;
+    if (!f("phone").value) f("phone").value = hit.phone || "";
+    if (hit.role) f("role").value = hit.role;
+    f("side").value = hit.side || "client";
+  });
   box.querySelector("[data-p-add]").addEventListener("click", () => openForm(null));
   box.querySelector("[data-p-cancel]").addEventListener("click", () => { form.hidden = true; box.querySelector("[data-p-add]").hidden = false; });
   box.querySelectorAll("[data-p-edit]").forEach((b) => b.addEventListener("click", () => openForm(list.find((p) => p.id === b.dataset.pEdit))));
@@ -6966,7 +6988,7 @@ function cnPeopleWire(box, list, save, onSaved) {
     if (confirm(`Remove ${p?.name || "this contact"} from this event?`)) commit(list.filter((x) => x.id !== b.dataset.pDel), b);
   }));
   box.querySelector("[data-p-save]").addEventListener("click", (ev) => {
-    const p = { id: editing || Math.random().toString(36).slice(2, 10), name: f("name").value.trim(), role: f("role").value.trim(), phone: f("phone").value.trim(), link: f("link").value.trim() };
+    const p = { id: editing || Math.random().toString(36).slice(2, 10), side: f("side").value, name: f("name").value.trim(), role: f("role").value.trim(), phone: f("phone").value.trim(), link: f("link").value.trim() };
     if (!p.name && !p.phone) return alert("Add a name or a phone number.");
     if (p.link && !/^https?:\/\/\S+$/i.test(p.link)) return alert("Paste the full Drive link, starting with https://");
     commit(editing ? list.map((x) => (x.id === editing ? p : x)) : [...list, p], ev.target);
@@ -6986,6 +7008,7 @@ async function openSocialContent(leadId) {
   let d;
   try { d = await api(base); } catch (err) { const b = root.querySelector(".modal-body"); if (b) b.innerHTML = `<p class="muted">${perfEsc(err.message)}</p>`; return; }
   const c = d.content, shots = new Set(c.shots), extra = c.shots.filter((x) => !d.shotOptions.includes(x));
+  const ctx = { directory: d.directory, driveAsk: d.driveAsk, place: d.place, date: d.date, sender: CURRENT_USER?.name || "" };
   let msg = "";
   const keep = () => { const b = root.querySelector("#scBrief"); if (!b) return; c.brief = b.value; c.refs = root.querySelector("#scRefs").value; c.clientCopy = root.querySelector("#scClient").checked; };
   const draw = () => {
@@ -7006,7 +7029,8 @@ async function openSocialContent(leadId) {
       <div style="display:flex; gap:10px; align-items:center; margin-top:12px;"><button class="btn-primary" id="scSave">Save plan</button><span class="muted small">${perfEsc(msg)}</span></div>
       ${c.updatedBy ? `<div class="muted small" style="margin-top:4px;">Last saved by ${perfEsc(c.updatedBy)}</div>` : ""}
       <div class="section-label" style="margin-top:20px;">Photographers & videographers</div>
-      <div class="card perf-detail" id="scPeople">${cnPeopleHtml(c.contacts, perfEsc)}</div>
+      <div class="card perf-detail" id="scPeople">${cnPeopleHtml(c.contacts, perfEsc, ctx)}</div>
+      <p class="muted small" style="margin-top:6px;">Saving a photographer's Drive link ticks their footage step below.</p>
       <div class="section-label" style="margin-top:20px;">Content checklist</div>
       ${d.past || c.steps.some((s) => s.done) ? `<div class="card perf-detail">${cnChecklistHtml(c, perfEsc, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate)}</div>` : `<p class="muted small">After the event: ${c.steps.map((s) => perfEsc(s.label)).join(" → ")}.</p>`}`;
     body.querySelectorAll("[data-shot]").forEach((b) => b.addEventListener("click", () => { keep(); const v = b.dataset.shot; shots.has(v) ? shots.delete(v) : shots.add(v); msg = "Not saved yet"; draw(); }));
@@ -7023,8 +7047,8 @@ async function openSocialContent(leadId) {
       catch (err) { msg = err.message; }
       draw();
     });
-    cnPeopleWire(body.querySelector("#scPeople"), c.contacts, async (list) => (await api(base, { method: "PUT", body: JSON.stringify({ contacts: list }) })).content.contacts,
-      (saved) => { keep(); c.contacts = saved; changed = true; draw(); });
+    cnPeopleWire(body.querySelector("#scPeople"), c.contacts, async (list) => (await api(base, { method: "PUT", body: JSON.stringify({ contacts: list }) })).content,
+      (saved) => { keep(); c.contacts = saved.contacts; c.steps = saved.steps; c.open = saved.open; changed = true; draw(); }, ctx);
     body.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
       keep();
       const step = c.steps.find((s) => s.key === b.dataset.cnStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
@@ -7068,7 +7092,7 @@ async function openEventContentModal(lead) {
       <label style="display:flex; gap:8px; align-items:center; margin-top:12px; cursor:pointer; font-size:14px;"><input type="checkbox" id="cnClient" ${c.clientCopy ? "checked" : ""} style="width:auto;" /> Send something to the client after the event <span class="muted small">(adds a "Sent to client" step)</span></label>
       <div style="display:flex; gap:10px; align-items:center; margin-top:14px;"><button class="btn-primary" id="cnSave">Save brief</button><span class="muted small" id="cnMsg">${escH(msg)}</span></div>
       <div class="section-label" style="margin-top:22px;">Photographers & videographers</div>
-      <div id="cnPeople">${cnPeopleHtml(c.contacts || [], escH)}</div>
+      <div id="cnPeople">${cnPeopleHtml(c.contacts || [], escH, { directory: c.directory, driveAsk: c.driveAsk, place: c.place, date: c.date, sender: CURRENT_USER?.name || "" })}</div>
       <div class="section-label" style="margin-top:22px;">Content checklist</div>
       ${c.past || c.steps.some((s) => s.done)
         ? cnChecklistHtml(c, escH, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate) + `<p class="muted small" style="margin-top:6px;">${firstNames ? escH(firstNames) + " ticks these off" : "Ticked off"} as the work is done. You can tick them here too.</p>`
@@ -7092,8 +7116,8 @@ async function openEventContentModal(lead) {
       } catch (err) { msg = err.message; }
       draw();
     });
-    cnPeopleWire(body.querySelector("#cnPeople"), c.contacts || [], async (list) => (await api(`/api/leads/${encodeURIComponent(lead.id)}/content`, { method: "PUT", body: JSON.stringify({ contacts: list }) })).contacts,
-      (saved) => { keepTyping(); c.contacts = saved; draw(); });
+    cnPeopleWire(body.querySelector("#cnPeople"), c.contacts || [], async (list) => api(`/api/leads/${encodeURIComponent(lead.id)}/content`, { method: "PUT", body: JSON.stringify({ contacts: list }) }),
+      (saved) => { keepTyping(); c.contacts = saved.contacts; c.steps = saved.steps; draw(); }, { directory: c.directory });
     body.querySelectorAll("[data-cn-step]").forEach((b) => b.addEventListener("click", async () => {
       keepTyping();
       const step = c.steps.find((s) => s.key === b.dataset.cnStep), done = b.dataset.done === "1", link = cnAskLink(step, done);
@@ -15462,6 +15486,12 @@ function openEditLeadModal(leadId) {
 
 // ---------- Settings — self-service message wording, admin only ----------
 const TEMPLATE_META = {
+  photog_drive_ask: {
+    label: "Ask a photographer for their Drive link",
+    description: "Sent from \"📨 Ask for the Drive link on WhatsApp\" in an event's 📸 Content window (office and the social media app), under a photographer who hasn't shared a link yet.",
+    placeholders: ["name", "sender", "place", "date"],
+    default: "Hi {name}, this is {sender} from Together, Out Loud. Could you please share the Google Drive link with the photos and videos from {place} on {date}? Thank you!",
+  },
   followup: {
     label: "Follow-up message",
     description: "Sent from the Leads tab's \"💬 Follow up\" button, for New/Follow-up leads.",
@@ -15675,7 +15705,7 @@ async function renderWebsiteContent(main) {
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0;">
         <input id="reelSearch" placeholder="Search captions…" style="flex:1; min-width:180px;" />
         <select id="reelFilter" style="width:auto;">
-          <option value="all">All reels</option><option value="pheras">⭐ On Musical Pheras page</option><option value="jam">🎤 On Bhajan Jamming page</option><option value="hidden">🚫 Hidden</option><option value="suggest">💡 Mention pheras / vachan</option><option value="suggestJam">💡 Mention bhajan / jamming</option>
+          <option value="all">All reels</option><option value="pheras">⭐ On Musical Pheras page</option><option value="jam">🎤 On Bhajan Jamming page</option><option value="hidden">🚫 Hidden</option><option value="suggest">💡 Mention pheras / vachan</option><option value="suggestJam">💡 Mention bhajan / jamming</option><option value="fromEvent">📸 Posted from an event</option>
         </select>
         <span class="muted small" id="reelCount"></span>
       </div>
@@ -15814,6 +15844,7 @@ async function renderWebsiteContent(main) {
         if (flt === "pheras" && !pheras.has(k)) return false;
         if (flt === "jam" && !jam.has(k)) return false;
         if (flt === "suggestJam" && !JAM_HINT_RE.test(r.caption || "")) return false;
+        if (flt === "fromEvent" && !r.fromEvent) return false;
         if (flt === "hidden" && !hidden.has(k)) return false;
         if (flt === "suggest" && !PHERAS_HINT_RE.test(r.caption || "")) return false;
         return !q || (r.caption || "").toLowerCase().includes(q);
@@ -15826,6 +15857,7 @@ async function renderWebsiteContent(main) {
           <a href="${escH(r.permalink)}" target="_blank" rel="noopener" title="Open on Instagram" style="display:block; aspect-ratio:9/12; background:#eee center/cover no-repeat; ${r.thumbnailUrl ? `background-image:url('${escH(r.thumbnailUrl)}');` : ""}"></a>
           <div style="padding:8px;">
             <div class="muted small">${escH(d)} · ♥ ${Number(r.likeCount || 0).toLocaleString("en-IN")}</div>
+            ${r.fromEvent ? `<div class="small" style="margin-top:4px; color:#1C7A80; font-weight:600;">📸 Posted for the ${escH(r.fromEvent.formatName)} in ${escH(r.fromEvent.place)} · suggests ${/pheras/.test(r.fromEvent.format) && /jam/.test(r.fromEvent.format) ? "both pages" : /pheras/.test(r.fromEvent.format) ? "⭐ Musical Pheras" : /jam|club/.test(r.fromEvent.format) ? "🎤 Bhajan Jamming" : "—"}</div>` : ""}
             <div class="small" style="margin-top:4px; height:3.9em; overflow:hidden; line-height:1.3;">${escH((r.caption || "(no caption)").split("\n")[0].slice(0, 110))}</div>
             <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:6px; cursor:pointer;"><input type="checkbox" data-reel-ph="${escH(k)}" ${pheras.has(k) ? "checked" : ""} style="width:auto;" /> ⭐ Musical Pheras page</label>
             <label class="small" style="display:flex; gap:6px; align-items:center; margin-top:4px; cursor:pointer;"><input type="checkbox" data-reel-jam="${escH(k)}" ${jam.has(k) ? "checked" : ""} style="width:auto;" /> 🎤 Bhajan Jamming page</label>
