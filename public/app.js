@@ -14306,7 +14306,7 @@ async function buildAgreementPdfBase64(lead, opts = {}) {
   const section = (t) => { ensure(24); clause += 1; y += 2.5; doc.setFont("times", "bold"); doc.setFontSize(12.5); doc.setTextColor(...C.rust); doc.text(`${clause}.  ${t.toUpperCase()}`, marginX, y); doc.setDrawColor(...C.line); doc.setLineWidth(0.3); doc.line(marginX, y + 2, pageWidth - marginX, y + 2); y += 8; };
   const kv = (list) => list.filter(([, v]) => v && String(v).trim()).forEach(([k, v]) => { font(10, false); const ls = doc.splitTextToSize(clean(v), W - 48); ensure(ls.length * 4.8 + 1); font(9, true, C.muted); doc.text(k.toUpperCase(), marginX + 2, y); font(10, false); ls.forEach((l, i) => doc.text(l, marginX + 46, y + i * 4.8)); y += ls.length * 4.8 + 1; });
   font(9, false, C.muted); doc.text(`Reference: ${ref}`, marginX, y); doc.text(`Issued: ${fmtDate(todayYmd())}`, pageWidth - marginX, y, { align: "right" }); y += 8;
-  text(`This agreement is between Together, Out Loud ("TOL") and the Client named below. Please read sections ${(lead.details || "").trim() ? "3 and 4" : "2 and 3"} carefully: they say what is to be paid, and who arranges and pays for each thing.`, marginX, W);
+  text(`This agreement is between Together, Out Loud ("TOL") and the Client named below. Please read sections ${(lead.details || "").trim() ? "3 and 4" : "2 and 3"} carefully: they say what is to be paid, and what you arrange for the team.`, marginX, W);
   section("Client and event");
   kv([["Client", lead.name], ["Contact", [lead.phone, lead.email].filter(Boolean).join("  |  ")], ["Experience", packageName(lead.event_type)], ["Occasion", occasionLabel(lead)], ["Guests", lead.guest_range],
     ["Team", Agreement.teamSize(lead) && !isPheras ? `${lead.pcs} musicians + 2 crew = ${Agreement.teamSize(lead)} people` : lead.pcs ? `${lead.pcs} musicians + 2 crew` : ""],
@@ -14327,21 +14327,28 @@ async function buildAgreementPdfBase64(lead, opts = {}) {
   if (balance > 0 || !fee) text(Agreement.PAY_BY, marginX + 2, W - 4, { bold: true, size: 10.3, color: C.rustDark });
   if (food && !food.final) text("Food while travelling is an estimate. After the trip it is corrected to the actual bills, and any difference is added to or taken off what you pay.", marginX + 2, W - 4, { size: 9.5 });
   text("The booking is confirmed on receipt of the advance, which blocks the date for the Client.", marginX + 2, W - 4, { size: 9.5 });
-  section("Who arranges and who pays");
-  const cols = [38, 24, 31], dx = marginX + cols[0] + cols[1] + cols[2], dw = W - cols[0] - cols[1] - cols[2] - 4;
-  const head = () => { doc.setFillColor(...C.rust); doc.rect(marginX, y - 5, W, 7.5, "F"); font(8.5, true, [255, 255, 255]); ["ITEM", "ARRANGED BY", "PAID BY", "WHAT IS NEEDED"].forEach((t, i) => doc.text(t, [marginX + 3, marginX + cols[0] + 1, marginX + cols[0] + cols[1] + 1, dx + 1][i], y)); y += 8; };
-  ensure(40); head();
-  rows.forEach((r, i) => {
-    font(9, false); const d = doc.splitTextToSize(clean(r.detail), dw); font(9.5, true); const it = doc.splitTextToSize(r.item, cols[0] - 4), py = doc.splitTextToSize(r.pays, cols[2] - 3);
-    const h = Math.max(d.length, it.length, py.length) * 4.4 + 4;
-    if (y + h > 276) { doc.addPage(); y = 20; head(); }
-    if (i % 2 === 0) { doc.setFillColor(248, 240, 230); doc.rect(marginX, y - 5, W, h, "F"); }
-    font(9.5, true); it.forEach((l, k) => doc.text(l, marginX + 3, y + k * 4.4));
-    font(9.5, true, r.arranges === "Client" ? C.rustDark : [28, 122, 128]); doc.text(r.arranges, marginX + cols[0] + 1, y);
-    font(9.5, true, r.pays === "Client" ? C.rustDark : [28, 122, 128]); py.forEach((l, k) => doc.text(l, marginX + cols[0] + cols[1] + 1, y + k * 4.4));
-    font(9, false); d.forEach((l, k) => doc.text(l, dx + 1, y + k * 4.4));
-    y += h;
-  });
+  // Only what the Client arranges (and pays for), as on the event page; whatever the fee covers is named in one line under it.
+  section("What you arrange");
+  const mine = rows.filter((r) => r.arranges === "Client");
+  const inFee = rows.filter((r) => r.arranges !== "Client" && /^TOL/.test(r.pays)).map((r) => r.item);
+  const cols = [44], dx = marginX + cols[0], dw = W - cols[0] - 4;
+  const head = () => { doc.setFillColor(...C.rust); doc.rect(marginX, y - 5, W, 7.5, "F"); font(8.5, true, [255, 255, 255]); ["ITEM", "WHAT IS NEEDED"].forEach((t, i) => doc.text(t, [marginX + 3, dx + 1][i], y)); y += 8; };
+  if (mine.length) {
+    ensure(40); head();
+    mine.forEach((r, i) => {
+      font(9, false); const d = doc.splitTextToSize(clean(r.detail), dw); font(9.5, true); const it = doc.splitTextToSize(r.item, cols[0] - 4);
+      const h = Math.max(d.length, it.length) * 4.4 + 4;
+      if (y + h > 276) { doc.addPage(); y = 20; head(); }
+      if (i % 2 === 0) { doc.setFillColor(248, 240, 230); doc.rect(marginX, y - 5, W, h, "F"); }
+      font(9.5, true); it.forEach((l, k) => doc.text(l, marginX + 3, y + k * 4.4));
+      font(9, false); d.forEach((l, k) => doc.text(l, dx + 1, y + k * 4.4));
+      y += h;
+    });
+    y += 1; text("All of the above is arranged and paid for by the Client.", marginX + 2, W - 4, { size: 9.5 });
+  } else text("Nothing - everything for the team is included in our fee.", marginX + 2, W - 4, { size: 10 });
+  if (inFee.length && mine.length) text(`Included in our fee: ${inFee.join(", ")}.`, marginX + 2, W - 4, { bold: true, size: 10, color: [28, 122, 128] });
+  const tf = rows.find((r) => r.id === "travel_food" && r.pays === "Client");
+  if (tf) text(`Food while travelling: ${clean(tf.detail)}`, marginX + 2, W - 4, { size: 9.5 });
   if ((ml.rate_note || "").trim()) { y += 1; text(`Agreed for this event: ${ml.rate_note.trim()}. Where this differs from the table, this note applies.`, marginX + 2, W - 4, { bold: true }); }
   section("What we need from you");
   const miss = Agreement.missing(terms);
@@ -14351,7 +14358,7 @@ async function buildAgreementPdfBase64(lead, opts = {}) {
   y = pdfList(doc, [
     "An advance is required to confirm and block the date. The booking is confirmed only on its receipt.",
     Agreement.PAY_BY,
-    "Anything not listed as paid by TOL in section " + (notes ? 4 : 3) + " is paid by the Client.",
+    inFee.length ? "Anything not named as included in our fee in section " + (notes ? 4 : 3) + " is arranged and paid for by the Client." : "Everything listed in section " + (notes ? 4 : 3) + " is arranged and paid for by the Client.",
     "Strictly no food, alcohol, beverages, smoking or hookah during the session.",
     isPheras ? "Musical Pheras runs for the length of the ceremony, without a fixed session duration." : "The session runs for 75 to 90 minutes.",
     "The technical rider shared with you is part of this agreement.",

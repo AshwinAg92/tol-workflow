@@ -17,7 +17,7 @@ const CATALOG = [
   { id: "keys", label: "Keyboard", code: "KEY", row: "back", color: "#6B4FA0", prio: 5, power: 1, seated: 0, lines: [L1("Keyboard L/R", "DI Box x2", "—", "Stereo out from keyboard", 2)] },
   { id: "bass", label: "Bass guitar", code: "BAS", row: "back", color: "#6B4FA0", prio: 6, power: 0, seated: 0, lines: [L1("Bass Guitar — DI", DI, "—", "")] },
   { id: "dholak", label: "Dholak", code: "DHO", row: "back", color: "#B6752C", prio: 1, power: 0, seated: 1, lines: [L1("Dholak — both sides", "Clip-on condenser x2", "Small tabletop/clip stand", "", 2)] },
-  { id: "tabla", label: "Tabla", code: "TAB", row: "back", color: "#B6752C", prio: 2, power: 0, seated: 1, lines: [L1("Tabla — Dayan (Right)", SDC, "Small tabletop/clip stand", ""), L1("Tabla — Bayan (Left)", SDC, "Small tabletop/clip stand", "")] },
+  { id: "tabla", label: "Tabla", code: "TAB", row: "back", color: "#B6752C", prio: 2, power: 0, seated: 1, lines: [L1("Tabla — Dayan (Right)", "Samson C02 condenser (pencil, cardioid)", "Small tabletop/clip stand", ""), L1("Tabla — Bayan (Left)", "Samson C02 condenser (pencil, cardioid)", "Small tabletop/clip stand", "")] },
   { id: "percussion", label: "Percussion / octapad", code: "PRC", row: "back", color: "#B6752C", prio: 3, power: 1, seated: 0, lines: [L1("Octapad / Percussion L/R", "DI Box x2", "—", "Pad outputs L / R", 2)] },
   { id: "cajon", label: "Cajon", code: "CAJ", row: "back", color: "#B6752C", prio: 4, power: 0, seated: 1, lines: [L1("Cajon", "Dynamic (SM57 equiv.)", "Short boom", "")] },
   { id: "drums", label: "Drum kit", code: "DRM", row: "back", color: "#A6432B", prio: 0, power: 0, seated: 0, lines: [
@@ -41,6 +41,7 @@ const entryFromCatalog = (id) => { const c = BY_ID[id]; return c ? { id, label: 
 const DEFAULT_LIGHTING = [
   { item: "Stage Wash", spec: "Full-stage wash lighting, warm/neutral tones suited to a devotional/satsang setting." },
   { item: "Accent & Spot Lighting", spec: "LED par cans / moving heads for vocalist and lead-instrument highlights, DMX-controlled." },
+  { item: "LED Wall (mandatory)", spec: "LED wall as per stage size: the full width of the back of the stage. Plays video from TOL's laptop; on its own power circuit." },
   { item: "Lyrics Screen", spec: "LED screen or projector facing the audience, displaying live lyrics as performed; plus a stage-facing confidence monitor for performers. (Core to the Bhajan Jamming format.)" },
   { item: "SFX", spec: "Haze/fog machine for atmospheric lighting depth, where permitted by the venue." },
   { item: "Lighting Control", spec: "DMX lighting console/controller, operated by venue LD or a TOL-appointed operator." },
@@ -284,7 +285,7 @@ td{padding:7px 10px;vertical-align:top;border-bottom:1px solid #EBDDD9}tbody tr:
 </style></head><body><div class="w">
 <div class="bar noprint"><span class="m">${esc(lead.name || "")}${lead.date ? " · " + esc(fmtD(lead.date)) : ""}${venue ? " · " + esc(venue) : ""}</span><button class="btn" onclick="window.print()">Print / Save as PDF</button></div>
 <div class="hd"><div class="tag">TOL — Technical Rider — ${m.pcs}-Piece</div><h1>TOGETHER OUT LOUD</h1><h3 class="sub">TECHNICAL RIDER — ${m.pcs}-PIECE — LIVE SOUND</h3>
-<div class="fmt">Bhajan Jamming &nbsp;|&nbsp; Bhajan Clubbing &nbsp;|&nbsp; Musical Pheras &nbsp;|&nbsp; Devotional Satsang</div></div>
+<div class="fmt">Bhajan Jamming &nbsp;|&nbsp; Musical Pheras &nbsp;|&nbsp; Devotional Satsang &nbsp;|&nbsp; Shraddhanjali Satsang</div></div>
 <p>This rider covers TOL's ${m.pcs}-Piece band configuration${lead.name ? ` for <b>${esc(lead.name)}</b>${lead.date ? `, ${esc(fmtD(lead.date))}` : ""}${venue ? `, ${esc(venue)}` : ""}` : ""}. Share this document with the sound and lighting engineer at the venue ahead of the show.</p>
 <h2>General Technical Requirements</h2>
 ${table(["Category", "Requirement"], general.map((r) => `<tr><td>${esc(r.cat)}</td><td>${esc(r.req)}</td></tr>`))}
