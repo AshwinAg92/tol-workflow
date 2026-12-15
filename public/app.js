@@ -7581,8 +7581,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 ${rows.map(({ a, i }) => `<div class="tp-ev-row">
                   <span class="today-row-main"><b>${escH(a.name)}</b><span class="muted small">${i.kind === "due" ? `Amount owed${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "bonus" ? `🎁 Bonus${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "reimbursement" ? `Reimbursement${i.notes ? ` — ${escH(i.notes)}` : ""}${i.billed ? " · 🔁 billed to client" : ""}` : "Fee"}${i.paid ? ` · paid${i.paymentDate ? ` ${fmtDate(i.paymentDate)}` : ""}${i.mode ? ` · ${escH(i.mode)}` : ""}` : i.paidAmount > 0 ? ` · ${inr(i.paidAmount)} paid, ${inr(i.left)} left` : i.due ? " · due" : " · after the event"}</span></span>
                   <b class="mono">${inr(i.amount)}</b>
-                  ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
-                </div>`).join("")}
+                  ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : i.kind === "fee" && !(i.paidAmount > 0) && !byTeamId[a.id] ? `<button class="btn-ghost ev-drop-fee" data-id="${escH(i.id)}" data-name="${escH(a.name)}" style="color:#A6432B;">Remove</button>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
+                </div>${i.kind === "fee" && !i.paid && !byTeamId[a.id] ? `<div class="muted small" style="color:#9A5E12; margin:-4px 0 6px;">⚠ ${escH(a.name.split(" ")[0])} isn't in this event's lineup any more — remove this fee unless you still owe it.</div>` : ""}`).join("")}
                 ${noFee.map((n) => `<div class="tp-ev-row"><span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small" style="color:var(--danger);">Fee not set — enter it in the Team tab</span></span></div>`).join("")}
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn-ghost" id="evBonus" style="padding:7px 12px; font-size:13px;">🎁 Give a bonus</button><button class="btn-ghost" id="evOpenTeamPay" style="padding:7px 12px; font-size:13px;">All artists in Team Manager ›</button></div>
               </div>`;
@@ -8013,6 +8013,12 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       teamListMemo = { ...teamListMemo, leadId, open: true, feeOpen: null };
       await openAssignTeamModal(leadId);
     } catch (err) { b.disabled = false; alert(err.message); }
+  }));
+  root.querySelectorAll(".ev-drop-fee").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Remove ${b.dataset.name}'s unpaid fee for this event? They aren't in the lineup.`)) return;
+    b.disabled = true;
+    try { await api(`/api/expenses/${b.dataset.id}`, { method: "DELETE" }); teamWindowState = { ...(teamWindowState || {}), leadId, tab: "money" }; await openAssignTeamModal(leadId); }
+    catch (err) { alert(err.message); b.disabled = false; }
   }));
   root.querySelectorAll(".ev-pay-artist").forEach((b) => b.addEventListener("click", () => payArtistForEvent(b.dataset.teamId, leadId, "money")));
   root.querySelector("#evOpenTeamPay")?.addEventListener("click", () => { root.innerHTML = ""; openTeamPayFor(null); });

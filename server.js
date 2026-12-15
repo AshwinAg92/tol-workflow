@@ -286,10 +286,10 @@ const cleanCancelUntil = (x) => (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(Strin
 const cleanDrums = (x) => (x === "venue_kit" || x === "v_drums" || x === "none" ? x : null);
 // Cancellation terms of a ticket we booked (saved with a new journey; edits go through PATCH).
 // An artist who declines isn't owed a fee. An unpaid one is removed (anything already paid stays, as a record).
-async function dropDeclinedFee(leadId, teamId) {
+async function dropDeclinedFee(leadId, teamId, why = "the artist declined") {
   const r = await pool.query(`DELETE FROM expenses e WHERE e.lead_id = $1 AND e.team_id = $2 AND e.category = 'artist_fee' AND e.paid = 0 AND COALESCE(e.paid_amount, 0) = 0
     AND e.payout_id IS NULL AND NOT EXISTS (SELECT 1 FROM team_payout_items i WHERE i.expense_id = e.id) RETURNING e.amount`, [leadId, teamId]).catch(() => ({ rows: [] }));
-  if (r.rows.length) logActivity({ user: null }, `Unpaid fee of ₹${Number(r.rows[0].amount).toLocaleString("en-IN")} removed: the artist declined`, leadId);
+  if (r.rows.length) logActivity({ user: null }, `Unpaid fee of ₹${Number(r.rows[0].amount).toLocaleString("en-IN")} removed: ${why}`, leadId);
 }
 // Stay plan details on a night stay.
 async function saveStay(id, body) {
@@ -3174,7 +3174,9 @@ async function addFoundersToEvent(leadId) {
 
 app.delete("/api/assignments/:id", requireAuth, requireCapability("assign_team"), async (req, res) => {
   if (!(await assignmentInManagerScope(req.user, req.params.id))) return scopeDeny(res);
-  const gone = (await pool.query("DELETE FROM event_assignments WHERE id = $1 RETURNING lead_id", [req.params.id])).rows[0];
+  const gone = (await pool.query("DELETE FROM event_assignments WHERE id = $1 RETURNING lead_id, team_id", [req.params.id])).rows[0];
+  // Taken off the event: their unpaid fee for it goes too (anything already paid stays, as a record).
+  if (gone) await dropDeclinedFee(gone.lead_id, gone.team_id, "taken off the event");
   res.status(204).end();
   if (gone) await checkTeamComplete(gone.lead_id);
 });
