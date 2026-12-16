@@ -6878,6 +6878,7 @@ function eventHubHtml(lead) {
       ${hasLeadsAccess() ? `<div class="ev-actions">
         <button class="btn-ghost" type="button" data-ev="detail">🕘 Full details &amp; history</button>
         ${(lead.stage === "Confirmed" || lead.stage === "Completed") ? `<button class="btn-ghost" type="button" data-ev="content">📁 Photo links &amp; content</button>` : ""}
+        ${(lead.stage === "Confirmed" || lead.stage === "Completed" || lead.stage === "Tentative") && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client event page</button>` : ""}
         ${lead.stage !== "Completed" ? `<button class="btn-ghost" type="button" data-ev="edit">✎ Edit event</button>` : ""}
       </div>` : ""}
     </div>`;

@@ -2388,14 +2388,15 @@ app.get("/api/website-traffic", requireAuth, requireAdmin, async (req, res) => {
 app.get("/api/public/upcoming-events", async (req, res) => {
   const today = todayIST();
   const { rows } = await pool.query(`
-    SELECT date, city, event_type, occasion FROM leads
+    SELECT date, city, event_type, occasion, slot, event_time FROM leads
     WHERE stage = 'Confirmed' AND date >= $1
-    ORDER BY date ASC LIMIT 30
+    ORDER BY date ASC, event_time ASC NULLS LAST LIMIT 30
   `, [today]);
   res.json({
     events: rows.map((r) => ({
       date: r.date, city: r.city, occasion: r.occasion,
       packageName: packageName(r.event_type),
+      slot: slotOfLead(r) || null,
     })),
     totalCount: rows.length,
   });
