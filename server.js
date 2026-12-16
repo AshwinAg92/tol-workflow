@@ -7371,6 +7371,13 @@ function clientHubHtml(token, legs = [], opts = {}) {
 // Shows the client their event details, a very short form (venue, timings, on-site contact, anything
 // specific) that goes straight into the event, the tech rider, their travel/IDs (from the latest live travel
 // link) and the conversation with us. Open until a week after the event; revocable; dies if the event is cancelled.
+// A fingerprint of what the client's event page shows, so an open page can tell when the office changed something.
+async function clientPageStamp(leadId) {
+  const ids = await comboLeadIds(leadId);
+  const r = (await pool.query(`SELECT id, date, stage, city, venue, event_time, soundcheck_time, client_requests, food_notes, contacts, sound_manager_name, sound_manager_phone,
+    coordinator_name, coordinator_phone, guest_range, duration, pcs, event_type, occasion, drums FROM leads WHERE id = ANY($1) ORDER BY id`, [ids])).rows;
+  return crypto.createHash("sha1").update(JSON.stringify(r)).digest("hex").slice(0, 16);
+}
 async function loadClientPage(token) {
   if (!token || String(token).length < 16) return null;
   const s = (await pool.query("SELECT cp.token, cp.lead_id, cp.revoked, cp.options FROM client_pages cp WHERE cp.token = $1", [String(token)])).rows[0];
@@ -7430,6 +7437,11 @@ const cleanExtras = (raw) => {
   return (Array.isArray(raw) ? raw.slice(0, 20) : []).filter((c) => c && typeof c === "object").map((c) => ({ ...one(c), was: c.was && typeof c.was === "object" ? one(c.was) : null }));
 };
 
+app.get("/event/:token/stamp", async (req, res) => {
+  const s = await loadClientPage(req.params.token);
+  if (!s) return res.status(404).json({ error: "gone" });
+  res.set("Cache-Control", "no-store").json({ v: await clientPageStamp(s.lead_id) });
+});
 app.post("/event/:token/details", async (req, res) => {
   const s = await loadClientPage(req.params.token);
   if (!s) return res.status(404).json({ error: "This link is no longer available." });
@@ -7676,6 +7688,15 @@ app.get("/event/:token", async (req, res) => {
   function follow(h){ var el=h && document.getElementById(h); var p=el && el.closest(".tp"); if(p){ show(p.getAttribute("data-tab")); setTimeout(function(){ el.scrollIntoView({behavior:"smooth"}); },30); return true; } return false; }
   document.addEventListener("click", function(e){ var a=e.target.closest && e.target.closest('a[href^="#"]'); if(a && follow(a.getAttribute("href").slice(1))) e.preventDefault(); });
   var h=location.hash.slice(1); if(!follow(h)) show(h||"home");
+  // Changes made by our team show up here on their own: the page reloads when nothing is being typed, else it offers to.
+  (function(){ var stamp=${JSON.stringify(await clientPageStamp(s.lead_id))}, url=${JSON.stringify("/event/" + encodeURIComponent(req.params.token) + "/stamp")};
+    function dirty(){ return [].some.call(document.querySelectorAll("#cpForm input, #cpForm textarea"), function(i){ return i.value!==i.defaultValue; }); }
+    function tick(){ if(document.hidden) return; fetch(url,{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){ if(!j.v||j.v===stamp) return;
+      if(!dirty()){ location.reload(); return; } stamp=j.v; if(document.getElementById("cpFresh")) return;
+      var b=document.createElement("div"); b.id="cpFresh"; b.style.cssText="position:fixed;left:12px;right:12px;bottom:12px;background:#3A2A1A;color:#fff;padding:12px 14px;border-radius:10px;font-size:14px;z-index:50";
+      b.innerHTML='We have updated your event details. <a href="#" style="color:#F4C07A;font-weight:bold">Reload</a> after saving what you are typing.'; b.querySelector("a").onclick=function(e){e.preventDefault();location.reload();}; document.body.appendChild(b); }).catch(function(){}); }
+    window.cpRestamp=function(){ fetch(url,{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){ if(j.v) stamp=j.v; }).catch(function(){}); };
+    setInterval(tick, 30000); document.addEventListener("visibilitychange", function(){ if(!document.hidden) tick(); }); })();
   // Commercials lock: the right 4 digits fetch the amounts; this phone remembers them so it doesn't ask again.
   var pf=document.getElementById("pinForm");
   if(pf){ var key="tolpin:"+${JSON.stringify(req.params.token)}, pin=document.getElementById("pinIn"), msg=document.getElementById("pinMsg");
@@ -7700,7 +7721,7 @@ app.get("/event/:token", async (req, res) => {
     $("cpSave").disabled=true; $("cpMsg").textContent="Saving…";
     fetch(base+"/details",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})
       .then(function(r){return r.json().then(function(j){if(!r.ok) throw new Error(j.error||"Could not save"); return j;})})
-      .then(function(j){document.querySelectorAll("#cpForm input, #cpForm textarea").forEach(function(i){i.defaultValue=i.value}); document.querySelectorAll(".ex").forEach(function(x){var f=function(c){return x.querySelector(c).value.trim()}; if(f(".ex-name")||f(".ex-phone")) x.setAttribute("data-was",JSON.stringify({role:f(".ex-role")||"Contact",name:f(".ex-name"),phone:f(".ex-phone")}));}); $("cpMsg").textContent=j.changed&&j.changed.length?"✓ Saved — thank you, we've been notified.":"✓ Nothing new to save.";})
+      .then(function(j){if(window.cpRestamp) window.cpRestamp(); document.querySelectorAll("#cpForm input, #cpForm textarea").forEach(function(i){i.defaultValue=i.value}); document.querySelectorAll(".ex").forEach(function(x){var f=function(c){return x.querySelector(c).value.trim()}; if(f(".ex-name")||f(".ex-phone")) x.setAttribute("data-was",JSON.stringify({role:f(".ex-role")||"Contact",name:f(".ex-name"),phone:f(".ex-phone")}));}); $("cpMsg").textContent=j.changed&&j.changed.length?"✓ Saved — thank you, we've been notified.":"✓ Nothing new to save.";})
       .catch(function(e){$("cpMsg").textContent=e.message;})
       .then(function(){$("cpSave").disabled=false;});
   };

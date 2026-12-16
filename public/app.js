@@ -19453,7 +19453,7 @@ window.openEventFromPanel = async (leadId, tab) => {
 
 // ---- Client activity alerts: toast + browser-tab badge anywhere in the CRM, dashboard refresh when it is open ----
 function startClientAlerts() {
-  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce) Client |^📝 New registration/.test(n.message || "");
+  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration/.test(n.message || "");
   const seen = new Set();
   let primed = false, unseen = 0;
   const baseTitle = document.title;
@@ -19485,6 +19485,8 @@ function startClientAlerts() {
     if (!fresh.length) return;
     alerts.forEach((n) => toast(stripTags(n.message)));
     if (alerts.length) { unseen += alerts.length; setBadge(); }
+    // A client changed their event page: reload events so every screen opened from now shows their details.
+    if (fresh.some((n) => /Client updated/.test(n.message || ""))) { try { await refreshLeads(); } catch (e) { /* next check */ } }
     // Dashboard open: show the new alert in its Notifications card (don't interrupt typing).
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
     if (currentTab === "dashboard" && !typing && !document.querySelector("#modalRoot .modal-overlay")) renderMain();
