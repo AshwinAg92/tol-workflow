@@ -100,14 +100,15 @@
       return parsed.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
     }
 
+    function fmtTime12(hm) { const m = /^(\d{1,2}):(\d{2})/.exec(hm || ""); if (!m) return hm || ""; const h = Number(m[1]); return `${h % 12 || 12}:${m[2]} ${h >= 12 ? "PM" : "AM"}`; }
     function render(data) {
       const rows = [
         ["🎤", "Experience", data.experience],
         ["📅", "Date", fmtDate(data.date)],
         ["📍", "City", data.city],
         ["🏛️", "Venue", data.venue],
-        ["🕒", "Event time", data.eventTime],
-        ["🎶", "Sound check", data.soundcheckTime],
+        ["🕒", "Time", [data.slot ? data.slot[0].toUpperCase() + data.slot.slice(1) : "", data.eventTime ? "starts " + fmtTime12(data.eventTime) : ""].filter(Boolean).join(" · ")],
+        ["🎶", "Sound check", data.soundcheckTime ? fmtTime12(data.soundcheckTime) : ""],
         ["🎸", "Band size", data.pcs ? `${data.pcs} pcs` : null],
       ].filter(([, , v]) => v);
 

@@ -3151,7 +3151,8 @@ app.post("/api/leads/:id/assignments", requireAuth, requireCapability("assign_te
       INSERT INTO event_assignments (id, lead_id, team_id, status, paid, created_at, confirm_token)
       VALUES ($1, $2, $3, 'pending', 0, $4, $5)
     `, [uuid(), req.params.id, teamId, now, uuid()]);
-    await addTeamNotification(teamId, `You've been added to a new event: ${await artistEventPhrase(req.params.id)} on ${lead.date}.`, now);
+    const sl = slotOfLead(lead);
+    await addTeamNotification(teamId, `You've been added to a new event: ${await artistEventPhrase(req.params.id)} on ${lead.date}${sl ? ` (${sl}${lead.event_time ? `, starts ${fmt12(lead.event_time)}` : ""})` : ""}.`, now);
   }
   const { rows } = await pool.query(`
     SELECT event_assignments.*, team.name AS team_name
@@ -3265,7 +3266,7 @@ app.get("/api/public/assignment/:token", async (req, res) => {
     SELECT event_assignments.status, event_assignments.responded_at, event_assignments.note,
            team.name AS team_name,
            leads.name AS client_name, leads.event_type, leads.city, leads.date,
-           leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs
+           leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs, leads.slot
     FROM event_assignments
     JOIN team ON team.id = event_assignments.team_id
     JOIN leads ON leads.id = event_assignments.lead_id
@@ -3276,7 +3277,7 @@ app.get("/api/public/assignment/:token", async (req, res) => {
     guest = (await pool.query(`
       SELECT temp_artists.status, temp_artists.responded_at, temp_artists.note, temp_artists.name AS team_name,
              leads.name AS client_name, leads.event_type, leads.city, leads.date,
-             leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs
+             leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs, leads.slot
       FROM temp_artists JOIN leads ON leads.id = temp_artists.lead_id WHERE temp_artists.confirm_token = $1
     `, [req.params.token])).rows[0];
   }
@@ -3292,6 +3293,7 @@ app.get("/api/public/assignment/:token", async (req, res) => {
     date: r0.date,
     venue: r0.venue,
     eventTime: r0.event_time,
+    slot: slotOfLead(r0),
     soundcheckTime: r0.soundcheck_time,
     pcs: r0.pcs,
   });

@@ -7616,19 +7616,21 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 // artists here don't have an account, so this rides along on
                 // the same WhatsApp message rather than needing its own step.
                 const confirmLink = a ? `${window.location.origin}/confirm.html?token=${a.confirm_token}` : "";
+                // Everyone sees the part of the day (and start time) next to the date, so a second event that day is clear.
+                const whenTxt = fmtDate(lead.date) + (slotOf(lead) ? ` (${SLOT_NAMES[slotOf(lead)]}${lead.event_time ? `, starts ${fmtTimeHM(lead.event_time)}` : ""})` : "");
                 const waMsg = fillTemplate(MESSAGE_TEMPLATES.artist_confirmation || TEMPLATE_META.artist_confirmation.default, {
                   artistName: m.name,
                   clientName: "the event",  // artists are never told the client's name
                   experience: packageName(lead.event_type),
-                  date: fmtDate(lead.date),
+                  date: whenTxt,
                   cityClause: lead.city ? ` in ${lead.city}` : "",
                   venueClause: isManager && lead.venue ? ` at ${lead.venue}` : "",
-                  eventTimeClause: isManager && lead.event_time ? ` Event time: ${lead.event_time}.` : "",
+                  eventTimeClause: "", // the start time is already next to the date
                   soundcheckClause: isManager && lead.soundcheck_time ? ` Sound check: ${lead.soundcheck_time}.` : "",
                   pcsClause: isManager && lead.pcs ? ` Band size for this event: ${lead.pcs} pcs.` : "",
                 }) + drumLineFor(m, lead) + (confirmLink ? `\n\nAccept or decline here: ${confirmLink}` : "");
                 const waMsgFinal = isSocial(m)
-                  ? `Hi ${m.name.split(" ")[0]}, you're coming with us for the ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${lead.city ? ` in ${lead.city}` : ""} to cover it for our social media.${lead.event_time ? ` Event time: ${lead.event_time}.` : ""}${confirmLink ? `\n\nPlease confirm here: ${confirmLink}` : ""}`
+                  ? `Hi ${m.name.split(" ")[0]}, you're coming with us for the ${packageName(lead.event_type)} on ${whenTxt}${lead.city ? ` in ${lead.city}` : ""} to cover it for our social media.${confirmLink ? `\n\nPlease confirm here: ${confirmLink}` : ""}`
                   : waMsg;
                 const clash = !a ? busyClash(travelCtx.busy, m.id, lead) : null;
                 const alsoGig = !clash ? sameDayGigFor(travelCtx.busy, m.id, lead) : null;
