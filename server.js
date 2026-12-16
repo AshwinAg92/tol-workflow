@@ -291,6 +291,15 @@ async function dropDeclinedFee(leadId, teamId, why = "the artist declined") {
     AND e.payout_id IS NULL AND NOT EXISTS (SELECT 1 FROM team_payout_items i WHERE i.expense_id = e.id) RETURNING e.amount`, [leadId, teamId]).catch(() => ({ rows: [] }));
   if (r.rows.length) logActivity({ user: null }, `Unpaid fee of ₹${Number(r.rows[0].amount).toLocaleString("en-IN")} removed: ${why}`, leadId);
 }
+// Unpaid fees for people no longer in an event lineup (taken off, or declined) are removed automatically.
+async function sweepLeftoverFees(leadId = null) {
+  const r = await pool.query(`DELETE FROM expenses e WHERE e.category = 'artist_fee' AND e.paid = 0 AND COALESCE(e.paid_amount, 0) = 0
+    AND e.payout_id IS NULL AND NOT EXISTS (SELECT 1 FROM team_payout_items i WHERE i.expense_id = e.id)
+    AND NOT EXISTS (SELECT 1 FROM event_assignments ea WHERE ea.lead_id = e.lead_id AND ea.team_id = e.team_id AND ea.status <> 'declined')
+    AND ($1::text IS NULL OR e.lead_id = $1) RETURNING e.lead_id, e.head, e.amount`, [leadId]).catch((err) => { console.error("Fee sweep failed:", err.message); return { rows: [] }; });
+  for (const x of r.rows) logActivity({ user: null }, `Unpaid fee removed automatically (not in the lineup): ${x.head} ₹${Number(x.amount).toLocaleString("en-IN")}`, x.lead_id);
+  return r.rows.length;
+}
 // Stay plan details on a night stay.
 async function saveStay(id, body) {
   if (body.rooms === undefined && body.meals === undefined && body.stayNote === undefined) return;
@@ -3089,6 +3098,7 @@ app.delete("/api/quotes/:id", requireAuth, requireAnySection(["leads", "quotatio
 // invitation they accept/decline from their own simplified view.
 app.get("/api/leads/:id/assignments", requireAuth, requireCapability("assign_team"), async (req, res) => {
   if (!(await leadInManagerScope(req.user, req.params.id))) return scopeDeny(res);
+  await sweepLeftoverFees(req.params.id);
   const { rows } = await pool.query(`
     SELECT event_assignments.*, team.name AS team_name, team.base_city AS team_base_city
     FROM event_assignments JOIN team ON team.id = event_assignments.team_id
@@ -10159,6 +10169,8 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3300;
 ready.then(async () => {
   try { await loadPayDays(); } catch (err) { console.error("Pay days not loaded:", err.message); }
+  sweepLeftoverFees().then((n) => n && console.log(`Removed ${n} leftover unpaid fee(s).`));
+  setInterval(() => sweepLeftoverFees(), 60 * 60 * 1000);
   app.listen(PORT, () => console.log(`TOL workflow app running on http://localhost:${PORT}`));
   autoCompletePastEvents();
   setInterval(autoCompletePastEvents, 60 * 60 * 1000);
