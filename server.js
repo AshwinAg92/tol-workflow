@@ -7576,9 +7576,9 @@ app.get("/event/:token", async (req, res) => {
     return own;
   };
   const rows = (isCombo
-    ? [...dates.map((d) => [fmtWall(String(d.date).slice(0, 10)), [packageName(d.event_type), d.pcs ? `${d.pcs} musicians` : "", d.duration].filter(Boolean).join(" · ")]),
+    ? [...dates.map((d) => [fmtWall(String(d.date).slice(0, 10)), [packageName(d.event_type), d.event_time ? `starts ${fmt12(d.event_time)}` : "", d.pcs ? `${d.pcs} musicians` : "", d.duration].filter(Boolean).join(" · ")]),
        ["City", lead.city], ["Occasion", occ], ["Guests", lead.guest_range]]
-    : [["Date", lead.date ? fmtWall(String(lead.date).slice(0, 10)) : ""],
+    : [["Date", lead.date ? fmtWall(String(lead.date).slice(0, 10)) : ""], ["Start time", lead.event_time ? fmt12(lead.event_time) : ""],
        ["City", lead.city], ["Format", packageName(lead.event_type)], ["Occasion", occ], ["Guests", lead.guest_range],
        ["Band", lead.pcs ? `${lead.pcs} musicians` : ""], ["Duration", lead.duration]]
   ).filter(([, v]) => v);

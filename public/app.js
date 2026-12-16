@@ -14387,6 +14387,7 @@ async function buildConfirmationPdfBase64(lead, opts = {}) {
   kv([
     ["Experience", packageName(lead.event_type)],
     ["Date", lead.date ? fmtDate(lead.date) : ""],
+    ["Start time", lead.event_time ? fmtTimeHM(lead.event_time) : ""],
     ["Venue / location", where],
     ["Occasion", occasionLabel(lead)],
     ["Expected guests", lead.guest_range],
