@@ -4522,6 +4522,36 @@ app.delete("/api/my/unavailable/:id", requireAuth, async (req, res) => {
 const PROFILE_KEYS = { legalName: 120, dob: 12, gender: 12, address: 300, nearestStation: 120, foodPref: 30, medical: 300, emergencyName: 80, emergencyPhone: 20, instagram: 80 };
 const BANK_KEYS = { holder: 120, account: 24, ifsc: 11, bankName: 120, upi: 80, pan: 10 };
 const parseJson = (v) => { if (!v) return {}; if (typeof v === "object") return v; try { return JSON.parse(v) || {}; } catch { return {}; } };
+// Bank details as typed: trimmed, checked, upper-cased where it matters. { bank, error }.
+function cleanBank(inB) {
+  inB = inB || {};
+  const bank = {};
+  for (const [k, n] of Object.entries(BANK_KEYS)) bank[k] = (cleanText(inB[k], n) || "").replace(k === "account" ? /\s+/g : /^$/, "");
+  bank.ifsc = bank.ifsc.toUpperCase(); bank.pan = bank.pan.toUpperCase();
+  if (bank.account && !/^\d{6,20}$/.test(bank.account)) return { error: "Account number should be digits only (6–20)." };
+  if (bank.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(bank.ifsc)) return { error: "IFSC should look like SBIN0001234 (11 characters)." };
+  if (bank.upi && !/^[\w.\-]{2,}@[a-zA-Z][\w.\-]*$/.test(bank.upi)) return { error: "UPI ID should look like name@bank." };
+  if (bank.pan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(bank.pan)) return { error: "PAN should look like ABCDE1234F." };
+  return { bank };
+}
+// Admins see and correct a team member's bank details from their Profile in Team Manager.
+app.get("/api/team/:id/bank", requireAuth, requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const m = (await pool.query("SELECT bank FROM team WHERE id = $1", [req.params.id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Not found" });
+  res.json({ bank: { ...Object.fromEntries(Object.keys(BANK_KEYS).map((k) => [k, ""])), ...parseJson(m.bank) } });
+});
+app.put("/api/team/:id/bank", requireAuth, requireAdmin, async (req, res) => {
+  const m = (await pool.query("SELECT id, name, bank FROM team WHERE id = $1", [req.params.id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Not found" });
+  const { bank, error } = cleanBank(req.body && req.body.bank);
+  if (error) return res.status(400).json({ error });
+  const old = parseJson(m.bank);
+  if (Object.keys(BANK_KEYS).every((k) => String(old[k] || "") === String(bank[k] || ""))) return res.json({ ok: true, changed: false });
+  await pool.query("UPDATE team SET bank = $1 WHERE id = $2", [Object.values(bank).some(Boolean) ? JSON.stringify(bank) : null, m.id]);
+  logActivity(req, `Bank details of ${m.name} updated in Team Manager`, null);
+  res.json({ ok: true, changed: true });
+});
 async function myProfile(teamId, userId) {
   const m = (await pool.query("SELECT id, name, phone, email, base_city, reg_details, bank, profile_updated_at FROM team WHERE id = $1", [teamId])).rows[0];
   if (!m) return null;
@@ -4549,13 +4579,8 @@ app.put("/api/my/profile", requireAuth, async (req, res) => {
   const details = { ...parseJson(m.reg_details) };
   for (const [k, n] of Object.entries(PROFILE_KEYS)) if (inD[k] !== undefined) details[k] = cleanText(inD[k], n) || "";
   if (details.dob && !isDayString(details.dob)) return res.status(400).json({ error: "Please pick a valid date of birth." });
-  const bank = {};
-  for (const [k, n] of Object.entries(BANK_KEYS)) bank[k] = (cleanText(inB[k], n) || "").replace(k === "account" ? /\s+/g : /^$/, "");
-  bank.ifsc = bank.ifsc.toUpperCase(); bank.pan = bank.pan.toUpperCase();
-  if (bank.account && !/^\d{6,20}$/.test(bank.account)) return res.status(400).json({ error: "Account number should be digits only (6–20)." });
-  if (bank.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(bank.ifsc)) return res.status(400).json({ error: "IFSC should look like SBIN0001234 (11 characters)." });
-  if (bank.upi && !/^[\w.\-]{2,}@[a-zA-Z][\w.\-]*$/.test(bank.upi)) return res.status(400).json({ error: "UPI ID should look like name@bank." });
-  if (bank.pan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(bank.pan)) return res.status(400).json({ error: "PAN should look like ABCDE1234F." });
+  const { bank, error: bankError } = cleanBank(inB);
+  if (bankError) return res.status(400).json({ error: bankError });
   const oldBank = parseJson(m.bank);
   const bankChanged = Object.keys(BANK_KEYS).some((k) => String(oldBank[k] || "") !== String(bank[k] || ""));
   const now = new Date().toISOString();

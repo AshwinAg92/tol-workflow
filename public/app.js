@@ -5033,13 +5033,10 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
             <button class="btn-ghost" data-view-events="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udcc5 Events</button>
             ${isSocial(m) && hasAccountsAccess() && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-salary="${m.id}" style="font-size:12px; padding:4px 9px;">💼 Salary & access</button>` : ""}
-            ${hasAccountsAccess() && m.fee_history && !isSocial(m) ? `<button class="btn-ghost" data-fee-history="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udcb0 Fee history</button>` : ""}
             ${hasAccountsAccess() && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-pay-history="${m.id}" style="font-size:12px; padding:4px 9px;">🧾 Payments</button>` : ""}
             ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" data-ratings-of="${m.id}" style="font-size:12px; padding:4px 9px;">⭐ Ratings</button>` : ""}
             ${canAssignTeam() ? `<button class="btn-ghost" data-artist-link="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udd17 My-events link</button>` : ""}
-            ${canManage ? `<button class="btn-ghost" data-edit-member="${m.id}" style="font-size:12px; padding:4px 9px;">Edit</button>` : ""}
-            ${canManage && teamIdsWithLogin.has(m.id) ? `<button class="btn-ghost" data-member-login="${m.id}" style="font-size:12px; padding:4px 9px;" title="Change their username or set a new password">🔐 Login</button>` : ""}
-            ${canManage && !teamIdsWithLogin.has(m.id) ? `<button class="btn-ghost" data-add-login="${m.id}" style="font-size:12px; padding:4px 9px;">${m.kind === "freelance" ? "Give a login anyway" : "+ Add login"}</button>` : ""}
+            ${canManage ? `<button class="btn-ghost" data-edit-member="${m.id}" style="font-size:12px; padding:4px 9px;">👤 Profile</button>` : ""}
           </div>
           ${m.kind === "freelance" && !teamIdsWithLogin.has(m.id) ? `<div class="muted small" style="margin-top:6px;">No login needed \u2014 they accept or decline through the WhatsApp link you send for each event.</div>` : ""}
         </div>
@@ -5296,17 +5293,14 @@ function roomsNeeded(ids) {
 }
 const ownRoomNames = (ids) => [...new Set(ids || [])].map((id) => TEAM.find((m) => m.id === id)).filter((m) => m && m.own_room).map((m) => m.name.split(" ")[0]);
 
-async function openFeeHistoryModal(member, onChange) {
-  const root = document.getElementById("modalRoot");
+async function openFeeHistoryModal(member, onChange, box) {
+  const root = box || document.getElementById("modalRoot");
   let data;
   const load = async () => { data = await api(`/api/team/${member.id}/fee-history`); };
   try { await load(); } catch (err) { return alert(err.message); }
   const draw = () => {
     const money = (v) => (v ? inr(v) : "—");
-    root.innerHTML = `
-      <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>Fee history — ${escH(member.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-        <div class="modal-body">
+    const inner = `
           <div class="card" style="margin-bottom:12px;"><div class="muted small">Rate in force today</div>
             <div style="font-weight:600;">Local ${money(data.current.local_fee)} · Outstation ${money(data.current.outstation_fee)}</div></div>
           <div class="section-label">Revise the fee</div>
@@ -5329,14 +5323,19 @@ async function openFeeHistoryModal(member, onChange) {
                 <div class="muted small">${[h.note, h.created_by ? "by " + h.created_by : "", h.created_at ? "recorded " + fmtDate(h.created_at.slice(0, 10)) : ""].filter(Boolean).map(escH).join(" · ")}</div>
               </div>
               ${data.history.length > 1 ? `<button class="btn-ghost" data-del-rev="${h.id}" style="font-size:12px; padding:4px 8px; color:#A6432B;">Remove</button>` : ""}
-            </div>`).join("") || `<p class="muted small">No rates recorded yet.</p>`}
-        </div>
+            </div>`).join("") || `<p class="muted small">No rates recorded yet.</p>`}`;
+    root.innerHTML = box ? inner : `
+      <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:560px; max-width:96vw;">
+        <div class="modal-head"><h3>Fee Structure — ${escH(member.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">${inner}</div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
       </div></div>`;
     const close = () => { root.innerHTML = ""; if (onChange) onChange(); };
-    root.querySelector("#closeModal").addEventListener("click", close);
-    root.querySelector("#cancelModal").addEventListener("click", close);
-    root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+    if (!box) {
+      root.querySelector("#closeModal").addEventListener("click", close);
+      root.querySelector("#cancelModal").addEventListener("click", close);
+      root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+    }
     root.querySelector("#fhSave").addEventListener("click", async () => {
       const btn = root.querySelector("#fhSave");
       const body = { localFee: root.querySelector("#fhLocal").value, outstationFee: root.querySelector("#fhOut").value, effectiveFrom: root.querySelector("#fhDate").value, note: root.querySelector("#fhNote").value };
@@ -5922,15 +5921,24 @@ function openDuplicatesModal(groups) {
   }));
 }
 
-function openEditMemberModal(member, linkedUser) {
+function openEditMemberModal(member, linkedUser, startTab) {
   const root = document.getElementById("modalRoot");
+  const pfFees = hasAccountsAccess() && member.kind !== "social";
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card">
-        <div class="modal-head"><h3>Edit ${member.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>👤 ${escH(member.name)} — profile</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="pf-tabs" role="tablist">
+          <button type="button" class="pf-tab on" data-pf="general">General</button>
+          ${pfFees ? `<button type="button" class="pf-tab" data-pf="fees">Fee Structure</button>` : ""}
+          <button type="button" class="pf-tab" data-pf="account">Account Details</button>
+        </div>
         <div class="modal-body">
+          <div data-pf-pane="general">
           <label>Name</label>
           <input id="emName" value="${member.name}" />
+          </div>
+          <div data-pf-pane="account" hidden>
           ${linkedUser ? `
             <label>Access level</label>
             <select id="emAccess">
@@ -5946,6 +5954,8 @@ function openEditMemberModal(member, linkedUser) {
               <label class="check-row"><input type="checkbox" id="emIsPerformer" ${linkedUser.is_performer ? "checked" : ""} /> Also a performer (sees own assigned events, artist fee, and accept/decline)</label>
             </div>
           ` : ""}
+          </div>
+          <div data-pf-pane="general">
           <label>${member.kind === "social" ? "Role (tick all that apply)" : "Instruments / role (tick all that apply \u2014 used by the filters)"}</label>
           ${instrumentPickerHtml("emInstruments", member.instruments || member.specialty || member.role, member.kind === "social" ? { base: SOCIAL_ROLES, placeholder: "Select roles\u2026" } : {})}
           ${(() => { const cur = String(member.instruments || member.specialty || member.role || "").toLowerCase(); const r = String(member.role || ""); return r && !cur.includes(r.toLowerCase()) ? `<label>Title (optional, e.g. Manager)</label><input id="emRole" value="${r.replace(/"/g, "&quot;")}" />` : ""; })()}
@@ -5954,17 +5964,23 @@ function openEditMemberModal(member, linkedUser) {
             <div><label>Base city</label><input id="emBaseCity" value="${member.base_city || ""}" placeholder="e.g. Siliguri" /></div>
           </div>
           ${CURRENT_USER?.accessLevel === "admin" ? `<label>Notes (private)</label><input id="emNotes" value="${String(member.notes || "").replace(/"/g, "&quot;")}" placeholder="Fee expectation, how you know them\u2026" />` : ""}
-          ${CURRENT_USER?.accessLevel === "admin" ? `<div id="emIdSection" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">Loading ID cards…</div></div><div id="emHistory" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">Loading events…</div></div>` : ""}
+          ${CURRENT_USER?.accessLevel === "admin" ? `<div id="emIdSection" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">Loading ID cards…</div></div><div id="emHistoryGone" hidden class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">Loading events…</div></div>` : ""}
           ${hasAccountsAccess() && member.kind === "social" ? `<p class="muted small" id="emSalaryNote" style="margin-top:8px;">💼 Pay is set under <b>Salary & access</b> on their card.</p>` : ""}
-          ${hasAccountsAccess() && member.kind !== "social" ? `
-          <div class="row-2" style="margin-top:8px;">
-            <div><label>Local fee (₹)</label><input id="emLocalFee" type="number" value="${member.local_fee || ""}" placeholder="e.g. 3000" /></div>
-            <div><label>Outstation fee (₹)</label><input id="emOutstationFee" type="number" value="${member.outstation_fee || ""}" placeholder="e.g. 5000" /></div>
-          </div>` : ""}
           <div class="row-2" style="margin-top:8px;">
             <div><label>Phone</label><input id="emPhone" value="${member.phone || ""}" /></div>
             <div><label>Email</label><input id="emEmail" value="${member.email || ""}" /></div>
           </div>
+          ${CURRENT_USER?.accessLevel === "admin" ? `<div class="card" id="emBankBox" style="margin-top:12px; padding:10px 12px;">
+            <div class="section-label" style="margin-top:0;">🏦 Bank details</div>
+            <label>Account holder name</label><input id="bkHolder" maxlength="120" />
+            <div class="row-2"><div><label>Account number</label><input id="bkAcc" inputmode="numeric" maxlength="24" autocomplete="off" /></div><div><label>IFSC</label><input id="bkIfsc" maxlength="11" placeholder="e.g. SBIN0001234" style="text-transform:uppercase;" /></div></div>
+            <div class="row-2"><div><label>Bank name</label><input id="bkBankName" maxlength="120" /></div><div><label>UPI ID</label><input id="bkUpi" maxlength="80" placeholder="name@bank" /></div></div>
+            <label>PAN (for tax records)</label><input id="bkPan" maxlength="10" style="text-transform:uppercase;" />
+            <p class="muted small" style="margin:6px 0 0;">Saved with the Save button below. They can also fill these in themselves under Settings in their app.</p>
+          </div>` : ""}
+          </div>
+          ${pfFees ? `<div data-pf-pane="fees" hidden><div id="emFees"><p class="muted small">Loading…</p></div></div>` : ""}
+          <div data-pf-pane="account" hidden>
           ${!linkedUser ? `<div id="emNoLoginBox" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">${member.kind === "freelance" ? "No login needed \u2014 they confirm events through the WhatsApp link." : "No login for this person."}</div><button type="button" class="btn-ghost" id="emShowLogin" style="margin-top:6px;">Give this person a login</button></div>` : ""}
           <div id="emLoginBlock" style="display:${linkedUser ? "block" : "none"};">
           ${linkedUser && CURRENT_USER?.accessLevel === "admin" && linkedUser.id !== CURRENT_USER?.id ? `<label class="check-row" style="margin:4px 0 10px;"><input type="checkbox" id="emNoLogin" /> No login needed \u2014 remove this person's login (they confirm events via the WhatsApp link)</label>` : ""}
@@ -5992,6 +6008,7 @@ function openEditMemberModal(member, linkedUser) {
             <div id="emPerformerWrap" style="margin-top:10px;">
               <label class="check-row"><input type="checkbox" id="emIsPerformer" /> Also a performer (sees own assigned events, artist fee, and accept/decline)</label>
             </div>` : ""}
+          </div>
           </div>
         </div>
         <div class="modal-foot">
@@ -6029,9 +6046,29 @@ function openEditMemberModal(member, linkedUser) {
   root.querySelector("#cancelModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
   if (root.querySelector("#emIdSection")) wireMemberIdSection(root.querySelector("#emIdSection"), member);
-  if (root.querySelector("#emHistory")) wireArtistHistory(root.querySelector("#emHistory"), `/api/team/${member.id}/history`);
+  // Tabs: General, Fee Structure, Account Details. Save covers General and Account Details; fees save on their own.
+  const showPf = (tab) => {
+    root.querySelectorAll(".pf-tab").forEach((b) => b.classList.toggle("on", b.dataset.pf === tab));
+    root.querySelectorAll("[data-pf-pane]").forEach((p) => { p.hidden = p.dataset.pfPane !== tab; });
+    root.querySelector(".modal-foot").style.display = tab === "fees" ? "none" : "";
+    if (tab === "fees" && !feesDrawn) { feesDrawn = true; openFeeHistoryModal(member, null, root.querySelector("#emFees")); }
+  };
+  let feesDrawn = false;
+  root.querySelectorAll(".pf-tab").forEach((b) => b.addEventListener("click", () => showPf(b.dataset.pf)));
+  const BANK_IDS = { holder: "bkHolder", account: "bkAcc", ifsc: "bkIfsc", bankName: "bkBankName", upi: "bkUpi", pan: "bkPan" };
+  let bankLoaded = null;
+  if (root.querySelector("#emBankBox")) api(`/api/team/${member.id}/bank`).then((r) => {
+    bankLoaded = r.bank;
+    Object.entries(BANK_IDS).forEach(([k, id]) => { root.querySelector("#" + id).value = r.bank[k] || ""; });
+  }).catch(() => { root.querySelector("#emBankBox").innerHTML = `<p class="muted small">Couldn't load bank details.</p>`; });
+  if (startTab) showPf(startTab);
   root.querySelector("#submitModal").addEventListener("click", async () => {
     try {
+      if (bankLoaded) {
+        const bank = Object.fromEntries(Object.entries(BANK_IDS).map(([k, id]) => [k, root.querySelector("#" + id).value]));
+        await api(`/api/team/${member.id}/bank`, { method: "PUT", body: JSON.stringify({ bank }) });
+        member.bank = bank;
+      }
       await api(`/api/team/${member.id}`, {
         method: "PATCH",
         body: JSON.stringify({
