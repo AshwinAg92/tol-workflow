@@ -195,6 +195,17 @@
           </div>
         </div>
 
+        <div class="q" id="slotRow" style="display:none;">
+          <label class="qlabel">What time of day is your event?</label>
+          <select id="slot">
+            <option value="">Choose…</option>
+            <option value="morning">Morning</option>
+            <option value="afternoon">Afternoon</option>
+            <option value="evening">Evening</option>
+          </select>
+          <div class="opt" style="margin-top:6px;">We already have an event on this day. If yours is at a different time of day in the same city, we may still be able to do it — we'll confirm with you.</div>
+        </div>
+
         <div class="q" id="pherasDateRow" style="display:none;">
           <label class="qlabel">Musical Pheras date <span class="opt">(if it's on a different day from the Bhajan Jamming)</span></label>
           <input id="pherasDate" type="date" />
@@ -279,19 +290,29 @@
 
     let primaryDateBooked = false;
     let altDateProvidedAndFree = false;
+    let needSlot = false;
     const submitBtn = document.getElementById("submitBtn");
+    const slotSelect = document.getElementById("slot");
+    const availUrl = (d) => `/api/availability?date=${encodeURIComponent(d)}&city=${encodeURIComponent(document.getElementById("city").value || "")}&slot=${encodeURIComponent(slotSelect.value || "")}`;
     function updateSubmitState() {
       const blocked = primaryDateBooked && !altDateProvidedAndFree;
-      submitBtn.disabled = blocked;
-      submitBtn.textContent = blocked ? "Please choose an available date" : "Send enquiry";
+      const slotMissing = !blocked && needSlot && !slotSelect.value;
+      submitBtn.disabled = blocked || slotMissing;
+      submitBtn.textContent = blocked ? "Please choose an available date" : slotMissing ? "Please choose the time of day" : "Send enquiry";
     }
+    const recheckDate = () => document.getElementById("date").dispatchEvent(new Event("change"));
+    slotSelect.addEventListener("change", () => { recheckDate(); if (document.getElementById("altDate").value) document.getElementById("altDate").dispatchEvent(new Event("change")); });
+    document.getElementById("city").addEventListener("change", () => { if (document.getElementById("date").value) recheckDate(); });
     document.getElementById("date").addEventListener("change", async (e) => {
       const dateWarning = document.getElementById("dateWarning");
       const altDateRow = document.getElementById("altDateRow");
+      const slotRow = document.getElementById("slotRow");
       if (!e.target.value) {
         dateWarning.style.display = "none";
         altDateRow.style.display = "none";
+        slotRow.style.display = "none";
         primaryDateBooked = false;
+        needSlot = false;
         updateSubmitState();
         return;
       }
@@ -305,8 +326,11 @@
       }
       dateWarning.textContent = "That date already has a confirmed event with us, so we can't accept a new booking for it. Enter an alternative date below if you're flexible — otherwise, please choose a different date to submit.";
       try {
-        const res = await fetch(`/api/availability?date=${e.target.value}`);
+        const res = await fetch(availUrl(e.target.value));
         const data = await res.json();
+        // A day with one event may still have room at another time of day, in the same city.
+        needSlot = !data.booked && !!data.partial;
+        slotRow.style.display = needSlot || (data.booked && slotSelect.value) ? "block" : "none";
         dateWarning.style.display = data.booked ? "block" : "none";
         altDateRow.style.display = data.booked ? "block" : "none";
         primaryDateBooked = !!data.booked;
@@ -314,6 +338,7 @@
         // If the check fails, just let them submit normally — the server still
         // enforces the real block either way, this is only for instant feedback.
         primaryDateBooked = false;
+        needSlot = false;
       }
       updateSubmitState();
     });
@@ -326,9 +351,9 @@
         return;
       }
       try {
-        const res = await fetch(`/api/availability?date=${e.target.value}`);
+        const res = await fetch(availUrl(e.target.value));
         const data = await res.json();
-        altDateProvidedAndFree = !data.booked;
+        altDateProvidedAndFree = !!data.ok;
         altWarning.style.display = data.booked ? "block" : "none";
       } catch {
         altDateProvidedAndFree = true;
@@ -466,6 +491,7 @@
         whatsappOptin: true,
         whatsappNumber: whatsappSame ? fullPhone : waFullPhone,
         altDate: document.getElementById("altDate").value || null,
+        slot: slotSelect.value || null,
         pherasDate: experienceSelect.value === "jam_pheras_both" ? (document.getElementById("pherasDate").value || null) : null,
         isEventManager,
         managerCompany: isEventManager ? document.getElementById("managerCompany").value : null,

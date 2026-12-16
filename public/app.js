@@ -52,15 +52,45 @@ function planningBlockHtml(l) {
 // Interested, Follow-up and New all count (not Not Interested / Completed). The
 // other legs of the same combo booking share a date on purpose, so they're skipped.
 const CLASH_STAGES = ["New", "Follow-up", "Interested", "Tentative", "Confirmed"];
-function clashesOnDate(date, excludeId, comboGroupId) {
+// A day holds one event per slot (morning / afternoon / evening), all in the same city.
+const SLOT_NAMES = { morning: "Morning", afternoon: "Afternoon", evening: "Evening" };
+const SLOT_ICONS = { morning: "🌅", afternoon: "☀️", evening: "🌙" };
+function slotFromTime(t) { const m = /^(\d{1,2}):/.exec(String(t || "")); if (!m) return null; const h = Number(m[1]); return h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"; }
+function slotOf(l) { return (l && SLOT_NAMES[l.slot] ? l.slot : null) || slotFromTime(l && l.event_time); }
+function slotLabel(l) { const s = slotOf(l); return s ? `${SLOT_ICONS[s]} ${SLOT_NAMES[s]}` : ""; }
+const cityKeyOf = (c) => String(c || "").toLowerCase().replace(/[^a-z]/g, "");
+// Two events on one day are fine when both slots are known and different, and the city is the same.
+function sameDayFits(a, b) {
+  const sa = slotOf(a), sb = slotOf(b), ca = cityKeyOf(a && a.city), cb = cityKeyOf(b && b.city);
+  return !!(sa && sb && sa !== sb && ca && ca === cb);
+}
+function sameDayWhy(a, b) {
+  const ca = cityKeyOf(a && a.city), cb = cityKeyOf(b && b.city);
+  if (ca && cb && ca !== cb) return "different city";
+  if (!slotOf(a) || !slotOf(b)) return "time of day not set";
+  if (slotOf(a) === slotOf(b)) return "same time of day";
+  if (!ca || !cb) return "city not set";
+  return "";
+}
+function sameDayAll(date, excludeId, comboGroupId) {
   if (!date) return [];
   return LEADS.filter((o) => o.id !== excludeId && o.date === date && CLASH_STAGES.includes(o.stage)
     && !(comboGroupId && o.combo_group_id === comboGroupId));
 }
+// `me` (slot + city of the event being checked) lets a second event in a free slot, same city, through.
+function clashesOnDate(date, excludeId, comboGroupId, me) {
+  return sameDayAll(date, excludeId, comboGroupId).filter((o) => !(me && sameDayFits(me, o)));
+}
 function dateClashes(lead) {
   if (!lead || !lead.date) return [];
-  return clashesOnDate(lead.date, lead.id, lead.combo_group_id);
+  return clashesOnDate(lead.date, lead.id, lead.combo_group_id, lead);
 }
+// Other events that day that fit alongside this one (another slot, same city).
+function sameDayCompanions(lead) {
+  if (!lead || !lead.date) return [];
+  return sameDayAll(lead.date, lead.id, lead.combo_group_id).filter((o) => sameDayFits(lead, o));
+}
+const dayLabelOf = (o) => [o.stage, slotLabel(o), o.city].filter(Boolean).join(", ");
 const OPEN_STAGES = ["New", "Follow-up", "Interested", "Tentative"];
 function blockedOn(date) {
   return date ? BLOCKED_DATES.find((b) => date >= b.start_date && date <= b.end_date) : null;
@@ -74,6 +104,8 @@ function dateWarningLines(lead) {
   const lines = [];
   const c = clashSummary(lead);
   if (c) lines.push(`Same date as ${c}`);
+  const ok = sameDayCompanions(lead);
+  if (ok.length) lines.push(`Also that day, at another time in the same city: ${ok.map((o) => `${o.name} (${dayLabelOf(o)})`).join(", ")}`);
   const b = blockedOn(lead && lead.date);
   if (b) lines.push(`This date is blocked${b.reason ? " (" + b.reason + ")" : ""}`);
   const t = travelClashText(lead);
@@ -90,15 +122,20 @@ function wireDateWarn(root, excludeId, comboGroupId) {
   row.insertAdjacentElement("afterend", box);
   const update = () => {
     const d = input.value;
-    const clashes = clashesOnDate(d, excludeId, comboGroupId);
+    const me = { slot: (root.querySelector("#mSlot") || {}).value || null, city: (root.querySelector("#mCity") || {}).value || "" };
+    const all = sameDayAll(d, excludeId, comboGroupId);
+    const clashes = all.filter((o) => !sameDayFits(me, o));
+    const fits = all.filter((o) => sameDayFits(me, o));
     const b = blockedOn(d);
     const lines = [];
-    if (clashes.length) lines.push(`Already on this date: ${clashes.map((o) => `${o.name} (${o.stage}${o.city ? ", " + o.city : ""})`).join(", ")}`);
+    if (clashes.length) lines.push(`Already on this date: ${clashes.map((o) => `${o.name} (${dayLabelOf(o)}${sameDayWhy(me, o) ? " — " + sameDayWhy(me, o) : ""})`).join(", ")}`);
+    if (fits.length) lines.push(`✓ Fits alongside: ${fits.map((o) => `${o.name} (${dayLabelOf(o)})`).join(", ")}`);
     if (b) lines.push(`This date is blocked${b.reason ? " (" + b.reason + ")" : ""}`);
     box.innerHTML = lines.length ? `<div style="background:#FFF4E5; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin:-4px 0 10px;">${lines.map((l) => "\u26A0\uFE0F " + l).join("<br>")}</div>` : "";
   };
   input.addEventListener("input", update);
   input.addEventListener("change", update);
+  ["#mSlot", "#mCity"].forEach((q) => { const el = root.querySelector(q); if (el) { el.addEventListener("change", update); el.addEventListener("input", update); } });
   update();
 }
 // Is this lead due a nudge today? Never followed up / 3+ days quiet, or its quote is about to lapse.
@@ -180,7 +217,7 @@ function openReleaseDateModal(lead) {
   });
 }
 function clashSummary(lead) {
-  return dateClashes(lead).map((o) => `${o.name} (${o.stage}${o.city ? ", " + o.city : ""})`).join(", ");
+  return dateClashes(lead).map((o) => `${o.name} (${dayLabelOf(o)}${sameDayWhy(lead, o) ? " — " + sameDayWhy(lead, o) : ""})`).join(", ");
 }
 // Modal shown before following up a lead whose date is already spoken for elsewhere.
 function confirmDateClash(lead, onProceed) {
@@ -191,7 +228,7 @@ function confirmDateClash(lead, onProceed) {
         <div class="modal-head"><h3>Heads up — same date</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div style="background:#FFF4E5; color:#8A5A1F; padding:10px 12px; border-radius:6px; font-size:13.5px; margin-bottom:14px;">
           ⚠️ ${lead.name}'s date (${fmtDate(lead.date)}) is also taken by:
-          <ul style="margin:6px 0 0 18px; padding:0;">${dateClashes(lead).map((o) => `<li><b>${o.name}</b> — ${o.stage}${o.city ? ", " + o.city : ""}</li>`).join("")}</ul>
+          <ul style="margin:6px 0 0 18px; padding:0;">${dateClashes(lead).map((o) => `<li><b>${o.name}</b> — ${dayLabelOf(o)}${sameDayWhy(lead, o) ? ` <i>(${sameDayWhy(lead, o)})</i>` : ""}</li>`).join("")}</ul>
         </div>
         <div style="display:flex; gap:8px;">
           <button class="btn-primary" id="clashGoBtn" style="flex:1;">Follow up anyway</button>
@@ -4396,7 +4433,16 @@ function eventTravelGaps(lead, legsAll, assignments) {
 }
 function busyClash(busy, teamId, lead) {
   const sameCombo = (otherId) => { const o = LEADS.find((x) => x.id === otherId); return !!(lead.combo_group_id && o && o.combo_group_id === lead.combo_group_id); };
-  return (busy || []).find((b) => b.teamId === teamId && b.leadId !== lead.id && b.from <= lead.date && lead.date <= b.to && !sameCombo(b.leadId));
+  return (busy || []).find((b) => b.teamId === teamId && b.leadId !== lead.id && b.from <= lead.date && lead.date <= b.to && !sameCombo(b.leadId) && !sameDayGig(b, lead));
+}
+// Another event the same day that fits alongside this one (another time of day, same city) is not a clash.
+function sameDayGig(b, lead) {
+  const o = b && b.leadId && LEADS.find((x) => x.id === b.leadId);
+  return o && o.date === lead.date && sameDayFits(lead, o) ? o : null;
+}
+function sameDayGigFor(busy, teamId, lead) {
+  const b = (busy || []).find((x) => x.teamId === teamId && x.leadId !== lead.id && x.kind === "event" && sameDayGig(x, lead));
+  return b ? { label: b.label, slot: slotLabel(sameDayGig(b, lead)) } : null;
 }
 
 function openTravelEventModal(lead, legsAll, ctx, onClose) {
@@ -6793,13 +6839,33 @@ function riderFitsBand(doc, lead) {
   return !m || !pcs || Number(m[1]) === pcs;
 }
 
+// Other events on this event's day: which fit (another time of day, same city) and which don't.
+function sameDayBoxHtml(lead) {
+  if (!lead || !lead.date) return "";
+  const all = sameDayAll(lead.date, lead.id, lead.combo_group_id);
+  if (!all.length) return "";
+  const full = blockedOn(lead.date);
+  const dayFull = full && /^Day full/i.test(full.reason || "");
+  const rows = all.map((o) => {
+    const fits = sameDayFits(lead, o);
+    return `<div style="padding:2px 0;">${fits ? "✓" : "⚠️"} <b>${escH(o.name)}</b> — ${escH(dayLabelOf(o))}${o.event_time ? ` · ${escH(fmtTimeHM(o.event_time))}` : ""}${fits ? "" : ` <i>(${escH(sameDayWhy(lead, o))})</i>`}</div>`;
+  }).join("");
+  const canFull = hasLeadsAccess() && lead.stage === "Confirmed" && !full;
+  return `<div style="background:${all.every((o) => sameDayFits(lead, o)) ? "#EAF5F1" : "#FFF4E5"}; color:#5A4A2A; padding:8px 10px; border-radius:8px; font-size:12.5px; margin:8px 0;">
+    <div style="font-weight:600; margin-bottom:2px;">📅 Also on ${fmtDate(lead.date)}</div>${rows}
+    ${!slotOf(lead) ? `<div class="muted small" style="margin-top:4px;">Set this event's start time or time of day (✎ Edit event) to check the day properly.</div>` : ""}
+    ${dayFull ? `<div class="muted small" style="margin-top:4px;">🔒 This day is marked full — the enquiry form shows it as booked.</div>` : canFull ? `<button class="btn-ghost" type="button" data-ev="dayfull" style="margin-top:6px; font-size:12.5px;">🔒 Mark this day full</button>` : ""}
+  </div>`;
+}
+
 function eventHubHtml(lead) {
   const phone = lead.whatsapp_number || lead.phone || "";
   const facts = [packageName(lead.event_type), occasionLabel(lead), lead.guest_range ? `${lead.guest_range} guests` : "", lead.pcs ? `${lead.pcs} pcs` : ""].filter(Boolean).join(" · ");
   const overview = `
     <div class="card ev-card" data-tab="details">
       <div class="ev-head"><b>${escH(lead.name)}</b>${hasLeadsAccess() ? `<select class="ev-stage" data-ev-stage title="Change the event's stage" style="color:${STAGE_COLOR[lead.stage]};">${stageOptionsFor(lead).map((st) => `<option value="${st}" ${st === lead.stage ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="tag" style="color:${STAGE_COLOR[lead.stage]};">${lead.stage}</span>`}</div>
-      <div class="muted small">${escH(facts)}</div>
+      <div class="muted small">${escH(facts)}${slotOf(lead) ? ` · ${slotLabel(lead)}` : ""}</div>
+      ${sameDayBoxHtml(lead)}
       ${lead.phone || lead.email ? `<div class="ev-actions">
         ${lead.phone ? `<a class="btn-ghost" href="tel:${lead.phone.replace(/\s+/g, "")}">📞 ${escH(lead.phone)}</a>` : ""}
         ${phone ? `<button class="btn-ghost" type="button" data-ev="wa">💬 WhatsApp</button>` : ""}
@@ -6930,6 +6996,15 @@ function wireEventHub(root, lead) {
   const phone = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
   on("wa", () => goWhatsApp(`https://wa.me/${phone}?text=`));
   on("detail", open(() => openLeadDetailModal(lead)));
+  on("dayfull", async () => {
+    if (!confirm(`Mark ${fmtDate(lead.date)} as full? The enquiry form will show it as booked for every time of day. You can undo it under Settings → blocked dates.`)) return;
+    try {
+      await api("/api/blocked-dates", { method: "POST", body: JSON.stringify({ startDate: lead.date, endDate: lead.date, reason: "Day full (two events)" }) });
+      BLOCKED_DATES = await api("/api/blocked-dates").catch(() => BLOCKED_DATES);
+      const b = document.querySelector('[data-ev="dayfull"]');
+      if (b) b.outerHTML = '<div class="muted small" style="margin-top:4px;">🔒 This day is marked full — the enquiry form shows it as booked.</div>';
+    } catch (err) { alert(err.message); }
+  });
   on("edit", open(() => openEditLeadModal(lead.id)));
   on("payments", open(() => openLeadPaymentsModal(lead.id)));
   on("payments2", open(() => openLeadPaymentsModal(lead.id)));
@@ -7556,6 +7631,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                   ? `Hi ${m.name.split(" ")[0]}, you're coming with us for the ${packageName(lead.event_type)} on ${fmtDate(lead.date)}${lead.city ? ` in ${lead.city}` : ""} to cover it for our social media.${lead.event_time ? ` Event time: ${lead.event_time}.` : ""}${confirmLink ? `\n\nPlease confirm here: ${confirmLink}` : ""}`
                   : waMsg;
                 const clash = !a ? busyClash(travelCtx.busy, m.id, lead) : null;
+                const alsoGig = !clash ? sameDayGigFor(travelCtx.busy, m.id, lead) : null;
                 const isLocalEvent = m.base_city && lead.city && m.base_city.trim().toLowerCase() === lead.city.trim().toLowerCase();
                 const rateOnDate = feeRateOn(m, lead.date); // the rate that applies on the event's date (revisions respected)
                 const shows = artistShows(lead.event_type), salPlan = isSocial(m) ? salaryPlanOnClient(m, lead.date) : null;
@@ -7573,7 +7649,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                         <span class="tp-row-name">
                           <b>${m.name}</b>${m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : isSocial(m) ? " " + SOCIAL_BADGE : ""}
                           <span class="muted">${m.instruments || m.role ? ` · ${m.instruments || m.role}` : ""}${m.base_city ? ` · 📍 ${m.base_city}` : ""}</span>
-                          ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : ""}
+                          ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : alsoGig ? `<br><span class="muted" style="font-size:12px; white-space:normal;">🕒 Also playing that day: ${String(alsoGig.label).replace(/</g, "&lt;")}${alsoGig.slot ? ` (${alsoGig.slot})` : ""}</span>` : ""}
                         </span>
                       </label>
                       ${a ? `<span class="tp-row-acts">
@@ -15237,6 +15313,7 @@ function openNewLeadModal(opts = {}) {
               <div><label>Event date</label><input id="mDate" type="date" /></div>
             </div>
             <div class="row-2">
+              <div><label>Time of day</label><select id="mSlot"><option value="">Not set</option>${Object.entries(SLOT_NAMES).map(([k, n]) => `<option value="${k}" ${"" === k ? "selected" : ""}>${SLOT_ICONS[k]} ${n}</option>`).join("")}</select></div>
               <div><label>Budget (optional)</label><input id="mBudget" placeholder="e.g. 90000" /></div>
             </div>
           </div>
@@ -15385,6 +15462,7 @@ function openNewLeadModal(opts = {}) {
         city: root.querySelector("#mCity").value,
         state: root.querySelector("#mState").value || null,
         date,
+        slot: root.querySelector("#mSlot").value || null,
         budget: root.querySelector("#mBudget").value ? Number(root.querySelector("#mBudget").value) : null,
         guestRange: root.querySelector("#mGuests").value || null,
         occasion: root.querySelector("#mOccasion").value || null,
@@ -15588,6 +15666,10 @@ function openEditLeadModal(leadId) {
             <div><label>State</label><input id="mState" value="${lead.state || ""}" placeholder="e.g. West Bengal" /></div>
             <div><label>Event date</label><input id="mDate" type="date" value="${lead.date || ""}" /></div>
           </div>
+          <div class="row-2">
+            <div><label>Time of day</label><select id="mSlot"><option value="">Not set</option>${Object.entries(SLOT_NAMES).map(([k, n]) => `<option value="${k}" ${slotOf(lead) === k ? "selected" : ""}>${SLOT_ICONS[k]} ${n}</option>`).join("")}</select></div>
+            <div></div>
+          </div>
           ${hasAccountsAccess() && !isComboSecondary(lead) ? `<div class="row-2">
             <div><label>Quoted amount (₹)</label><input id="mQuoteAmount" type="number" value="${lead.quote_amount || ""}" placeholder="e.g. 150000" /></div>
           </div>` : ""}
@@ -15645,6 +15727,7 @@ function openEditLeadModal(leadId) {
           city: root.querySelector("#mCity").value.trim() || null,
           state: root.querySelector("#mState").value.trim() || null,
           date: root.querySelector("#mDate").value || lead.date,
+          slot: root.querySelector("#mSlot").value || null,
           ...(root.querySelector("#mQuoteAmount") ? { quoteAmount: root.querySelector("#mQuoteAmount").value ? Number(root.querySelector("#mQuoteAmount").value) : null } : {}),
           guestRange: root.querySelector("#mGuests").value || null,
           occasion: root.querySelector("#mOccasion").value || null,

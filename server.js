@@ -1356,14 +1356,38 @@ app.get("/api/leads", requireAuth, async (req, res) => {
 });
 
 // Public lead-capture endpoint — this is the form link you'd share with a new query.
+// ---------- Day slots: a date can hold one event per slot, all in the same city ----------
+const SLOTS = ["morning", "afternoon", "evening"];
+const cleanSlot = (v) => (SLOTS.includes(String(v || "").toLowerCase()) ? String(v).toLowerCase() : null);
+const slotFromTime = (t) => { const m = /^(\d{1,2}):/.exec(String(t || "")); if (!m) return null; const h = Number(m[1]); return h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"; };
+const slotOfLead = (l) => cleanSlot(l && l.slot) || slotFromTime(l && l.event_time);
+const cityKey = (c) => String(c || "").toLowerCase().replace(/[^a-z]/g, "");
+// Can a new event (slot, city) go on this date? Looks at Confirmed events and blocked days.
+// result: "free" (nothing that day), "ok" (a free slot in the same city), "ask" (slot or city not known yet), "booked".
+async function dayAvailability(date, { slot = null, city = "", excludeId = null } = {}) {
+  const blocked = (await pool.query("SELECT 1 FROM blocked_dates WHERE $1 BETWEEN start_date AND end_date LIMIT 1", [date])).rows[0];
+  if (blocked) return { result: "booked" };
+  const taken = (await pool.query("SELECT id, city, slot, event_time, combo_group_id FROM leads WHERE stage = 'Confirmed' AND date = $1 AND id IS DISTINCT FROM $2", [date, excludeId])).rows;
+  if (!taken.length) return { result: "free" };
+  const cities = [...new Set(taken.map((t) => cityKey(t.city)).filter(Boolean))];
+  if (cities.length > 1) return { result: "booked" };
+  const used = taken.map(slotOfLead);
+  if (used.filter(Boolean).length >= SLOTS.length) return { result: "booked" };
+  const want = cityKey(city);
+  if (want && cities.length && cities[0] !== want) return { result: "booked" };
+  if (slot && used.includes(slot)) return { result: "booked" };
+  if (!slot || !want) return { result: "ask" };
+  return { result: "ok", unknownSlot: used.some((u) => !u) };
+}
 // Public — lets the enquiry form warn a customer their date is already booked
 // and offer to submit anyway with a flexible alternative date.
 app.get("/api/availability", async (req, res) => {
   const { date } = req.query;
   if (!date) return res.status(400).json({ error: "date is required" });
-  const row = (await pool.query("SELECT name FROM leads WHERE date = $1 AND stage = 'Confirmed' LIMIT 1", [date])).rows[0];
-  const blocked = (await pool.query("SELECT 1 FROM blocked_dates WHERE $1 BETWEEN start_date AND end_date LIMIT 1", [date])).rows[0];
-  res.json({ booked: !!row || !!blocked });
+  if (!isDayString(String(date))) return res.status(400).json({ error: "Please pick a valid date." });
+  const a = await dayAvailability(String(date), { slot: cleanSlot(req.query.slot), city: String(req.query.city || "") });
+  // "partial": the day has an event, but a different time of day in the same city may still be free.
+  res.json({ booked: a.result === "booked", partial: a.result === "ask" || a.result === "ok", ok: a.result === "free" || a.result === "ok" });
 });
 
 // ---------- Blocked dates (personal/off-limits — vacations, etc.) ----------
@@ -1623,6 +1647,7 @@ app.post("/api/leads", async (req, res) => {
     venue, occasion, guestRange, details, howHeard, whatsappOptin, altDate, whatsappNumber, pcs,
     isEventManager, managerCompany, managerCity, managerInstagram, occasionOther, howHeardOther,
   } = req.body;
+  const slot = cleanSlot(req.body.slot);
   const nameParts = splitNameBody(req.body);
   if (nameParts) name = nameParts.full;
   // "Other" always comes with a free-text detail.
@@ -1650,11 +1675,10 @@ app.post("/api/leads", async (req, res) => {
   // itself offers. Blocking outright even when a good alternative was given
   // would make that field pointless. The rejection message is the same
   // either way — no need to explain why a date isn't available.
+  // A day that already has an event can still take one in a free slot (morning / afternoon / evening) in the same city.
   const isDateUnavailable = async (d) => {
-    const taken = (await pool.query("SELECT 1 FROM leads WHERE stage = 'Confirmed' AND date = $1 LIMIT 1", [d])).rows[0];
-    if (taken) return true;
-    const blocked = (await pool.query("SELECT 1 FROM blocked_dates WHERE $1 BETWEEN start_date AND end_date LIMIT 1", [d])).rows[0];
-    return !!blocked;
+    const a = await dayAvailability(d, { slot, city });
+    return a.result === "booked" || a.result === "ask";
   };
   if (pherasDate && await isDateUnavailable(pherasDate)) return res.status(409).json({ error: "We're already booked on the date you chose for the Musical Pheras. Please choose a different date." });
   if (await isDateUnavailable(date)) {
@@ -1683,6 +1707,7 @@ app.post("/api/leads", async (req, res) => {
     details || null, howHeardClean, whatsappOptin ? 1 : 0, altDate || null, whatsappNumber || null, pcs || null, isEventManager ? 1 : 0, occasionOtherClean,
   ]);
   if (nameParts) await pool.query("UPDATE leads SET first_name = $2, last_name = $3 WHERE id = $1", [id, nameParts.first || null, nameParts.last || null]);
+  if (slot) await pool.query("UPDATE leads SET slot = $2 WHERE id = $1", [id, slot]);
   if (pherasDate) {
     // Two dates of one booking: this one is the Bhajan Jamming, a copy holds the Musical Pheras. The earlier date is the main one.
     const pid = uuid(), group = uuid();
@@ -1698,8 +1723,9 @@ app.post("/api/leads", async (req, res) => {
   // Date already held by another open lead? Say so in the alert + log (the lead card also shows it live).
   let clashNote = "";
   try {
-    const held = (await pool.query("SELECT name, stage FROM leads WHERE date = $1 AND id <> $2 AND stage IN ('New','Follow-up','Interested','Tentative','Confirmed') LIMIT 3", [date, id])).rows;
-    if (held.length) clashNote = ` ⚠️ Same date as ${held.map((h) => `${h.name} (${h.stage})`).join(", ")}`;
+    const held = (await pool.query("SELECT name, stage, slot, event_time FROM leads WHERE date = $1 AND id <> $2 AND stage IN ('New','Follow-up','Interested','Tentative','Confirmed') LIMIT 3", [date, id])).rows;
+    const sl = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+    if (held.length) clashNote = ` ⚠️ Same date as ${held.map((h) => `${h.name} (${[h.stage, sl(slotOfLead(h))].filter(Boolean).join(", ")})`).join(", ")}${slot ? ` — this one is ${sl(slot)}` : ""}`;
   } catch (e) { /* non-fatal */ }
   logActivity({ user: null }, `New query received: ${name} — ${packageName(eventType)}${city ? ` in ${city}` : ""}${clashNote}`, id);
 
@@ -2798,7 +2824,8 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
     "name", "phone", "email", "city", "event_type", "occasion", "guest_range", "pcs", "duration", "whatsapp_number",
     "cancellation_reason", "cancelled_by", "snooze_until", "state", "rate_type", "rate_note", "rate_inclusions", "occasion_other", "not_interested_reason", "is_b2b", "thanked_at", "balance_due_date",
   ];
-  const sharedFields = ["event_time", "soundcheck_time", "venue", "sound_manager_name", "sound_manager_phone", "coordinator_name", "coordinator_phone", "contacts", "drums", "client_requests", "food_notes"];
+  if (req.body.slot !== undefined) req.body.slot = cleanSlot(req.body.slot);
+  const sharedFields = ["slot", "event_time", "soundcheck_time", "venue", "sound_manager_name", "sound_manager_phone", "coordinator_name", "coordinator_phone", "contacts", "drums", "client_requests", "food_notes"];
   if (req.body.drums !== undefined) req.body.drums = cleanDrums(req.body.drums);
   if (!hasLeads) {
     const keyFor = (f) => (f === "assigned_to" ? "assignedTo" : f === "advance_date" ? "advanceDate" : f === "quote_amount" ? "quoteAmount" : f === "final_amount" ? "finalAmount" : f === "event_type" ? "eventType" : f === "guest_range" ? "guestRange" : f === "whatsapp_number" ? "whatsappNumber" : f === "snooze_until" ? "snoozeUntil" : f === "rate_type" ? "rateType" : f === "rate_note" ? "rateNote" : f === "rate_inclusions" ? "rateInclusions" : f === "occasion_other" ? "occasionOther" : f === "not_interested_reason" ? "notInterestedReason" : f === "is_b2b" ? "isB2b" : f === "thanked_at" ? "thankedAt" : f === "cancelled_by" ? "cancelledBy" : f);
