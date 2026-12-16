@@ -25,16 +25,16 @@ const DEFAULT_TEMPLATE = {
     { part: "top", title: "At a glance", tables: [{ head: ["Item", "Detail"], rows: [
       R(["Band", "{label}: {bandList}"]),
       R(["Travelling team", "{team} people ({pcs} performers + 2 crew)"]),
-      R(["Stage", "24 ft (W) × 16 ft (D), at least 3 ft high. Minimum 20 × 16 ft"]),
+      R(["Stage", "{stage}, 3 ft high. Minimum {stageMin}"]),
       R(["LED wall", "**Mandatory**, as per stage size (full width of the back of the stage)"]),
-      R(["Sound", "{channels} input channels, {pcs} stereo IEM mixes + 3 wedges"]),
+      R(["Sound", "{channels} input channels, {pcs} stereo IEM mixes + {wedges} wedges"]),
       R(["Soundcheck", "60 minutes, uninterrupted"]),
       R(["Contact", "{contact}"]),
       R(["How to read this", "**Part A**: for the event manager / organiser. **Part B**: for the sound vendor. **Last page**: stage layout. Please read all of it"]),
     ] }] },
     { part: "A", title: "Stage", tables: [{ head: ["Item", "Requirement"], rows: [
-      R(["Size", "**24 ft (W) × 16 ft (D)**. Nothing smaller than 20 × 16 ft (confirm with TOL first)"]),
-      R(["Height", "At least 3 ft (4 ft better for large crowds). Firm, level, no wobble"]),
+      R(["Size", "**{stage}**. Nothing smaller than {stageMin}. Smaller venue? Tell us the stage size you have and we'll confirm if it works"]),
+      R(["Height", "3 ft. 2 ft is fine for small halls (under about 150 guests); 4 ft for lawns or crowds over 500. Firm, level, no wobble"]),
       R(["Floor / cover", "Fully carpeted, clean and clear before TOL arrives. Outdoor stages need a roof or canopy against rain and direct sun"]),
       R(["Access", "Side steps or ramp for loading gear. No steps on the performing area"]),
     ] }] },
@@ -77,7 +77,7 @@ const DEFAULT_TEMPLATE = {
     ] }] },
     { part: "A", title: "LED wall", tag: "Mandatory", tables: [{ head: ["Item", "Requirement"], rows: [
       R(["Required", "**Mandatory for every show**"]),
-      R(["Size", "**As per stage size**: the full width of the back of the stage (24 ft for a 24 ft stage), as high as the venue allows"]),
+      R(["Size", "**As per stage size**: the full width of the back of the stage ({stageW} ft for a {stageW} ft stage), as high as the venue allows"]),
       R(["Depth", "No deeper than 6 in, so it stays within the 16 ft stage depth"]),
       R(["Content", "Plays video from TOL's laptop. TOL confirms pixel pitch and video feed in advance"]),
       R(["Operator", "LED operator at FOH or a side position. Private talkback with the female vocalist (see Part B)"]),
@@ -157,7 +157,7 @@ const DEFAULT_TEMPLATE = {
       R(["Mixes", "{pcs} stereo mixes ({iemOut} outputs). Vocals pre-fader. Ambience mics (Ch 15–16) in every mix. If bass is added: +1 IEM and +1 DI"], "5"),
       R(["Mixes", "{pcs} stereo mixes ({iemOut} outputs). Vocals pre-fader. Ambience mics (Ch 15–16) in every mix. Octopad has no vocal mic. If bass is added: +1 IEM and +1 DI"], "6"),
       R(["Mixes", "{pcs} stereo mixes ({iemOut} outputs). Vocals pre-fader. Ambience mics (Ch 15–16) in every mix. Octopad and Flute have no vocal mic. If bass is added: +1 IEM and +1 DI"], "7"),
-      R(["Wedges", "3 powered wedges. W1, W2: 12\" 2-way, 400 W or more, at the front (between the chowkis). W3: 15\" on the drum riser"]),
+      R(["Wedges", "{wedges} powered wedges, 12\" 2-way, 400 W or more: one at the front of each performer except the drummer ({wedgeList})"]),
       R(["Wedge mix", "One shared mix: **kick + ambience only**, no vocals"]),
       R(["Talkback (engineer)", "Engineer to all {pcs} IEM mixes, never to PA or wedges"]),
       R(["Talkback (band)", "Musicians to engineer through the vocal mics + Ch 10, heard on closed-back headphones"]),
@@ -181,7 +181,7 @@ const DEFAULT_TEMPLATE = {
       R(["Guitar stand", "Lead chowki, male side"]),
       R(["Keyboard stand", "Heavy double-braced X, at **standing height** (TOL confirms height)"]),
       R(["Laptop stand", "Small, adjustable (lead chowki, female side)"]),
-      R(["Cables", "{channels} XLR + 4 spare (5–10 m), {iemOut} short XLR (rack), 3 XLR for wedges, 2 cable ramps. Label both ends. Run along the hall edge; tape down in the cable lane behind the performers"]),
+      R(["Cables", "{channels} XLR + 4 spare (5–10 m), {iemOut} short XLR (rack), {wedges} XLR for wedges, 2 cable ramps. Label both ends. Run along the hall edge; tape down in the cable lane behind the performers"]),
       R(["Audio power", "Dedicated 230 V, 16 A+ line, separate from lights / LED / AC. Earth-neutral under 3 V. Generator far from the stage, stable 230 V. 1 kVA UPS optional"]),
       R(["Power boards", "4 boards (4+ sockets, ISI): P1 behind tabla, P2 behind the lead chowki, P3 beside the keyboard, P4 on the drum riser. Plus a 6-way board at the rack and at FOH"], "5"),
       R(["Power boards", "4 boards (4+ sockets, ISI): P1 behind tabla, P2 behind the lead chowki, P3 beside the keyboard (keyboard + octopad), P4 on the drum riser. Plus a 6-way board at the rack and at FOH"], "6"),
@@ -195,7 +195,7 @@ const DEFAULT_TEMPLATE = {
     ] }] },
   ],
   layout: {
-    size: "STAGE SIZE: 24 FT (W) × 16 FT (D) × 3 FT (H) · MIN. 20 × 16 FT",
+    size: "STAGE SIZE: {stageW} FT (W) × {stageD} FT (D) × 3 FT (H) · MIN. {stageMinW} × {stageMinD} FT",
     keynotes: [
       R(["Tabla and lead vocals seated on chowkis (1 ft high)"]),
       R(["Keyboard stands – no chowki"], "5"),
@@ -208,7 +208,7 @@ const DEFAULT_TEMPLATE = {
     boxes: [
       { title: "BY THE ORGANISER", color: "blue", rows: [
         R(["Acoustic drum kit with cymbals"]), R(["Drum throne + acrylic shield"]), R(["Drum riser 8 × 7 ft + 2 chowkis"]),
-        R(["LED wall, lights, 4 fans"]), R(["All mics, DIs, stands, cables"]), R(["{pcs} IEMs + 1 spare, 3 wedges"]),
+        R(["LED wall, lights, 4 fans"]), R(["All mics, DIs, stands, cables"]), R(["{pcs} IEMs + 1 spare, {wedges} wedges"]),
         R(["Keyboard (standing height), guitar & laptop stands"]),
       ] },
       { title: "POWER", color: "green", rows: [
@@ -221,9 +221,15 @@ const DEFAULT_TEMPLATE = {
         R(["Tabla: 2 × Samson C02 on tall booms"]), R(["Bass guitar optional (TOL confirms)"]),
       ] },
     ],
-    bar: "STAGE 24 × 16 FT (MIN. 20 × 16)  |  LED WALL MANDATORY, AS PER STAGE SIZE  |  CONTACT: {contact}",
+    bar: "STAGE {stageW} × {stageD} FT (MIN. {stageMinW} × {stageMinD})  |  LED WALL MANDATORY, AS PER STAGE SIZE  |  CONTACT: {contact}",
   },
 };
+
+// Stage size by band size (ideal and minimum, in feet). Wedges: one per performer except the drummer.
+const STAGE = { 5: { w: 20, d: 16, mw: 16, md: 12 }, 6: { w: 24, d: 16, mw: 20, md: 12 }, 7: { w: 28, d: 20, mw: 24, md: 16 } };
+const WEDGE_FOR = { 5: ["tabla", "male vocal", "female vocal", "keyboard"], 6: ["tabla", "male vocal", "female vocal", "keyboard", "octopad"], 7: ["tabla", "male vocal", "female vocal", "keyboard", "octopad", "flute"] };
+// Saved templates written before stage sizes and wedges followed the band size get the same update.
+const RIDER_TEXT_UPDATES = [["24 ft (W) × 16 ft (D), at least 3 ft high. Minimum 20 × 16 ft","{stage}, 3 ft high. Minimum {stageMin}"],["{pcs} stereo IEM mixes + 3 wedges","{pcs} stereo IEM mixes + {wedges} wedges"],["**24 ft (W) × 16 ft (D)**. Nothing smaller than 20 × 16 ft (confirm with TOL first)","**{stage}**. Nothing smaller than {stageMin}. Smaller venue? Tell us the stage size you have and we'll confirm if it works"],["At least 3 ft (4 ft better for large crowds). Firm, level, no wobble","3 ft. 2 ft is fine for small halls (under about 150 guests); 4 ft for lawns or crowds over 500. Firm, level, no wobble"],["the full width of the back of the stage (24 ft for a 24 ft stage), as high as the venue allows","the full width of the back of the stage ({stageW} ft for a {stageW} ft stage), as high as the venue allows"],["3 powered wedges. W1, W2: 12\\\" 2-way, 400 W or more, at the front (between the chowkis). W3: 15\\\" on the drum riser","{wedges} powered wedges, 12\\\" 2-way, 400 W or more: one at the front of each performer except the drummer ({wedgeList})"],["{iemOut} short XLR (rack), 3 XLR for wedges","{iemOut} short XLR (rack), {wedges} XLR for wedges"],["STAGE SIZE: 24 FT (W) × 16 FT (D) × 3 FT (H) · MIN. 20 × 16 FT","STAGE SIZE: {stageW} FT (W) × {stageD} FT (D) × 3 FT (H) · MIN. {stageMinW} × {stageMinD} FT"],["{pcs} IEMs + 1 spare, 3 wedges","{pcs} IEMs + 1 spare, {wedges} wedges"],["STAGE 24 × 16 FT (MIN. 20 × 16)","STAGE {stageW} × {stageD} FT (MIN. {stageMinW} × {stageMinD})"]].map((p) => p.map((x) => x.replace(/\\"/g, "\"")));
 
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
@@ -300,7 +306,6 @@ function stageSvg(b) {
     ${label(kx, 246, "ACOUSTIC DRUMS", "(WITH ACRYLIC SHIELD)")}
   </g>`;
   g += iem(kx + 26, 300, 5);
-  g += wedge(riserX + 38, 428, "", "") + `<text x="${riserX + 38}" y="378" text-anchor="middle" class="tag w">W3</text>`;
   g += power(riserX + 20, 452, "P4");
   // flute (7 pcs): standing behind the keyboard
   if (b.flute) {
@@ -351,10 +356,13 @@ function stageSvg(b) {
   g += power(lx0 + 34, leadY + 4, "P2");
   // front edge: wedges, ambience mics, antennas
   const frontY = 870;
-  g += wedge(lx0 - 70, frontY - 32, "W1", "") + wedge(lx0 + lw + 70, frontY - 32, "W2", "");
-  g += `<g>${[[cx - 440, "A1"], [cx + 440, "A2"]].map(([x, id]) => `<line x1="${x}" y1="${frontY - 10}" x2="${x}" y2="${frontY - 76}" stroke="#222" stroke-width="3"/><rect x="${x - 4}" y="${frontY - 96}" width="8" height="22" rx="3" fill="#888"/><text x="${x}" y="${frontY + 8}" text-anchor="middle" class="tag">${id}</text>`).join("")}
-    ${[[110, "ANT"], [1390, "ANT"]].map(([x]) => `<line x1="${x}" y1="${frontY - 6}" x2="${x}" y2="${frontY - 110}" stroke="#222" stroke-width="3"/><path d="M${x - 12} ${frontY - 120} L${x} ${frontY - 108} L${x + 12} ${frontY - 120}" stroke="#222" stroke-width="3" fill="none"/>`).join("")}
-    <text x="110" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text><text x="1390" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text></g>`;
+  const wx = [[tX, "TABLA"], [mX, "MALE VOCAL"], [fX, "FEMALE VOCAL"], [kbX, "KEYBOARD"]];
+  if (b.octo) wx.push([b.flute ? 385 : 1095, "OCTOPAD"]);
+  if (b.flute) wx.push([995, "FLUTE"]);
+  wx.sort((p, q) => p[0] - q[0]).forEach(([x, who], i) => { g += wedge(x, frontY - 32, `W${i + 1}`, who); });
+  g += `<g>${[[165, "A1"], [1340, "A2"]].map(([x, id]) => `<line x1="${x}" y1="${frontY - 10}" x2="${x}" y2="${frontY - 76}" stroke="#222" stroke-width="3"/><rect x="${x - 4}" y="${frontY - 96}" width="8" height="22" rx="3" fill="#888"/><text x="${x}" y="${frontY + 8}" text-anchor="middle" class="tag">${id}</text>`).join("")}
+    ${[[90, "ANT"], [1410, "ANT"]].map(([x]) => `<line x1="${x}" y1="${frontY - 6}" x2="${x}" y2="${frontY - 110}" stroke="#222" stroke-width="3"/><path d="M${x - 12} ${frontY - 120} L${x} ${frontY - 108} L${x + 12} ${frontY - 120}" stroke="#222" stroke-width="3" fill="none"/>`).join("")}
+    <text x="90" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text><text x="1410" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text></g>`;
   g += `<text x="${cx}" y="${frontY + 44}" text-anchor="middle" class="aud">▼  AUDIENCE  ▼</text>`;
 
   return `<svg viewBox="0 125 ${W} ${H - 105}" xmlns="http://www.w3.org/2000/svg" class="stage">
@@ -400,6 +408,9 @@ function varsFor(tpl, n) {
   const channels = inT ? inT.rows.filter((r) => fitsSize(r, n) && !r.opt).reduce((a, r) => a + (parseInt(r.c[0], 10) || 0), 0) : 0;
   return {
     pcs: n, team: n + 2, iemOut: n * 2, batteries: n * 2, channels,
+    stage: `${STAGE[n].w} ft (W) × ${STAGE[n].d} ft (D)`, stageMin: `${STAGE[n].mw} × ${STAGE[n].md} ft`,
+    stageW: STAGE[n].w, stageD: STAGE[n].d, stageMinW: STAGE[n].mw, stageMinD: STAGE[n].md,
+    wedges: WEDGE_FOR[n].length, wedgeList: WEDGE_FOR[n].join(", "),
     label: (tpl.labels && tpl.labels[n]) || `${n} pcs`,
     bandList: performers.join(", "), contact: tpl.contact || "",
     _performers: performers,
@@ -446,8 +457,8 @@ function layoutHtml(tpl, n, vars) {
   ${stageSvg(b)}
   <p class="view">Front view, as seen from the audience. Not to scale.</p>
   <div class="boxes" style="grid-template-columns:repeat(${2 + (L.boxes || []).length},1fr)">
-    <div class="bx"><b>LEGEND</b><ul class="leg"><li><i class="w"></i>W1–W3 stage wedge</li><li><i class="i">1</i>IEM mix number</li><li><i class="f"></i>F1–F4 quiet fan</li><li><i class="p"></i>P1–P${boards} power board</li><li><i class="a"></i>A1–A2 ambience mic</li></ul></div>
-    <div class="bx v"><b>IEM MIXES (${vars._performers.length})</b><ul>${mixes}</ul><div class="small">Wedges W1–W3: kick + ambience only</div></div>
+    <div class="bx"><b>LEGEND</b><ul class="leg"><li><i class="w"></i>W1–W${vars.wedges} stage wedge</li><li><i class="i">1</i>IEM mix number</li><li><i class="f"></i>F1–F4 quiet fan</li><li><i class="p"></i>P1–P${boards} power board</li><li><i class="a"></i>A1–A2 ambience mic</li></ul></div>
+    <div class="bx v"><b>IEM MIXES (${vars._performers.length})</b><ul>${mixes}</ul><div class="small">Wedges W1–W${vars.wedges}: kick + ambience only</div></div>
     ${boxes}
   </div>
   ${L.bar ? `<div class="bar">${esc(fill(L.bar, vars).toUpperCase())}</div>` : ""}
@@ -566,6 +577,8 @@ const PLACEHOLDERS = {
   pcs: "band size (5, 6 or 7)", team: "travelling team (band + 2 crew)", label: "the band name for that size, e.g. 6 pcs (with Octopad)",
   bandList: "performers in the Band table", channels: "input channels (counted from the Inputs table, optional rows left out)",
   iemOut: "IEM outputs (2 per performer)", batteries: "spare AA batteries (2 per performer)", contact: "the contact line",
+  stage: "ideal stage size, e.g. 24 ft (W) × 16 ft (D)", stageMin: "smallest stage that works, e.g. 20 × 12 ft", stageW: "stage width in ft", stageD: "stage depth in ft",
+  stageMinW: "minimum width in ft", stageMinD: "minimum depth in ft", wedges: "number of wedges (one per performer except the drummer)", wedgeList: "who gets a wedge",
 };
 
-module.exports = { DEFAULT_TEMPLATE, renderRiderPage, cleanTemplate, PLACEHOLDERS, SIZES, varsFor };
+module.exports = { RIDER_TEXT_UPDATES, DEFAULT_TEMPLATE, renderRiderPage, cleanTemplate, PLACEHOLDERS, SIZES, varsFor };

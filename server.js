@@ -9640,7 +9640,13 @@ app.put("/api/my/sticky-note", requireAuth, async (req, res) => {
 // ---------- Tech rider (5 / 6 / 7 pcs) from the editable template in Settings → 🎛 Tech rider ----------
 const riderDoc = require("./rider-doc");
 async function riderTemplate() {
-  const row = (await pool.query("SELECT template, updated_at FROM message_templates WHERE key = 'tech_rider_template'")).rows[0];
+  let row = (await pool.query("SELECT template, updated_at FROM message_templates WHERE key = 'tech_rider_template'")).rows[0];
+  // A saved template still asking for one stage size and 3 wedges for every band size: switch those lines to the per-size wording.
+  if (row && riderDoc.RIDER_TEXT_UPDATES.some(([o]) => row.template.includes(JSON.stringify(o).slice(1, -1)))) {
+    let t = row.template;
+    for (const [o, n] of riderDoc.RIDER_TEXT_UPDATES) t = t.split(JSON.stringify(o).slice(1, -1)).join(JSON.stringify(n).slice(1, -1));
+    try { JSON.parse(t); await pool.query("UPDATE message_templates SET template = $1 WHERE key = 'tech_rider_template'", [t]); row = { ...row, template: t }; } catch (e) { /* leave it */ }
+  }
   if (row) { try { return { template: JSON.parse(row.template), isDefault: false, updatedAt: row.updated_at }; } catch (e) { /* fall back */ } }
   return { template: riderDoc.DEFAULT_TEMPLATE, isDefault: true, updatedAt: null };
 }
