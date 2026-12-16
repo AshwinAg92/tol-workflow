@@ -122,7 +122,7 @@ function wireDateWarn(root, excludeId, comboGroupId) {
   row.insertAdjacentElement("afterend", box);
   const update = () => {
     const d = input.value;
-    const me = { slot: (root.querySelector("#mSlot") || {}).value || null, city: (root.querySelector("#mCity") || {}).value || "" };
+    const me = { slot: (root.querySelector("#mSlot") || {}).value || slotFromTime((root.querySelector("#mTime") || {}).value), city: (root.querySelector("#mCity") || {}).value || "" };
     const all = sameDayAll(d, excludeId, comboGroupId);
     const clashes = all.filter((o) => !sameDayFits(me, o));
     const fits = all.filter((o) => sameDayFits(me, o));
@@ -131,11 +131,11 @@ function wireDateWarn(root, excludeId, comboGroupId) {
     if (clashes.length) lines.push(`Already on this date: ${clashes.map((o) => `${o.name} (${dayLabelOf(o)}${sameDayWhy(me, o) ? " — " + sameDayWhy(me, o) : ""})`).join(", ")}`);
     if (fits.length) lines.push(`✓ Fits alongside: ${fits.map((o) => `${o.name} (${dayLabelOf(o)})`).join(", ")}`);
     if (b) lines.push(`This date is blocked${b.reason ? " (" + b.reason + ")" : ""}`);
-    box.innerHTML = lines.length ? `<div style="background:#FFF4E5; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin:-4px 0 10px;">${lines.map((l) => "\u26A0\uFE0F " + l).join("<br>")}</div>` : "";
+    box.innerHTML = lines.length ? `<div style="background:${lines.every((l) => l.startsWith("✓")) ? "#EAF5F1" : "#FFF4E5"}; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin:-4px 0 10px;">${lines.map((l) => (l.startsWith("✓") ? l : "\u26A0\uFE0F " + l)).join("<br>")}</div>` : "";
   };
   input.addEventListener("input", update);
   input.addEventListener("change", update);
-  ["#mSlot", "#mCity"].forEach((q) => { const el = root.querySelector(q); if (el) { el.addEventListener("change", update); el.addEventListener("input", update); } });
+  ["#mSlot", "#mTime", "#mCity"].forEach((q) => { const el = root.querySelector(q); if (el) { el.addEventListener("change", update); el.addEventListener("input", update); } });
   update();
 }
 // Is this lead due a nudge today? Never followed up / 3+ days quiet, or its quote is about to lapse.
@@ -15313,7 +15313,7 @@ function openNewLeadModal(opts = {}) {
               <div><label>Event date</label><input id="mDate" type="date" /></div>
             </div>
             <div class="row-2">
-              <div><label>Time of day</label><select id="mSlot"><option value="">Not set</option>${Object.entries(SLOT_NAMES).map(([k, n]) => `<option value="${k}" ${"" === k ? "selected" : ""}>${SLOT_ICONS[k]} ${n}</option>`).join("")}</select></div>
+              <div><label>Event start time *</label><input id="mTime" type="time" required /></div>
               <div><label>Budget (optional)</label><input id="mBudget" placeholder="e.g. 90000" /></div>
             </div>
           </div>
@@ -15321,7 +15321,7 @@ function openNewLeadModal(opts = {}) {
           <div id="comboEventFields" style="display:none;">
             <label>City</label>
             <input id="mComboCity" placeholder="e.g. Siliguri" style="margin-bottom:10px;" />
-            <label>Formats &amp; dates</label>
+            <label>Formats, dates &amp; start times</label>
             <div id="comboRows"></div>
             <button class="btn-ghost" id="addComboRowBtn" style="margin-top:4px; font-size:12px; padding:4px 10px;">+ Add another format/date</button>
             <label style="margin-top:10px;">Combined price (₹)</label>
@@ -15377,9 +15377,10 @@ function openNewLeadModal(opts = {}) {
   const comboRowsEl = root.querySelector("#comboRows");
   function addComboRow() {
     comboRowsEl.insertAdjacentHTML("beforeend", `
-      <div class="row-2 combo-row" style="margin-top:6px;">
+      <div class="row-2 combo-row" style="margin-top:6px; grid-template-columns:1.3fr 1fr 0.9fr;">
         <select class="combo-type">${CONFIG.packages.map((p) => `<option value="${p.id}">${p.name}</option>`).join("")}</select>
         <input class="combo-date" type="date" />
+        <input class="combo-time" type="time" title="Event start time" aria-label="Event start time" />
       </div>
     `);
   }
@@ -15418,8 +15419,10 @@ function openNewLeadModal(opts = {}) {
       const events = [...comboRowsEl.querySelectorAll(".combo-row")].map((row) => ({
         eventType: row.querySelector(".combo-type").value,
         date: row.querySelector(".combo-date").value,
+        eventTime: row.querySelector(".combo-time").value,
       }));
       if (events.some((e) => !e.date)) return alert("Every row needs a date.");
+      if (events.some((e) => !e.eventTime)) return alert("Every row needs an event start time.");
       if (alreadyConfirmed) {
         const clashes = events.map((e) => LEADS.find((l) => l.stage === "Confirmed" && l.date === e.date && (l.name || "").trim().toLowerCase() !== name.trim().toLowerCase())).filter(Boolean);
         if (clashes.length && !confirm("⚠️ Double-booking warning:\n\n" + clashes.map((l) => `${l.name} is already Confirmed on ${fmtDate(l.date)}`).join("\n") + "\n\nConfirm this booking anyway?")) return;
@@ -15452,6 +15455,8 @@ function openNewLeadModal(opts = {}) {
 
     const date = root.querySelector("#mDate").value;
     if (!date) return alert("Event date is required.");
+    const eventTime = root.querySelector("#mTime").value;
+    if (!eventTime) return alert("Event start time is required.");
     const created = await api("/api/leads", {
       method: "POST",
       body: JSON.stringify({
@@ -15462,7 +15467,7 @@ function openNewLeadModal(opts = {}) {
         city: root.querySelector("#mCity").value,
         state: root.querySelector("#mState").value || null,
         date,
-        slot: root.querySelector("#mSlot").value || null,
+        eventTime,
         budget: root.querySelector("#mBudget").value ? Number(root.querySelector("#mBudget").value) : null,
         guestRange: root.querySelector("#mGuests").value || null,
         occasion: root.querySelector("#mOccasion").value || null,

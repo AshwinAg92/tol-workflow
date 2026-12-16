@@ -2746,6 +2746,7 @@ app.post("/api/leads/combo", requireAuth, requireSection("leads"), async (req, r
       isPrimary && alreadyConfirmed ? (finalAmount || null) : null,
       occasion || null, guestRange || null, comboGroupId, isPrimary ? 1 : 0, now, isB2b ? 1 : 0, occasionOtherClean,
     ]);
+    if (cleanTime(events[i].eventTime)) await pool.query("UPDATE leads SET event_time = $2 WHERE id = $1", [id, cleanTime(events[i].eventTime)]);
     if (nameParts) await pool.query("UPDATE leads SET first_name = $2, last_name = $3 WHERE id = $1", [id, nameParts.first || null, nameParts.last || null]);
     createdIds.push(id);
   }
