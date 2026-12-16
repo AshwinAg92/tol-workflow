@@ -135,6 +135,9 @@ function wireDateWarn(root, excludeId, comboGroupId) {
   };
   input.addEventListener("input", update);
   input.addEventListener("change", update);
+  // Picking a start time sets the time of day to match.
+  const tIn = root.querySelector("#mTime"), sIn = root.querySelector("#mSlot");
+  if (tIn && sIn) tIn.addEventListener("change", () => { const x = slotFromTime(tIn.value); if (x) sIn.value = x; });
   ["#mSlot", "#mTime", "#mCity"].forEach((q) => { const el = root.querySelector(q); if (el) { el.addEventListener("change", update); el.addEventListener("input", update); } });
   update();
 }
@@ -15684,7 +15687,7 @@ function openEditLeadModal(leadId) {
           </div>
           <div class="row-2">
             <div><label>Time of day</label><select id="mSlot"><option value="">Not set</option>${Object.entries(SLOT_NAMES).map(([k, n]) => `<option value="${k}" ${slotOf(lead) === k ? "selected" : ""}>${SLOT_ICONS[k]} ${n}</option>`).join("")}</select></div>
-            <div></div>
+            <div><label>Event start time</label><input id="mTime" type="time" value="${lead.event_time || ""}" /></div>
           </div>
           ${hasAccountsAccess() && !isComboSecondary(lead) ? `<div class="row-2">
             <div><label>Quoted amount (₹)</label><input id="mQuoteAmount" type="number" value="${lead.quote_amount || ""}" placeholder="e.g. 150000" /></div>
@@ -15744,6 +15747,7 @@ function openEditLeadModal(leadId) {
           state: root.querySelector("#mState").value.trim() || null,
           date: root.querySelector("#mDate").value || lead.date,
           slot: root.querySelector("#mSlot").value || null,
+          eventTime: root.querySelector("#mTime").value || null,
           ...(root.querySelector("#mQuoteAmount") ? { quoteAmount: root.querySelector("#mQuoteAmount").value ? Number(root.querySelector("#mQuoteAmount").value) : null } : {}),
           guestRange: root.querySelector("#mGuests").value || null,
           occasion: root.querySelector("#mOccasion").value || null,
