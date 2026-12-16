@@ -14086,11 +14086,14 @@ async function openTentativeConfirmInfoModal(lead) {
   const root = document.getElementById("modalRoot");
   const firstName = leadFirstName(lead) || "there";
   const tpl = MESSAGE_TEMPLATES.tentative_confirm_info || TEMPLATE_META.tentative_confirm_info.default;
+  // The start time rides along with the date, so the client sees exactly which part of the day is held.
+  const startTime = lead.event_time ? fmtTimeHM(lead.event_time) : "";
   let message = fillTemplate(tpl, {
     firstName,
     clientName: lead.name || "",
     experience: packageName(lead.event_type),
-    date: fmtDate(lead.date),
+    date: fmtDate(lead.date) + (startTime && !tpl.includes("{eventTime}") ? ` at ${startTime}` : ""),
+    eventTime: startTime,
     cityClause: lead.city ? ` in ${lead.city}` : "",
     bankDetails: MESSAGE_TEMPLATES.bank_details || "",
     termsBlock: tentativeTermsBlock(lead),
@@ -14618,7 +14621,13 @@ async function openConfirmationMessageModal(lead) {
     outstanding: finalAmount ? Number(outstanding).toLocaleString("en-IN") : "",
     clientArrangements: clientArrangementsPhrase(lead),
     rateTermsBlock: confirmationTermsBlock(lead),
+    eventTime: lead.event_time ? fmtTimeHM(lead.event_time) : "",
   });
+  // The event start time goes right under the date line, unless the template places {eventTime} itself.
+  if (lead.event_time && !tpl.includes("{eventTime}")) {
+    const timeLine = `⏰ Start time: ${fmtTimeHM(lead.event_time)}`;
+    message = /^(📅 )?Date:.*$/m.test(message) ? message.replace(/^((?:📅 )?Date:.*)$/m, `$1\n${timeLine}`) : message.replace(fmtDate(lead.date), `${fmtDate(lead.date)} at ${fmtTimeHM(lead.event_time)}`);
+  }
   // A custom-saved template from before the PDF existed: add the PDF link just before the sign-off.
   if (pdfLink && !eventLink && !tpl.includes("{pdfLink}")) {
     const pdfLine = `📄 Full booking details, notes & terms (PDF): ${pdfLink}`;
@@ -15801,7 +15810,7 @@ const TEMPLATE_META = {
   confirmed: {
     label: "Confirmed client message",
     description: "Short message sent when you confirm an event — the basics only. The full details (client's notes, fees, inclusions, terms) are in a contract-style PDF linked via {pdfLink}. You can still tweak the message per-send. Location, Set, Duration, Fee, Advance, Outstanding, and what the client needs to arrange are pulled automatically from the lead.",
-    placeholders: ["firstName", "clientName", "experience", "date", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "eventLink", "pdfLink"],
+    placeholders: ["firstName", "clientName", "experience", "date", "eventTime", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "eventLink", "pdfLink"],
     default: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) is now confirmed! 🎉\n\n📅 Date: {date}\n📍 Location: {location}\n🎉 Occasion: {occasion}\n\n" + EVENT_LINK_BLOCK + "\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
     longDefault: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) on {date}{cityClause} is now confirmed!{amountLine}\n\nWe are pleased to confirm our booking for: {clientName}\nLocation: {location}\nDate: {date}\nOccasion: {occasion}{notesLine}\nSet: {pieces} Pieces\nDuration: {duration}\nPerformance Fee: ₹{performanceFee}/-\nAdvance: ₹{advance}/-\nOutstanding: ₹{outstanding}\n\n{rateTermsBlock}\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
   },
@@ -15928,7 +15937,7 @@ const TEMPLATE_META = {
   tentative_confirm_info: {
     label: "Tentative → what happens next",
     description: "Sent from a Tentative lead's \"Send confirm details\" button — tells the client what's needed to lock the date in and what they'll get once confirmed (tech rider, etc.), with your bank/UPI details for the advance.",
-    placeholders: ["firstName", "clientName", "experience", "date", "cityClause", "termsBlock", "bankDetails"],
+    placeholders: ["firstName", "clientName", "experience", "date", "eventTime", "cityClause", "termsBlock", "bankDetails"],
     default: "Hi {firstName}, your {experience} on {date}{cityClause} is currently *tentatively booked* with Together, Out Loud. To make it final and lock in the date, here's what happens next:\n\n{termsBlock}\n\n1. An advance payment secures the date.\n2. Once confirmed, we'll share the tech rider, hospitality rider, and all other event-day details.\n\n{bankDetails}\n\nLet us know once you're ready and we'll get everything moving!\n\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
   },
   thank_you: {
