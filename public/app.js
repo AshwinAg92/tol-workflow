@@ -7311,6 +7311,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   const reimbStatusLabel = { 0: "Pending approval", 1: "Approved" };
   const byTeamId = {};
   assignments.forEach((a) => (byTeamId[a.team_id] = a));
+  const offLineup = (teamId) => !byTeamId[teamId] || byTeamId[teamId].status === "declined";
   // One artist-fee expense per team member per event is the normal case (the
   // Accounts tab creates entries this way too) — first match is used both to
   // prefill and to know whether to PATCH vs POST on save. For a non-admin,
@@ -7618,8 +7619,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 ${rows.map(({ a, i }) => `<div class="tp-ev-row">
                   <span class="today-row-main"><b>${escH(a.name)}</b><span class="muted small">${i.kind === "due" ? `Amount owed${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "bonus" ? `🎁 Bonus${i.notes ? ` — ${escH(i.notes)}` : ""}` : i.kind === "reimbursement" ? `Reimbursement${i.notes ? ` — ${escH(i.notes)}` : ""}${i.billed ? " · 🔁 billed to client" : ""}` : "Fee"}${i.paid ? ` · paid${i.paymentDate ? ` ${fmtDate(i.paymentDate)}` : ""}${i.mode ? ` · ${escH(i.mode)}` : ""}` : i.paidAmount > 0 ? ` · ${inr(i.paidAmount)} paid, ${inr(i.left)} left` : i.due ? " · due" : " · after the event"}</span></span>
                   <b class="mono">${inr(i.amount)}</b>
-                  ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : i.kind === "fee" && !(i.paidAmount > 0) && !byTeamId[a.id] ? `<button class="btn-ghost ev-drop-fee" data-id="${escH(i.id)}" data-name="${escH(a.name)}" style="color:#A6432B;">Remove</button>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
-                </div>${i.kind === "fee" && !i.paid && !byTeamId[a.id] ? `<div class="muted small" style="color:#9A5E12; margin:-4px 0 6px;">⚠ ${escH(a.name.split(" ")[0])} isn't in this event's lineup any more — remove this fee unless you still owe it.</div>` : ""}`).join("")}
+                  ${i.paid ? `<span class="tag" style="color:var(--success);">Paid</span>` : i.kind === "fee" && !(i.paidAmount > 0) && offLineup(a.id) ? `<button class="btn-ghost ev-drop-fee" data-id="${escH(i.id)}" data-name="${escH(a.name)}" style="color:#A6432B;">Remove</button>` : `<button class="btn-ghost ev-pay-artist" data-team-id="${escH(a.id)}">Pay</button>`}
+                </div>${i.kind === "fee" && !i.paid && offLineup(a.id) ? `<div class="muted small" style="color:#9A5E12; margin:-4px 0 6px;">⚠ ${escH(a.name.split(" ")[0])} isn't in this event's lineup any more — remove this fee unless you still owe it.</div>` : ""}`).join("")}
                 ${noFee.map((n) => `<div class="tp-ev-row"><span class="today-row-main"><b>${escH(n.artist)}</b><span class="muted small" style="color:var(--danger);">Fee not set — enter it in the Team tab</span></span></div>`).join("")}
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;"><button class="btn-ghost" id="evBonus" style="padding:7px 12px; font-size:13px;">🎁 Give a bonus</button><button class="btn-ghost" id="evOpenTeamPay" style="padding:7px 12px; font-size:13px;">All artists in Team Manager ›</button></div>
               </div>`;
