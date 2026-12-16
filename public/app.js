@@ -603,6 +603,7 @@ const NAV_GROUPS = {
   ratings: "Admin",
   website: "Admin",
   settings: "Admin",
+  myprofile: "Account",
 };
 // "settings", "website", and "travelcal" are admin/permission-gated directly
 // in renderNav and aren't something a manager can be granted piecemeal, so
@@ -1970,6 +1971,8 @@ function renderNav() {
     const extra = [{ id: "myrevenue", label: "My Revenue" }, { id: "mycash", label: "My Cash" }];
     visibleNav = at >= 0 ? [...visibleNav.slice(0, at + 1), ...extra, ...visibleNav.slice(at + 1)] : [...visibleNav.slice(0, overviewEnd), ...extra, ...visibleNav.slice(overviewEnd)];
   }
+  // Every login tied to a team member gets their own profile: details, travel needs, ID cards, bank and login.
+  if (CURRENT_USER?.teamId) visibleNav = [...visibleNav, { id: "myprofile", label: "👤 My Profile" }];
   if ((currentTab === "team" || currentTab === "musicians") && visibleNav.some((n) => n.id === "teampay")) { currentTab = "teampay"; teamPayView.tab = "team"; }
   if (!visibleNav.some((n) => n.id === currentTab)) currentTab = "dashboard";
 
@@ -17725,6 +17728,7 @@ function renderMain() {
   else if (currentTab === "myevents") renderMyEvents(main);
   else if (currentTab === "myrevenue") renderMyEvents(main, "money");
   else if (currentTab === "mycash") renderMyCash(main);
+  else if (currentTab === "myprofile") { main.innerHTML = `<div style="max-width:720px;" id="myProfileBody"></div>`; drawPerformerSettings(main.querySelector("#myProfileBody")); }
   else if (currentTab === "settings") renderSettings(main);
   else if (currentTab === "travelcal") renderTravelCalendar(main);
   else if (currentTab === "traveldesk") renderTravelDesk(main);
@@ -18035,7 +18039,7 @@ async function drawPerformerSettings(body) {
   const v = (x) => perfEsc(x || "");
   const sel = (id, opts, cur) => `<select id="${id}"><option value="">—</option>${opts.map((o) => `<option ${o === cur ? "selected" : ""}>${o}</option>`).join("")}</select>`;
   body.innerHTML = `
-    <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;"><button class="btn-ghost" id="setBack" style="padding:4px 10px;">‹ Back</button><h3 style="margin:0;">⚙️ Settings</h3></div>
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;"><button class="btn-ghost" id="setBack" style="padding:4px 10px;">‹ Back</button><h3 style="margin:0;">👤 My Profile</h3></div>
     <p class="muted small" style="margin-top:4px;">Keep these up to date — Team TOL uses them for bookings, travel and paying you. Only Team TOL can see them.</p>
 
     <div class="card set-card"><div class="section-label">👤 Your details</div>
@@ -18082,7 +18086,11 @@ async function drawPerformerSettings(body) {
       <p class="muted small" style="margin:6px 0 0;">Forgot your password? Ask Team TOL to set a new one for you.</p>
     </div>`;
   wirePasswordToggles(body);
-  body.querySelector("#setBack").addEventListener("click", () => { performerTab = "home"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); });
+  body.querySelector("#setBack").addEventListener("click", () => {
+    if (document.getElementById("performerBody")) { performerTab = "home"; renderPerformerTabBar(); renderPerformerTabContent(); }
+    else { currentTab = "dashboard"; renderNav(); renderMain(); }
+    window.scrollTo(0, 0);
+  });
   const val = (id) => body.querySelector("#" + id).value;
   const say = (el, text, ok) => { el.textContent = text; el.style.color = ok ? "#1C7A80" : "#A6432B"; };
   body.querySelector("#setSave").addEventListener("click", async (e) => {
@@ -18141,7 +18149,7 @@ async function renderPerformerApp() {
           <div class="brand-name">${perfEsc(CURRENT_USER.name || CURRENT_USER.username)}</div>
           <div class="muted small">Together, Out Loud</div>
         </div>
-        <button class="btn-ghost" id="performerSettings" title="Settings — your details, bank and login" aria-label="Settings" style="margin-left:auto; padding:4px 10px;">⚙️</button>
+        <button class="btn-ghost" id="performerSettings" title="My Profile — your details, ID cards, bank and login" aria-label="My Profile" style="margin-left:auto; padding:4px 10px;">👤 My Profile</button>
         <button class="btn-ghost" id="performerRefresh" title="Refresh" style="padding:4px 10px;">🔄</button>
         <button type="button" class="logout-btn-top" id="performerLogout">⏻ Log out</button>
       </div>
