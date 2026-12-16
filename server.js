@@ -7605,23 +7605,18 @@ app.get("/event/:token", async (req, res) => {
   ].filter(Boolean).join("");
   res.send(shell(`<h1>Your event with Together, Out Loud</h1>
     <div class="m">Hi ${escHtml(first)} — everything about your event in one place. Fill in the few details below and message us any time; we see it straight away.</div>
-    ${(() => { const tabs = [["home", "🏠 Overview"], ["money", "💰 Commercials"], ["details", "📝 Your details"], ...(rider || riderHref || drumsLine || stageIntro ? [["show", "🎤 Show day"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
+    ${(() => { const tabs = [["home", "📝 Your event"], ["money", "💰 Commercials"], ...(rider || riderHref || drumsLine || stageIntro ? [["show", "🎤 About TOL"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
       return `<nav class="tabs" id="tabs">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`; })()}
     <section class="tp" data-tab="home">
-    ${docRows ? `<h2>Your documents</h2><div class="c" style="padding-top:4px;padding-bottom:4px">${docRows}</div>` : ""}
-
     <h2>Event</h2>
     <div class="c">${rows.map(([k, x]) => `<div class="r"><span>${k}</span><span>${escHtml(x)}</span></div>`).join("")}
       <div class="m" style="margin-top:8px">Something not right? Tell us in the 💬 Chat &amp; Documents tab.</div></div>
-    ${(() => { const mine = agreed ? Agreement.rows(lead, null).filter((r) => r.arranges === "Client") : [];
-      return mine.length ? `<h2 id="whoarranges">What you arrange</h2><div class="c">${mine.map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b>${tag(r)[0].startsWith("✓") || / of /.test(tag(r)[0]) ? `<span style="white-space:nowrap;color:${tag(r)[1]}"><b>${escHtml(tag(r)[0])}</b></span>` : ""}</div><div class="m">${said(r)}</div></div>`).join("")}</div>` : ""; })()}
-    <button type="button" class="next" data-go="details">Next: add your venue, timings and contacts ›</button>
     </section>
     <section class="tp" data-tab="money"><div id="moneyBody">${moneyPin(lead) ? `<h2>Commercials</h2><form class="c" id="pinForm" onsubmit="return false">
       <div>🔒 For your privacy, please enter the <b>last 4 digits of your phone number</b> to see the amounts.</div>
       <div class="two" style="margin-top:10px"><div><input class="f" id="pinIn" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="• • • •" style="letter-spacing:.4em;text-align:center;font-size:20px"></div><div><button class="btn" id="pinGo" type="submit" style="width:100%">Show</button></div></div>
       <div class="m" id="pinMsg" style="margin-top:8px"></div></form>` : await eventMoneyHtml(s, lead, comboIds)}</div></section>
-    <section class="tp" data-tab="details">
+    <section class="tp" data-tab="home">
     <h2>Venue &amp; timing</h2>
     <form class="c" id="cpForm" onsubmit="return false">
       <label for="cpVenue">Venue name &amp; full address <span class="m">(a Google Maps link is fine too)</span></label>
@@ -7648,6 +7643,11 @@ app.get("/event/:token", async (req, res) => {
       <div style="margin-top:12px"><button class="btn" id="cpSave" type="button">Save details</button> <span class="m" id="cpMsg"></span></div>
     </form>
     </section>
+    <section class="tp" data-tab="home">
+    ${(() => { const mine = agreed ? Agreement.rows(lead, null).filter((r) => r.arranges === "Client") : [];
+      return mine.length ? `<h2 id="whoarranges">What you arrange</h2><div class="c">${mine.map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b>${tag(r)[0].startsWith("✓") || / of /.test(tag(r)[0]) ? `<span style="white-space:nowrap;color:${tag(r)[1]}"><b>${escHtml(tag(r)[0])}</b></span>` : ""}</div><div class="m">${said(r)}</div></div>`).join("")}</div>` : ""; })()}
+    ${docRows ? `<h2>Your documents</h2><div class="c" style="padding-top:4px;padding-bottom:4px">${docRows}</div>` : ""}
+    </section>
     <section class="tp" data-tab="show">
     ${rider || riderHref || drumsLine ? `<h2>${rider || riderHref ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderHref ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="${riderHref}" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderHref ? 14 : 0}px">${riderHref ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
     ${stageIntro ? `<h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
@@ -7663,7 +7663,7 @@ app.get("/event/:token", async (req, res) => {
 </section>
 <script>
 (function(){
-  // Tabs: one panel at a time; the tab is kept in the address (#details…) so a reload or a shared link opens it.
+  // Tabs: one panel at a time; the tab is kept in the address (#money…) so a reload or a shared link opens it.
   var tabs=document.querySelectorAll("#tabs button"), panels=document.querySelectorAll(".tp");
   function show(k, scroll){ var ok=false; tabs.forEach(function(b){ var on=b.getAttribute("data-tab")===k; b.classList.toggle("on",on); if(on) ok=true; }); if(!ok) k="home";
     tabs.forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-tab")===k); }); panels.forEach(function(p){ p.classList.toggle("on", p.getAttribute("data-tab")===k); });
