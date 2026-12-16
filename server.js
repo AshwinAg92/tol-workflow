@@ -4552,10 +4552,25 @@ app.post("/api/my/unavailable", requireAuth, async (req, res) => {
     const who = (await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0];
     await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'coordination',$3)", [uuid(), `${who ? who.name : "An artist"} marked ${conflicts.join(", ")} as unavailable but is already assigned on that date.`, new Date().toISOString()]).catch(() => {});
   }
+  // Admins always hear about it: a CRM alert (pop-up + Dashboard) and a phone push.
+  try {
+    const who = ((await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0] || {}).name || "An artist";
+    const when = days.length === 1 ? fmtWall(days[0]) : `${fmtWall(days[0])} – ${fmtWall(days[days.length - 1])} (${days.length} days)`;
+    const clash = conflicts.length ? ` ⚠️ Already assigned on ${conflicts.map((d) => fmtWall(String(d).slice(0, 10))).join(", ")}.` : "";
+    const msg = `🚫 ${who} is unavailable on ${when}${cleanNote ? ` — “${cleanNote}”` : ""}.${clash}`;
+    await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)", [uuid(), escHtml(msg), new Date().toISOString()]);
+    sendPushToAll(`🚫 ${who} marked unavailable`, `${when}${cleanNote ? " — " + cleanNote : ""}${conflicts.length ? " · already assigned!" : ""}`, "/login", { adminOnly: true }).catch(() => {});
+  } catch (e) { console.error("unavailable alert:", e.message); }
   res.status(201).json({ added: days.length, conflicts });
 });
 app.delete("/api/my/unavailable/:id", requireAuth, async (req, res) => {
-  await pool.query("DELETE FROM artist_unavailable WHERE id = $1 AND team_id = $2", [req.params.id, req.user.team_id || ""]);
+  const gone = (await pool.query("DELETE FROM artist_unavailable WHERE id = $1 AND team_id = $2 RETURNING date", [req.params.id, req.user.team_id || ""])).rows[0];
+  if (gone) {
+    try {
+      const who = ((await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0] || {}).name || "An artist";
+      await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)", [uuid(), escHtml(`✅ ${who} is available again on ${fmtWall(String(gone.date).slice(0, 10))}.`), new Date().toISOString()]);
+    } catch (e) { console.error("available alert:", e.message); }
+  }
   res.status(204).end();
 });
 

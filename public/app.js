@@ -19462,7 +19462,7 @@ window.openEventFromPanel = async (leadId, tab) => {
 
 // ---- Client activity alerts: toast + browser-tab badge anywhere in the CRM, dashboard refresh when it is open ----
 function startClientAlerts() {
-  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration/.test(n.message || "");
+  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration|^🚫 /.test(n.message || "");
   const seen = new Set();
   let primed = false, unseen = 0;
   const baseTitle = document.title;
