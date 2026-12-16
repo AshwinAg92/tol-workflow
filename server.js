@@ -1647,7 +1647,8 @@ app.post("/api/leads", async (req, res) => {
     venue, occasion, guestRange, details, howHeard, whatsappOptin, altDate, whatsappNumber, pcs,
     isEventManager, managerCompany, managerCity, managerInstagram, occasionOther, howHeardOther,
   } = req.body;
-  const slot = cleanSlot(req.body.slot);
+  const eventTimeIn = cleanTime(req.body.eventTime);
+  const slot = cleanSlot(req.body.slot) || slotFromTime(eventTimeIn);
   const nameParts = splitNameBody(req.body);
   if (nameParts) name = nameParts.full;
   // "Other" always comes with a free-text detail.
@@ -1707,7 +1708,7 @@ app.post("/api/leads", async (req, res) => {
     details || null, howHeardClean, whatsappOptin ? 1 : 0, altDate || null, whatsappNumber || null, pcs || null, isEventManager ? 1 : 0, occasionOtherClean,
   ]);
   if (nameParts) await pool.query("UPDATE leads SET first_name = $2, last_name = $3 WHERE id = $1", [id, nameParts.first || null, nameParts.last || null]);
-  if (slot) await pool.query("UPDATE leads SET slot = $2 WHERE id = $1", [id, slot]);
+  if (slot || eventTimeIn) await pool.query("UPDATE leads SET slot = $2, event_time = COALESCE($3, event_time) WHERE id = $1", [id, cleanSlot(req.body.slot), eventTimeIn]);
   if (pherasDate) {
     // Two dates of one booking: this one is the Bhajan Jamming, a copy holds the Musical Pheras. The earlier date is the main one.
     const pid = uuid(), group = uuid();

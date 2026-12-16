@@ -195,15 +195,10 @@
           </div>
         </div>
 
-        <div class="q" id="slotRow" style="display:none;">
-          <label class="qlabel">What time of day is your event?</label>
-          <select id="slot">
-            <option value="">Choose…</option>
-            <option value="morning">Morning</option>
-            <option value="afternoon">Afternoon</option>
-            <option value="evening">Evening</option>
-          </select>
-          <div class="opt" style="margin-top:6px;">We already have an event on this day. If yours is at a different time of day in the same city, we may still be able to do it — we'll confirm with you.</div>
+        <div class="q">
+          <label class="qlabel">Event start time</label>
+          <input id="eventTime" type="time" required />
+          <div class="opt" id="slotRow" style="display:none; margin-top:6px;">We already have an event on this day. If yours is at a different time of day in the same city, we may still be able to do it — we'll confirm with you.</div>
         </div>
 
         <div class="q" id="pherasDateRow" style="display:none;">
@@ -292,16 +287,18 @@
     let altDateProvidedAndFree = false;
     let needSlot = false;
     const submitBtn = document.getElementById("submitBtn");
-    const slotSelect = document.getElementById("slot");
+    const timeInput = document.getElementById("eventTime");
+    // Morning before 12, afternoon 12–5, evening after 5 — the same slots the CRM uses.
+    const slotSelect = { get value() { const m = /^(\d{1,2}):/.exec(timeInput.value || ""); if (!m) return ""; const h = Number(m[1]); return h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"; } };
     const availUrl = (d) => `/api/availability?date=${encodeURIComponent(d)}&city=${encodeURIComponent(document.getElementById("city").value || "")}&slot=${encodeURIComponent(slotSelect.value || "")}`;
     function updateSubmitState() {
       const blocked = primaryDateBooked && !altDateProvidedAndFree;
       const slotMissing = !blocked && needSlot && !slotSelect.value;
       submitBtn.disabled = blocked || slotMissing;
-      submitBtn.textContent = blocked ? "Please choose an available date" : slotMissing ? "Please choose the time of day" : "Send enquiry";
+      submitBtn.textContent = blocked ? "Please choose an available date" : slotMissing ? "Please enter the event start time" : "Send enquiry";
     }
     const recheckDate = () => document.getElementById("date").dispatchEvent(new Event("change"));
-    slotSelect.addEventListener("change", () => { recheckDate(); if (document.getElementById("altDate").value) document.getElementById("altDate").dispatchEvent(new Event("change")); });
+    timeInput.addEventListener("change", () => { recheckDate(); if (document.getElementById("altDate").value) document.getElementById("altDate").dispatchEvent(new Event("change")); });
     document.getElementById("city").addEventListener("change", () => { if (document.getElementById("date").value) recheckDate(); });
     document.getElementById("date").addEventListener("change", async (e) => {
       const dateWarning = document.getElementById("dateWarning");
@@ -330,7 +327,7 @@
         const data = await res.json();
         // A day with one event may still have room at another time of day, in the same city.
         needSlot = !data.booked && !!data.partial;
-        slotRow.style.display = needSlot || (data.booked && slotSelect.value) ? "block" : "none";
+        slotRow.style.display = needSlot ? "block" : "none";
         dateWarning.style.display = data.booked ? "block" : "none";
         altDateRow.style.display = data.booked ? "block" : "none";
         primaryDateBooked = !!data.booked;
@@ -491,7 +488,7 @@
         whatsappOptin: true,
         whatsappNumber: whatsappSame ? fullPhone : waFullPhone,
         altDate: document.getElementById("altDate").value || null,
-        slot: slotSelect.value || null,
+        eventTime: timeInput.value || null,
         pherasDate: experienceSelect.value === "jam_pheras_both" ? (document.getElementById("pherasDate").value || null) : null,
         isEventManager,
         managerCompany: isEventManager ? document.getElementById("managerCompany").value : null,
