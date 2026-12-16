@@ -320,6 +320,7 @@
   .event-card .date-badge .day{font-size:18px; display:block;}
   .event-card .pkg{font-family:'Space Grotesk'; font-weight:700; font-size:13px; color:var(--ink); line-height:1.25;}
   .event-card .loc{color:var(--muted); font-size:12px;}
+  .event-card .loc.slot{margin-top:-4px; font-size:11px; letter-spacing:.02em;}
 
   /* dynamic CMS-driven sections */
   .dyn-section{padding:70px 0;}
@@ -1370,7 +1371,8 @@
         <div class="event-card">
           <div class="date-badge"><span class="day">${day}</span>${mon}</div>
           <div class="pkg">${ev.packageName}</div>
-          <div class="loc">${[ev.city || '', ev.slot ? ev.slot.charAt(0).toUpperCase() + ev.slot.slice(1) : ''].filter(Boolean).join(' · ')}</div>
+          <div class="loc">${ev.city || ''}</div>
+          ${ev.slot ? `<div class="loc slot">${ev.slot.charAt(0).toUpperCase() + ev.slot.slice(1)}</div>` : ''}
         </div>
       `;
     }).join('');
