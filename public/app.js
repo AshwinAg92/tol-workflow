@@ -1127,103 +1127,16 @@ async function sharePdfOrDownload(doc, filename, { text, digitsOnly } = {}) {
 
 // A warm, branded card (instead of a payment QR) sent with the confirmation /
 // tentative messages. Drawn on a canvas so it can carry the client's first name,
-// the event, date and city — 1080x1350, sized for a WhatsApp image.
-async function makeEventCard(lead, kind) {
-  const W = 1080, H = 1350;
-  const c = document.createElement("canvas");
-  c.width = W; c.height = H;
-  const g = c.getContext("2d");
-  const first = leadFirstName(lead) || "there";
-  const experience = packageName(lead.event_type);
-  const exp = experience.toLowerCase();
-  const dateLong = lead.date ? new Date(lead.date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
-  const SERIF = "Georgia, 'Times New Roman', serif";
-  const SANS = "'Helvetica Neue', Helvetica, Arial, sans-serif";
-  const confirmed = kind !== "tentative";
-
-  // Background + soft glow + frame
-  const bg = g.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#FEF6ED"); bg.addColorStop(1, "#F6E0C2");
-  g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  const glow = g.createRadialGradient(W - 120, 140, 10, W - 120, 140, 460);
-  glow.addColorStop(0, "rgba(240,164,56,0.38)"); glow.addColorStop(1, "rgba(240,164,56,0)");
-  g.fillStyle = glow; g.fillRect(0, 0, W, H);
-  g.strokeStyle = "#C1602B"; g.lineWidth = 3; g.strokeRect(44, 44, W - 88, H - 88);
-  g.strokeStyle = "rgba(193,96,43,0.35)"; g.lineWidth = 1.5; g.strokeRect(58, 58, W - 116, H - 116);
-
-  const center = (txt, y, font, color, spacing) => {
-    g.font = font; g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "alphabetic";
-    if (spacing && "letterSpacing" in g) g.letterSpacing = spacing + "px";
-    g.fillText(txt, W / 2, y);
-    if ("letterSpacing" in g) g.letterSpacing = "0px";
-  };
-  const wrap = (txt, maxW, font) => {
-    g.font = font;
-    const words = txt.split(" "); const lines = []; let line = "";
-    words.forEach((w) => { const t = line ? line + " " + w : w; if (g.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; });
-    if (line) lines.push(line);
-    return lines;
-  };
-
-  // Logo + brand
-  try {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = "/logo.png?v=3"; });
-    const lh = 150, lw = (img.width / img.height) * lh;
-    g.drawImage(img, W / 2 - lw / 2, 105, lw, lh);
-  } catch { /* card still looks fine without the logo */ }
-  center("TOGETHER, OUT LOUD", 312, `700 28px ${SANS}`, "#2B2420", 7);
-
-  // Status pill text
-  center(confirmed ? "YOUR EVENT IS CONFIRMED" : "YOUR DATE IS TENTATIVELY BOOKED", 408, `700 24px ${SANS}`, "#C1602B", 5);
-
-  // Headline with the first name
-  const headline = confirmed ? [`It's official,`, `${first}!`] : [`We're holding`, `your date, ${first}!`];
-  let y = 505;
-  headline.forEach((ln) => {
-    let size = 96;
-    g.font = `700 ${size}px ${SERIF}`;
-    while (g.measureText(ln).width > W - 200 && size > 52) { size -= 4; g.font = `700 ${size}px ${SERIF}`; }
-    center(ln, y, `700 ${size}px ${SERIF}`, "#2B2420");
-    y += 104;
-  });
-
-  // Ornament
-  y += 6;
-  g.strokeStyle = "#F0A438"; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(W / 2 - 150, y); g.lineTo(W / 2 - 22, y); g.moveTo(W / 2 + 22, y); g.lineTo(W / 2 + 150, y); g.stroke();
-  g.fillStyle = "#F0A438"; g.beginPath(); g.arc(W / 2, y, 7, 0, Math.PI * 2); g.fill();
-  y += 78;
-
-  // Event details
-  let expSize = 62; g.font = `700 ${expSize}px ${SERIF}`;
-  while (g.measureText(experience).width > W - 200 && expSize > 38) { expSize -= 4; g.font = `700 ${expSize}px ${SERIF}`; }
-  center(experience, y, `700 ${expSize}px ${SERIF}`, "#C1602B");
-  y += 66;
-  if (dateLong) { center(dateLong, y, `600 42px ${SANS}`, "#2B2420"); y += 56; }
-  if (lead.city) { center(lead.city, y, `500 34px ${SANS}`, "#8A6A54"); y += 44; }
-
-  // Warm line
-  y += 40;
-  let line;
-  if (!confirmed) line = "We're keeping this date aside just for you. Confirm with your advance and it's yours \u2014 we can't wait!";
-  else if (/pheras/.test(exp)) line = "Your pheras, set to live devotional music \u2014 a moment we are truly honoured to be part of.";
-  else if (/bolly|fusion/.test(exp)) line = "A night of Bollywood and bhajans, sung together \u2014 get ready to sing, sway and celebrate.";
-  else if (/club/.test(exp)) line = "A night of devotion with a beat — we can't wait to bring the whole room together.";
-  else line = "An evening where everyone sings along — we can't wait to create something unforgettable with you and your guests.";
-  wrap(line, W - 240, `italic 400 36px ${SERIF}`).forEach((ln) => { center(ln, y, `italic 400 36px ${SERIF}`, "#4A3A30"); y += 50; });
-
-  // Sign-off
-  center("With love,", H - 190, `italic 400 32px ${SERIF}`, "#8A6A54");
-  center("Team Together, Out Loud", H - 142, `700 36px ${SERIF}`, "#2B2420");
-  center("togetheroutloud.in", H - 100, `500 24px ${SANS}`, "#C1602B", 2);
-
-  return new Promise((res) => c.toBlob((b) => res(b), "image/png"));
-}
+// the event, date and city. Landscape (1200x675, drawn at 2x) like every other card.
+async function makeEventCard(lead, kind) { return makeEventCardWide(lead, kind, { full: true, scale: 2 }); }
 // Landscape version (1200x630) used as the link-preview image in WhatsApp.
-async function makeEventCardWide(lead, kind) {
-  const W = 1200, H = 630;
-  const c = document.createElement("canvas"); c.width = W; c.height = H;
-  const g = c.getContext("2d");
+// full = the card people see and download (adds the warm line); scale = sharper image.
+async function makeEventCardWide(lead, kind, opts = {}) {
+  const full = !!opts.full, S = opts.scale || 1;
+  const W = 1200, H = full ? 675 : 630;
+  const c = document.createElement("canvas"); c.width = W * S; c.height = H * S;
+  const g = c.getContext("2d"); g.scale(S, S);
+  const exp = packageName(lead.event_type).toLowerCase();
   const first = leadFirstName(lead) || "there";
   const experience = packageName(lead.event_type);
   const dateLong = lead.date ? new Date(lead.date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
@@ -1260,7 +1173,18 @@ async function makeEventCardWide(lead, kind) {
   while (g.measureText(experience).width > W - 160 && es > 30) { es -= 3; g.font = `700 ${es}px ${SERIF}`; }
   center(experience, 424, `700 ${es}px ${SERIF}`, "#C1602B");
   center([dateLong, lead.city].filter(Boolean).join("  ·  "), 478, `600 32px ${SANS}`, "#2B2420");
-  center("With love, Team Together, Out Loud", 560, `italic 400 28px ${SERIF}`, "#8A6A54");
+  if (full) {
+    let line;
+    if (!confirmed) line = "We're keeping this date aside just for you. Confirm with your advance and it's yours \u2014 we can't wait!";
+    else if (/pheras/.test(exp)) line = "Your pheras, set to live devotional music \u2014 a moment we are truly honoured to be part of.";
+    else if (/bolly|fusion/.test(exp)) line = "Bollywood and bhajans, sung together \u2014 get ready to sing, sway and celebrate.";
+    else line = "Everyone sings along \u2014 we can't wait to create something unforgettable with you and your guests.";
+    let ls = 25; g.font = `italic 400 ${ls}px ${SERIF}`;
+    while (g.measureText(line).width > W - 160 && ls > 18) { ls -= 1; g.font = `italic 400 ${ls}px ${SERIF}`; }
+    center(line, 528, `italic 400 ${ls}px ${SERIF}`, "#4A3A30");
+    center("With love, Team Together, Out Loud", 584, `italic 400 26px ${SERIF}`, "#8A6A54");
+    center("togetheroutloud.in", 616, `500 17px ${SANS}`, "#C1602B", 2);
+  } else center("With love, Team Together, Out Loud", 560, `italic 400 28px ${SERIF}`, "#8A6A54");
   return new Promise((res) => c.toBlob((b) => res(b), "image/png"));
 }
 // Uploads the portrait + landscape card and returns the public link whose
@@ -1309,10 +1233,10 @@ function cardRoundRect(g, x, y, w, h, r) {
   g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
 }
-async function makeQuoteCard(lead, f, wide) {
+async function makeQuoteCard(lead, f, wide, scale = 1) {
   const W = wide ? 1200 : 1080, H = wide ? 630 : 1350;
-  const c = document.createElement("canvas"); c.width = W; c.height = H;
-  const g = c.getContext("2d");
+  const c = document.createElement("canvas"); c.width = W * scale; c.height = H * scale;
+  const g = c.getContext("2d"); g.scale(scale, scale);
   const first = leadFirstName(lead) || "there";
   const experience = f.format || packageName(lead.event_type);
   const { rows, amount, b2b } = quoteCardFields(f);
@@ -1404,7 +1328,7 @@ async function makeQuoteCard(lead, f, wide) {
   return new Promise((res) => c.toBlob((b) => res(b), "image/png"));
 }
 async function publishQuoteCard(lead, f) {
-  const [portrait, wide] = await Promise.all([makeQuoteCard(lead, f, false), makeQuoteCard(lead, f, true)]);
+  const [portrait, wide] = await Promise.all([makeQuoteCard(lead, f, true, 2), makeQuoteCard(lead, f, true)]);
   const first = leadFirstName(lead) || "";
   const { amount } = quoteCardFields(f);
   const fd = new FormData();
@@ -4034,12 +3958,12 @@ async function renderQuotation(main) {
     const btn = main.querySelector("#quoteCardBtn");
     btn.disabled = true; btn.textContent = "Preparing card…";
     try {
-      const blob = await makeQuoteCard(lead, quoteFormFields(), false);
+      const blob = await makeQuoteCard(lead, quoteFormFields(), true, 2);
       const url = URL.createObjectURL(blob);
       const root = document.getElementById("modalRoot");
       root.innerHTML = `
         <div class="modal-overlay" id="overlay">
-          <div class="modal-card" style="width:460px; max-width:96vw;">
+          <div class="modal-card" style="width:640px; max-width:96vw;">
             <div class="modal-head"><h3>Quote card</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
             <div class="modal-body">
               <img id="qcImg" src="${url}" alt="Quote card" style="width:100%; border-radius:8px; border:1px solid #E5DFD1;">
@@ -14473,7 +14397,7 @@ async function openTentativeConfirmInfoModal(lead) {
           <textarea id="tiMessage" rows="9" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${message}</textarea>
           <div style="margin-top:12px;">
             <div class="muted small" style="margin-bottom:6px;">Shown in WhatsApp as a card preview above your message:</div>
-            <img id="cardPreview" alt="" style="width:100%; max-width:300px; border-radius:10px; border:1px solid #EAD9BE; display:none;" />
+            <img id="cardPreview" alt="" style="width:100%; max-width:520px; border-radius:10px; border:1px solid #EAD9BE; display:none;" />
             <div id="cardLoading" class="muted small">Preparing card…</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
               <button class="btn-ghost" id="cardDlBtn" style="font-size:12px; padding:4px 10px;">⬇ Download card</button>
@@ -15032,7 +14956,7 @@ async function openConfirmationMessageModal(lead) {
           <div class="muted small" id="cePdfState" role="status">⏳ Preparing the agreement PDF… you can read and edit meanwhile.</div>
           <div style="margin-top:12px;">
             <div class="muted small" style="margin-bottom:6px;">Shown in WhatsApp as a card preview above your message:</div>
-            <img id="cardPreview" alt="" style="width:100%; max-width:300px; border-radius:10px; border:1px solid #EAD9BE; display:none;" />
+            <img id="cardPreview" alt="" style="width:100%; max-width:520px; border-radius:10px; border:1px solid #EAD9BE; display:none;" />
             <div id="cardLoading" class="muted small">Preparing card…</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
               <button class="btn-ghost" id="cardDlBtn" style="font-size:12px; padding:4px 10px;">⬇ Download card</button>
