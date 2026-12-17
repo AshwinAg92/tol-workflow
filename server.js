@@ -9948,10 +9948,12 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
   const regTeam = regTeamOf(b.team ?? d.team), social = regTeam === "social";
   const details = { legalName: d.name, dob: d.dob, gender: d.gender, emergencyName: d.emName, emergencyPhone: d.emPhone, instagram: d.instagram, feeExpectation: d.fee, notes: d.notes, ...(regTeam !== "artist" && d.portfolio ? { portfolio: d.portfolio } : {}), ...(social ? { salaryExpectation: d.fee } : {}) };
   const notes = [d.fee ? `${social ? "Salary expectation" : "Fee expectation"}: ${d.fee}` : "", d.instagram ? `Instagram: ${d.instagram}` : "", regTeam !== "artist" && d.portfolio ? `Portfolio: ${d.portfolio}` : "", d.notes || ""].filter(Boolean).join(" \u00b7 ");
-  await pool.query(`INSERT INTO team (id, name, role, phone, email, specialty, base_city, reg_details, kind, instruments, notes)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$11,$9,$10)`,
+  const feeOk = !social && canSeeMoney(req.user);
+  const lf = feeOk ? cleanFee(b.localFee) : null, of = feeOk ? cleanFee(b.outstationFee) : null;
+  await pool.query(`INSERT INTO team (id, name, role, phone, email, specialty, base_city, reg_details, kind, instruments, notes, local_fee, outstation_fee)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$11,$9,$10,$12,$13)`,
     [teamId, name, instruments || (social ? "Employee" : regTeam === "support" ? "Support team" : "Musician"), (b.phone ?? d.phone) || null, d.email || null, instruments || null,
-     canon((b.baseCity ?? d.city) || "", knownCities) || null, JSON.stringify(details), instruments || null, notes || null, social ? "social" : regTeam === "support" ? "support" : "freelance"]);
+     canon((b.baseCity ?? d.city) || "", knownCities) || null, JSON.stringify(details), instruments || null, notes || null, social ? "social" : regTeam === "support" ? "support" : "freelance", lf ?? null, of ?? null]);
   const drop = new Set(Array.isArray(b.dropFiles) ? b.dropFiles.map(String) : []);
   const files = (await pool.query("SELECT * FROM member_registration_files WHERE registration_id = $1", [reg.id])).rows.filter((f) => !drop.has(f.id));
   for (const f of files) {

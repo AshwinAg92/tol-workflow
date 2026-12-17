@@ -5180,9 +5180,9 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
     ${pendingRegs.length ? `
       <div class="card" style="margin-bottom:20px; border-color:#B5541C;">
         <div class="section-label" style="color:#B5541C;">New registrations (${pendingRegs.length})</div>
-        <p class="muted small" style="margin-top:-4px;">Submitted through your registration links or the website. Review the details and ID, then approve to add them to the team (artists as Freelance, social media as Social media team).</p>
+        <p class="muted small" style="margin-top:-4px;">Submitted through your registration link or the website. Open Review to check the details and ID, pick or change their category (Artist, Support team or Employee), set the agreed pay, then approve.</p>
         ${pendingRegs.map((r) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-top:1px solid #EFE6D6;">
-          <div><b>${(r.data.name || "").replace(/</g, "&lt;")}</b>${r.data.team === "social" ? " " + SOCIAL_BADGE : r.data.team === "support" ? " " + SUPPORT_BADGE : ""} <span class="muted small">· ${(r.data.role || "").replace(/</g, "&lt;")} · ${(r.data.city || "").replace(/</g, "&lt;")}${r.duplicateOf ? ` · ⚠ phone matches ${r.duplicateOf.name.replace(/</g, "&lt;")}` : ""}</span></div>
+          <div><b>${(r.data.name || "").replace(/</g, "&lt;")}</b>${r.data.team === "social" ? " " + SOCIAL_BADGE : r.data.team === "support" ? " " + SUPPORT_BADGE : ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px; font-weight:600;">Artist</span>`} <span class="muted small">· ${(r.data.role || "").replace(/</g, "&lt;")} · ${(r.data.city || "").replace(/</g, "&lt;")}${r.duplicateOf ? ` · ⚠ phone matches ${r.duplicateOf.name.replace(/</g, "&lt;")}` : ""}</span></div>
           <button class="btn-primary reg-review-btn" data-reg-id="${r.id}" style="font-size:12.5px; padding:5px 12px;">Review</button></div>`).join("")}
       </div>` : ""}
     ${isAdmin && LEADS.some((l) => l.is_seed) ? `
@@ -8668,13 +8668,25 @@ function openRegistrationReviewModal(reg, onDone) {
         ${reg.duplicateOf ? `<p class="small" style="background:#FFF4E5; color:#8A5A1F; padding:8px 10px; border-radius:6px;">⚠ This phone number already belongs to <b>${esc(reg.duplicateOf.name)}</b> in your team. Reject this if it's the same person.</p>` : ""}
         <label>Joining as</label><select id="rvTeam"><option value="artist" ${!["support", "social"].includes(d.team) ? "selected" : ""}>🎵 Artist (paid per event)</option><option value="support" ${d.team === "support" ? "selected" : ""}>🛠 Support team (paid per event)</option><option value="social" ${d.team === "social" ? "selected" : ""}>💼 Employee (salary and/or per event)</option></select>
         <label>Name</label><input id="rvName" value="${esc(d.name)}" />
-        <div class="row-2"><div><label>Role</label><input id="rvRole" value="${esc(d.role)}" /></div><div><label>Base city</label><input id="rvCity" value="${esc(d.city)}" /></div></div>
+        <div id="rvRoleBox"></div>
+        <label>Base city</label><input id="rvCity" value="${esc(d.city)}" />
         <label>Phone</label><input id="rvPhone" value="${esc(d.phone)}" />
-        <div style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;"><label style="margin-top:0; font-weight:600;">💰 ${d.team === "social" ? "Salary expectation (per month)" : d.team === "support" ? "Fee expectation (per event)" : "Fee expectation (per performance)"}</label><input id="rv_fee" value="${esc(d.fee)}" placeholder="Not stated — agree it when you first book them" /></div>
+        <div style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;"><label id="rvFeeLbl" style="margin-top:0; font-weight:600;"></label><input id="rv_fee" value="${esc(d.fee)}" placeholder="Not stated" />
+          ${hasAccountsAccess() ? `<div id="rvPayFee"><div class="row-2"><div><label>Agreed fee per event, local (₹)</label><input id="rvLocalFee" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div><div><label>Agreed fee per event, outstation (₹)</label><input id="rvOutFee" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div></div></div>
+          <div id="rvPaySal" hidden>
+            <div class="sal-models" style="margin-top:8px;">
+              <label class="sal-model"><input type="radio" name="rvSalModel" value="fixed" checked /><span><b>Monthly salary</b><span class="muted small">A fixed amount every month</span></span></label>
+              <label class="sal-model"><input type="radio" name="rvSalModel" value="fixed_event" /><span><b>Monthly + per event</b><span class="muted small">Plus an amount per event</span></span></label>
+              <label class="sal-model"><input type="radio" name="rvSalModel" value="per_event" /><span><b>Per event only</b><span class="muted small">No monthly salary</span></span></label>
+            </div>
+            <div class="row-2"><div id="rvSalMonthlyBox"><label>Monthly salary (₹)</label><input id="rvSalMonthly" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div><div id="rvSalPerEventBox" style="visibility:hidden;"><label>Per event (₹)</label><input id="rvSalPerEvent" type="number" min="0" inputmode="numeric" /></div></div>
+            <label>Joining date</label><input id="rvSalFrom" type="date" value="${todayYmd()}" />
+          </div>
+          <p class="muted small" style="margin:4px 0 0;">Leave the agreed amounts blank to set them later in their Profile.</p>` : ""}</div>
         <div class="row-2"><div><label>Email</label><input id="rv_email" type="email" value="${esc(d.email)}" /></div><div><label>Date of birth</label><input id="rv_dob" type="date" value="${esc(d.dob)}" /></div></div>
         <div class="row-2"><div><label>Gender</label><select id="rv_gender">${["", "Male", "Female", "Other"].map((g) => `<option value="${g}"${(d.gender || "") === g ? " selected" : ""}>${g || "—"}</option>`).join("")}</select></div><div><label>Instagram</label><input id="rv_instagram" value="${esc(d.instagram)}" /></div></div>
         <div class="row-2"><div><label>Emergency contact name</label><input id="rv_emName" value="${esc(d.emName)}" /></div><div><label>Emergency contact phone</label><input id="rv_emPhone" value="${esc(d.emPhone)}" /></div></div>
-        ${d.team === "social" || d.team === "support" || d.portfolio ? `<label>Portfolio</label><input id="rv_portfolio" value="${esc(d.portfolio)}" />` : ""}
+        <div id="rvPfBox"><label>Portfolio</label><input id="rv_portfolio" value="${esc(d.portfolio)}" /></div>
         <label>Notes</label><textarea id="rv_notes" rows="2">${esc(d.notes)}</textarea>
         <div style="margin-top:14px; font-weight:700;">Documents</div>
         ${reg.files.map((f) => `<div class="rv-doc" data-fid="${esc(f.id)}" style="font-size:13px; margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">📎 <span>${esc(f.label)} — <a href="${f.url}" target="_blank" rel="noopener">${esc(f.original_name)}</a></span><button type="button" class="link small" data-rv-drop="${esc(f.id)}" style="color:#A6432B;">Don't keep</button></div>`).join("")}
@@ -8686,6 +8698,27 @@ function openRegistrationReviewModal(reg, onDone) {
   const close = () => (root.innerHTML = "");
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  // The category decides the role list, the pay fields and the labels.
+  const rvT = () => root.querySelector("#rvTeam").value;
+  let roleNow = d.role || "";
+  const drawCategory = () => {
+    const t = rvT();
+    if (root.querySelector("#rvRoleBox").dataset.t) roleNow = readInstrumentPicker(root, "rvRoles");
+    const opts = t === "support" ? { base: supportTypeList(), placeholder: "Select support types\u2026" } : t === "social" ? { base: [...EMPLOYEE_ROLES, ...SOCIAL_ROLES], placeholder: "Select roles\u2026" } : {};
+    root.querySelector("#rvRoleBox").innerHTML = `<label>${t === "support" ? "Support type (tick all that apply)" : t === "social" ? "Role (tick all that apply)" : "Instruments (tick all that apply)"}</label>${instrumentPickerHtml("rvRoles", roleNow, opts)}`;
+    root.querySelector("#rvRoleBox").dataset.t = t;
+    wireInstrumentPicker(root, "rvRoles");
+    root.querySelector("#rvFeeLbl").textContent = "💰 " + (t === "social" ? "Their salary expectation (per month)" : t === "support" ? "Their fee expectation (per event)" : "Their fee expectation (per performance)");
+    if (root.querySelector("#rvPayFee")) { root.querySelector("#rvPayFee").hidden = t === "social"; root.querySelector("#rvPaySal").hidden = t !== "social"; }
+    root.querySelector("#rvPfBox").hidden = t === "artist" && !d.portfolio;
+  };
+  root.querySelector("#rvTeam").addEventListener("change", drawCategory);
+  root.querySelectorAll('input[name="rvSalModel"]').forEach((r) => r.addEventListener("change", () => {
+    const v = root.querySelector('input[name="rvSalModel"]:checked').value;
+    root.querySelector("#rvSalPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible";
+    root.querySelector("#rvSalMonthlyBox").style.visibility = v === "per_event" ? "hidden" : "visible";
+  }));
+  drawCategory();
   const dropFiles = new Set();
   root.querySelectorAll("[data-rv-drop]").forEach((b) => b.addEventListener("click", () => {
     const id = b.dataset.rvDrop, row = b.closest(".rv-doc"), off = !dropFiles.has(id);
@@ -8698,11 +8731,19 @@ function openRegistrationReviewModal(reg, onDone) {
     const extra = {};
     ["fee", "email", "dob", "gender", "instagram", "emName", "emPhone", "portfolio", "notes"].forEach((k) => { const el = root.querySelector("#rv_" + k); if (el) extra[k] = el.value; });
     try {
-      await api(`/api/member-registrations/${reg.id}/approve`, { method: "POST", body: JSON.stringify({
-        team: root.querySelector("#rvTeam").value, name: root.querySelector("#rvName").value, role: root.querySelector("#rvRole").value,
+      const salPick = root.querySelector('input[name="rvSalModel"]:checked')?.value || "fixed";
+      const salMonthly = salPick === "per_event" ? "0" : root.querySelector("#rvSalMonthly")?.value || "", salPerEvent = root.querySelector("#rvSalPerEvent")?.value || "";
+      const wantSalary = rvT() === "social" && (salPick === "per_event" ? Number(salPerEvent) > 0 : salMonthly !== "");
+      if (rvT() === "social" && salPick !== "fixed" && (salPick === "per_event" || salMonthly !== "") && !(Number(salPerEvent) > 0)) { btn.disabled = false; return alert("Enter the amount per event, or choose Monthly salary."); }
+      if (!readInstrumentPicker(root, "rvRoles")) { btn.disabled = false; return alert(rvT() === "support" ? "Pick at least one support type." : rvT() === "social" ? "Pick at least one role." : "Pick at least one instrument."); }
+      const done = await api(`/api/member-registrations/${reg.id}/approve`, { method: "POST", body: JSON.stringify({
+        team: rvT(), name: root.querySelector("#rvName").value, role: readInstrumentPicker(root, "rvRoles"),
+        localFee: rvT() !== "social" ? root.querySelector("#rvLocalFee")?.value || "" : "", outstationFee: rvT() !== "social" ? root.querySelector("#rvOutFee")?.value || "" : "",
         baseCity: root.querySelector("#rvCity").value, phone: root.querySelector("#rvPhone").value,
         ...extra, dropFiles: [...dropFiles],
       }) });
+      if (wantSalary && done.teamId) await api(`/api/team/${done.teamId}/salary`, { method: "POST", body: JSON.stringify({ model: salPick === "fixed" ? "fixed" : "fixed_event", monthly: salMonthly, perEvent: salPerEvent, from: root.querySelector("#rvSalFrom").value }) })
+        .catch((e) => alert(`Added to the team, but the salary wasn't saved: ${e.message}. Set it under 💼 Salary & access on their card.`));
       close(); await onDone();
     } catch (err) { alert(err.message); btn.disabled = false; }
   });
