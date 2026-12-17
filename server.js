@@ -1908,7 +1908,8 @@ app.get("/api/google-calendar/connect", requireAuth, requireAdmin, (req, res) =>
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
 });
 
-app.get("/api/google-calendar/callback", requireAuth, requireAdmin, async (req, res) => {
+app.get("/api/google-calendar/callback", requireAuth, requireAdmin, async (req, res, next) => {
+  if (req.query.state === "gmail") return gmailCallback(req, res);
   const { code, error } = req.query;
   if (error) return res.redirect(`/?googleCalendar=error&reason=${encodeURIComponent(error)}`);
   if (!code) return res.redirect(`/?googleCalendar=error&reason=no_code`);
@@ -1940,6 +1941,152 @@ app.get("/api/google-calendar/callback", requireAuth, requireAdmin, async (req, 
     console.error("Google Calendar connect failed:", err.message);
     res.redirect(`/?googleCalendar=error&reason=${encodeURIComponent(err.message)}`);
   }
+});
+
+// ---------- Gmail: send quotes/messages from the team's mailbox, and read/reply to client threads ----------
+// Uses the same Google Cloud OAuth app and redirect URI as Calendar (state=gmail), so no new redirect URI is needed.
+// Needs the Gmail API switched on in that Google Cloud project.
+const GMAIL_ROW = "singleton";
+const GMAIL_SCOPES = "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly";
+async function gmailCallback(req, res) {
+  const { code, error } = req.query;
+  if (error) return res.redirect(`/login?gmail=error&reason=${encodeURIComponent(error)}`);
+  if (!code) return res.redirect("/login?gmail=error&reason=no_code");
+  try {
+    const tr = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code, client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET, redirect_uri: GOOGLE_REDIRECT_URI, grant_type: "authorization_code" }),
+    });
+    const tj = await tr.json();
+    if (!tr.ok || !tj.refresh_token) return res.redirect(`/login?gmail=error&reason=${encodeURIComponent(tj.error || "no_refresh_token")}`);
+    const granted = String(tj.scope || "");
+    if (!granted.includes("gmail.send") || !granted.includes("gmail.readonly")) return res.redirect("/login?gmail=error&reason=" + encodeURIComponent("Please tick both Gmail permissions (send, and read) on Google's screen."));
+    let email = null;
+    try { const pr = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", { headers: { Authorization: `Bearer ${tj.access_token}` } }); const pj = await pr.json(); if (!pr.ok) throw new Error((pj.error && pj.error.message) || pr.status); email = pj.emailAddress; }
+    catch (e) { return res.redirect("/login?gmail=error&reason=" + encodeURIComponent("Gmail API isn't switched on in Google Cloud: " + e.message)); }
+    await pool.query(`INSERT INTO gmail_auth (id, access_token, refresh_token, expires_at, email, connected_by, connected_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (id) DO UPDATE SET access_token=$2, refresh_token=$3, expires_at=$4, email=$5, connected_by=$6, connected_at=$7`,
+      [GMAIL_ROW, tj.access_token, tj.refresh_token, Date.now() + tj.expires_in * 1000, email, await actorName(req.user), new Date().toISOString()]);
+    logActivity(req, `Connected Gmail (${email}) for sending and replying from the CRM`, null);
+    res.redirect("/login?gmail=connected");
+  } catch (err) {
+    console.error("Gmail connect failed:", err.message);
+    res.redirect(`/login?gmail=error&reason=${encodeURIComponent(err.message)}`);
+  }
+}
+async function gmailToken() {
+  const row = (await pool.query("SELECT * FROM gmail_auth WHERE id = $1", [GMAIL_ROW])).rows[0];
+  if (!row) { const e = new Error("Gmail isn't connected. Connect it in Settings → Connections & data."); e.status = 400; throw e; }
+  if (row.access_token && Number(row.expires_at) > Date.now() + 60000) return { token: row.access_token, email: row.email };
+  const r = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET, refresh_token: row.refresh_token, grant_type: "refresh_token" }),
+  });
+  const j = await r.json();
+  if (!r.ok) { const e = new Error("Gmail needs reconnecting (" + (j.error || r.status) + "). Reconnect it in Settings → Connections & data."); e.status = 400; throw e; }
+  await pool.query("UPDATE gmail_auth SET access_token = $1, expires_at = $2 WHERE id = $3", [j.access_token, Date.now() + j.expires_in * 1000, GMAIL_ROW]);
+  return { token: j.access_token, email: row.email };
+}
+async function gmailApi(path, opts = {}) {
+  const { token } = await gmailToken();
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/" + path, { ...opts, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(opts.headers || {}) } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error("Gmail: " + ((j.error && j.error.message) || r.status)); e.status = r.status === 403 || r.status === 401 ? 400 : 502; throw e; }
+  return j;
+}
+const mimeWord = (t) => /^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.from(t, "utf8").toString("base64")}?=`;
+const cleanHeader = (t) => String(t || "").replace(/[\r\n]+/g, " ").trim();
+function gmailRaw({ from, to, subject, text, inReplyTo, references, attachments = [] }) {
+  const head = [`From: ${from}`, `To: ${cleanHeader(to)}`, `Subject: ${mimeWord(cleanHeader(subject))}`, "MIME-Version: 1.0"];
+  if (inReplyTo) head.push(`In-Reply-To: ${cleanHeader(inReplyTo)}`, `References: ${cleanHeader(references || inReplyTo)}`);
+  const b64 = (buf) => Buffer.from(buf).toString("base64").replace(/.{76}/g, (x) => x + "\r\n");
+  let msg;
+  if (!attachments.length) {
+    msg = [...head, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64(Buffer.from(text, "utf8"))].join("\r\n");
+  } else {
+    const bd = "tol" + crypto.randomBytes(8).toString("hex");
+    const parts = [`--${bd}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64(Buffer.from(text, "utf8"))}`];
+    attachments.forEach((a) => parts.push(`--${bd}\r\nContent-Type: ${a.type || "application/octet-stream"}; name="${a.filename.replace(/"/g, "")}"\r\nContent-Disposition: attachment; filename="${a.filename.replace(/"/g, "")}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64(a.content)}`));
+    msg = [...head, `Content-Type: multipart/mixed; boundary="${bd}"`, "", parts.join("\r\n") + `\r\n--${bd}--`].join("\r\n");
+  }
+  return Buffer.from(msg, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+// Plain text of a Gmail message (text/plain if there is one, else the HTML with tags stripped).
+function gmailText(payload) {
+  const found = { plain: null, html: null };
+  const walk = (p) => {
+    if (!p) return;
+    const data = p.body && p.body.data ? Buffer.from(p.body.data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8") : null;
+    if (p.mimeType === "text/plain" && data && found.plain == null) found.plain = data;
+    else if (p.mimeType === "text/html" && data && found.html == null) found.html = data;
+    (p.parts || []).forEach(walk);
+  };
+  walk(payload);
+  if (found.plain != null) return found.plain;
+  return String(found.html || "").replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|li)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\n{3,}/g, "\n\n").trim();
+}
+const hdr = (m, name) => ((m.payload && m.payload.headers) || []).find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || "";
+
+app.get("/api/gmail/status", requireAuth, async (req, res) => {
+  if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return res.json({ configured: false, connected: false });
+  const row = (await pool.query("SELECT email, connected_by, connected_at FROM gmail_auth WHERE id = $1", [GMAIL_ROW])).rows[0];
+  res.json({ configured: true, connected: !!row, email: row?.email || null, connectedBy: row?.connected_by || null, connectedAt: row?.connected_at || null });
+});
+app.get("/api/gmail/connect", requireAuth, requireAdmin, (req, res) => {
+  if (!GOOGLE_CLIENT_ID) return res.status(500).send("Google isn't configured yet — GOOGLE_CLIENT_ID is missing.");
+  const params = new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, redirect_uri: GOOGLE_REDIRECT_URI, response_type: "code", scope: GMAIL_SCOPES, access_type: "offline", prompt: "consent", state: "gmail", include_granted_scopes: "false" });
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+app.post("/api/gmail/disconnect", requireAuth, requireAdmin, async (req, res) => {
+  await pool.query("DELETE FROM gmail_auth WHERE id = $1", [GMAIL_ROW]);
+  logActivity(req, "Disconnected Gmail from the CRM", null);
+  res.json({ ok: true });
+});
+// Email threads with this client (their address in From or To), newest first.
+app.get("/api/leads/:id/emails", requireAuth, requireSection("leads"), async (req, res) => {
+  try {
+    const lead = (await pool.query("SELECT id, email FROM leads WHERE id = $1", [req.params.id])).rows[0];
+    if (!lead) return res.status(404).json({ error: "Lead not found" });
+    const addr = String(lead.email || "").trim();
+    if (!addr) return res.json({ threads: [], email: null, noEmail: true });
+    const { email: me } = await gmailToken();
+    const list = await gmailApi(`threads?maxResults=15&q=${encodeURIComponent(`from:${addr} OR to:${addr} OR cc:${addr}`)}`);
+    const threads = await Promise.all((list.threads || []).map(async (t) => {
+      const full = await gmailApi(`threads/${t.id}?format=full`);
+      const messages = (full.messages || []).map((m) => ({
+        id: m.id, from: hdr(m, "From"), to: hdr(m, "To"), date: Number(m.internalDate) || 0, subject: hdr(m, "Subject"),
+        messageId: hdr(m, "Message-ID") || hdr(m, "Message-Id"), references: hdr(m, "References"),
+        mine: me ? hdr(m, "From").toLowerCase().includes(me.toLowerCase()) : false,
+        text: gmailText(m.payload).slice(0, 20000),
+        attachments: ((function walk(p, out) { if (!p) return out; if (p.filename) out.push(p.filename); (p.parts || []).forEach((x) => walk(x, out)); return out; })(m.payload, [])),
+      }));
+      return { id: t.id, subject: messages[0]?.subject || "(no subject)", last: Math.max(0, ...messages.map((x) => x.date)), messages };
+    }));
+    threads.sort((a, b) => b.last - a.last);
+    res.json({ threads, email: addr, me });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+// Send an email to the client from the connected mailbox (a new email, or a reply in a thread).
+app.post("/api/leads/:id/email", requireAuth, requireSection("leads"), async (req, res) => {
+  try {
+    const lead = (await pool.query("SELECT id, name, email FROM leads WHERE id = $1", [req.params.id])).rows[0];
+    if (!lead) return res.status(404).json({ error: "Lead not found" });
+    const to = String(req.body.to || lead.email || "").trim();
+    if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to)) return res.status(400).json({ error: "That email address doesn't look right." });
+    const subject = String(req.body.subject || "").trim().slice(0, 300), text = String(req.body.body || "").slice(0, 100000);
+    if (!subject || !text.trim()) return res.status(400).json({ error: "Add a subject and a message." });
+    const attachments = [];
+    for (const a of (Array.isArray(req.body.attachments) ? req.body.attachments : []).slice(0, 5)) {
+      const buf = Buffer.from(String(a.base64 || ""), "base64");
+      if (!buf.length || buf.length > 15 * 1024 * 1024) continue;
+      attachments.push({ filename: String(a.filename || "attachment").slice(0, 120), type: String(a.type || "application/octet-stream").slice(0, 100), content: buf });
+    }
+    const { email: me } = await gmailToken();
+    const raw = gmailRaw({ from: `"Together, Out Loud" <${me}>`, to, subject, text, inReplyTo: req.body.inReplyTo || null, references: req.body.references ? `${req.body.references} ${req.body.inReplyTo || ""}`.trim() : null, attachments });
+    const sent = await gmailApi("messages/send", { method: "POST", body: JSON.stringify(req.body.threadId ? { raw, threadId: String(req.body.threadId) } : { raw }) });
+    logActivity(req, `Emailed ${lead.name} (${to}): ${subject}`, lead.id);
+    res.json({ ok: true, id: sent.id, threadId: sent.threadId, from: me });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
 app.post("/api/google-calendar/disconnect", requireAuth, requireAdmin, async (req, res) => {

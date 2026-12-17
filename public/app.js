@@ -17,6 +17,8 @@ const EMBED_VIEW = (() => {
   } catch { return null; }
 })();
 let currentTab = EMBED_VIEW || "dashboard";
+// Coming back from Google after connecting Gmail: open Settings → Connections & data.
+try { if (!EMBED_VIEW && new URLSearchParams(window.location.search).get("gmail")) currentTab = "settings"; } catch (e) { /* ignore */ }
 let leadsFilter = "all";
 let leadsStageFilter = "all";
 let leadsSearch = "";
@@ -3329,6 +3331,117 @@ async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {
 // editable draft in the exact wording he uses, tweaks anything he wants,
 // then sends via WhatsApp/email. No code change ever needed to adjust
 // wording, amount, or format — the textarea is the source of truth.
+// ---------- Email through the connected Gmail (Settings → Connections & data → Google Mail) ----------
+let GMAIL = null; // { configured, connected, email }
+async function gmailStatus(force) {
+  if (!GMAIL || force) { try { GMAIL = await api("/api/gmail/status"); } catch (e) { GMAIL = { connected: false }; } }
+  return GMAIL;
+}
+// Opens the compose window when Gmail is connected, otherwise the device's email app (mailto) as before.
+async function emailClient(lead, subject, body, extra = {}) {
+  const st = await gmailStatus();
+  if (st.connected) return openEmailCompose(lead, { subject, body, ...extra });
+  window.location.href = `mailto:${lead.email || ""}?subject=${encodeURIComponent(subject || "")}&body=${encodeURIComponent(body || "")}`;
+}
+// A window of its own on top of whatever is open (so a confirmation window underneath stays as it is).
+function emailLayer(id = "emailLayer") {
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement("div"); el.id = id; document.body.appendChild(el); }
+  return el;
+}
+function openEmailCompose(lead, { subject = "", body = "", to, threadId, inReplyTo, references, onSent } = {}) {
+  const layer = emailLayer("emailCompose");
+  const files = [];
+  layer.innerHTML = `
+    <div class="modal-overlay" style="z-index:10050;"><div class="modal-card" style="max-width:640px;">
+      <div class="modal-head"><h3>${threadId ? "↩️ Reply by email" : "✉️ Send by email"}</h3><button class="icon-btn" aria-label="Close" data-em-close>${ICON_X}</button></div>
+      <div class="modal-body">
+        <p class="muted small" style="margin-top:0;">From <b>${escH((GMAIL && GMAIL.email) || "your Gmail")}</b> · it's saved in that mailbox's Sent folder, and the client's reply comes back to it.</p>
+        <label>To</label><input id="emTo" type="email" value="${escH(to || lead.email || "")}" />
+        <label>Subject</label><input id="emSubject" value="${escH(subject)}" />
+        <label>Message</label><textarea id="emBody" rows="14" style="width:100%; font-family:inherit; font-size:15px;">${escH(body)}</textarea>
+        <div style="margin-top:8px;"><input type="file" id="emFiles" multiple style="display:none;" /><button class="btn-ghost" type="button" id="emAttach">📎 Attach a file</button> <span class="muted small" id="emFileList"></span></div>
+        <p class="muted small" id="emStatus" role="status" style="margin-bottom:0;"></p>
+      </div>
+      <div class="modal-foot" style="display:flex; gap:8px; justify-content:flex-end; padding:12px 16px;">
+        <button class="btn-ghost" data-em-close>Cancel</button><button class="btn-primary" id="emSend">Send email</button>
+      </div>
+    </div></div>`;
+  const close = () => { layer.innerHTML = ""; };
+  layer.querySelectorAll("[data-em-close]").forEach((b) => b.addEventListener("click", close));
+  const fileList = layer.querySelector("#emFileList"), picker = layer.querySelector("#emFiles");
+  layer.querySelector("#emAttach").addEventListener("click", () => picker.click());
+  picker.addEventListener("change", async () => {
+    for (const fl of picker.files) {
+      if (fl.size > 15 * 1024 * 1024) { alert(`${fl.name} is over 15 MB.`); continue; }
+      const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(",")[1] || ""); rd.readAsDataURL(fl); });
+      files.push({ filename: fl.name, type: fl.type, base64: b64 });
+    }
+    picker.value = "";
+    fileList.textContent = files.map((x) => x.filename).join(", ");
+  });
+  layer.querySelector("#emSend").addEventListener("click", async () => {
+    const btn = layer.querySelector("#emSend"), st = layer.querySelector("#emStatus");
+    btn.disabled = true; st.textContent = "Sending…";
+    try {
+      await api(`/api/leads/${lead.id}/email`, { method: "POST", body: JSON.stringify({ to: layer.querySelector("#emTo").value.trim(), subject: layer.querySelector("#emSubject").value, body: layer.querySelector("#emBody").value, threadId, inReplyTo, references, attachments: files }) });
+      st.textContent = "Sent ✓";
+      setTimeout(() => { close(); if (onSent) onSent(); }, 700);
+    } catch (e) { st.textContent = "Couldn't send — " + e.message; btn.disabled = false; }
+  });
+}
+// The client's email threads (their address in From/To), with Reply and New email.
+// Any "✉️ Email" button carrying data-lead-emails opens the threads (or the email app when Gmail isn't connected).
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("[data-lead-emails]");
+  if (!a) return;
+  const lead = (typeof LEADS !== "undefined" ? LEADS : []).find((l) => l.id === a.dataset.leadEmails);
+  if (!lead) return;
+  e.preventDefault();
+  openLeadEmails(lead);
+});
+async function openLeadEmails(lead) {
+  const st = await gmailStatus();
+  if (!st.connected) { window.location.href = `mailto:${lead.email || ""}`; return; }
+  const layer = emailLayer();
+  const shell = (inner) => `
+    <div class="modal-overlay" style="z-index:10040;"><div class="modal-card" style="max-width:720px;">
+      <div class="modal-head"><h3>✉️ Emails with ${escH(lead.name || lead.email)}</h3><button class="icon-btn" aria-label="Close" data-el-close>${ICON_X}</button></div>
+      <div class="modal-body" style="max-height:72vh; overflow:auto;">${inner}</div>
+      <div class="modal-foot" style="display:flex; gap:8px; justify-content:flex-end; padding:12px 16px;"><button class="btn-ghost" data-el-close>Close</button><button class="btn-primary" id="elNew">＋ New email</button></div>
+    </div></div>`;
+  const draw = async () => {
+    layer.innerHTML = shell(`<p class="muted">Loading emails with ${escH(lead.email)}…</p>`);
+    wire();
+    let data;
+    try { data = await api(`/api/leads/${lead.id}/emails`); } catch (e) { layer.querySelector(".modal-body").innerHTML = `<p class="muted">Couldn't load emails — ${escH(e.message)}</p>`; return; }
+    const fmt = (ms) => new Date(ms).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const who = (h) => escH(String(h || "").replace(/<[^>]*>/, "").replace(/"/g, "").trim() || h);
+    const body = !data.threads.length ? `<p class="muted">No emails with ${escH(data.email)} in ${escH(st.email || "Gmail")} yet.</p>`
+      : data.threads.map((t, ti) => `
+        <details class="card" style="margin-bottom:10px; padding:10px 14px;" ${ti === 0 ? "open" : ""}>
+          <summary style="cursor:pointer; list-style:none;"><b>${escH(t.subject)}</b> <span class="muted small">· ${t.messages.length} email${t.messages.length === 1 ? "" : "s"} · ${fmt(t.last)}</span></summary>
+          ${t.messages.map((m) => `
+            <div style="margin-top:10px; padding:10px 12px; border-radius:10px; background:${m.mine ? "#FBEFD9" : "#F4F1EA"};">
+              <div class="small"><b>${m.mine ? "Team TOL" : who(m.from)}</b> <span class="muted">· ${fmt(m.date)}</span></div>
+              <div style="white-space:pre-wrap; font-size:14px; margin-top:6px; overflow-wrap:anywhere;">${escH(m.text.replace(/\n(On .{0,200}wrote:|-----Original Message-----)[\s\S]*$/, "").trim() || "(no text)")}</div>
+              ${m.attachments.length ? `<div class="muted small" style="margin-top:4px;">📎 ${m.attachments.map(escH).join(", ")}</div>` : ""}
+            </div>`).join("")}
+          <button class="btn-ghost" style="margin-top:8px;" data-reply="${ti}">↩️ Reply</button>
+        </details>`).join("");
+    layer.querySelector(".modal-body").innerHTML = `<p class="muted small" style="margin-top:0;">From ${escH(st.email || "Gmail")} · emails to or from ${escH(data.email)}, newest first.</p>` + body;
+    layer.querySelectorAll("[data-reply]").forEach((b) => b.addEventListener("click", () => {
+      const t = data.threads[Number(b.dataset.reply)], last = t.messages[t.messages.length - 1];
+      openEmailCompose(lead, { subject: /^re:/i.test(t.subject) ? t.subject : "Re: " + t.subject, body: "", to: lead.email, threadId: t.id, inReplyTo: last.messageId, references: last.references, onSent: draw });
+    }));
+  };
+  const wire = () => {
+    layer.querySelectorAll("[data-el-close]").forEach((b) => b.addEventListener("click", () => { layer.innerHTML = ""; }));
+    layer.querySelector("#elNew").addEventListener("click", () => openEmailCompose(lead, { subject: "", body: "", onSent: draw }));
+  };
+  draw();
+}
+
 // Support team roles (Settings → Team & events → Support team). Roles "offered in quotes" become tick boxes in the
 // Quotation; each ticked role adds its charge into the performance charges (the client only sees one figure).
 // Team members whose role/instrument is one of these (or who are on the social media team) list under "Support team".
@@ -3859,11 +3972,13 @@ async function renderQuotation(main) {
         ? `<div class="email-status sent">💬 Opened WhatsApp for ${result.lead.phone} — <a href="${result.whatsapp.link}">click here</a> if it didn't open</div>`
         : `<div class="email-status unsent">💬 Couldn't prepare WhatsApp message — ${result.whatsapp.reason}</div>`;
 
+      await gmailStatus();
       const mailHtml = result.mailto.link
-        ? `<div class="email-status sent">✉️ <a href="${result.mailto.link}">Click here to send by email</a> — opens your email app with everything filled in</div>`
+        ? `<div class="email-status sent">✉️ ${GMAIL && GMAIL.connected ? `<a href="#" id="qGmailSend">Send from ${escH(GMAIL.email || "Gmail")}</a> · or ` : ""}<a href="${result.mailto.link}">open in your email app</a></div>`
         : `<div class="email-status unsent">✉️ Couldn't prepare email — ${result.mailto.reason}</div>`;
 
       main.querySelector("#sendStatus").innerHTML = waHtml + mailHtml;
+      main.querySelector("#qGmailSend")?.addEventListener("click", (e) => { e.preventDefault(); openEmailCompose(result.lead, { subject: subject || "Quotation — Together, Out Loud", body: cardLink ? withCardLinkAtEnd(body, cardLink) : body }); });
       // Same-tab navigation, not window.open(..., "_blank") — on iOS Safari,
       // opening a wa.me link in a new tab leaves a blank tab behind once the
       // WhatsApp app takes over the handoff.
@@ -6941,7 +7056,7 @@ function eventHubHtml(lead) {
       ${lead.phone || lead.email ? `<div class="ev-actions">
         ${lead.phone ? `<a class="btn-ghost" href="tel:${lead.phone.replace(/\s+/g, "")}">📞 ${escH(lead.phone)}</a>` : ""}
         ${phone ? `<button class="btn-ghost" type="button" data-ev="wa">💬 WhatsApp</button>` : ""}
-        ${lead.email ? `<a class="btn-ghost" href="mailto:${escH(lead.email)}">✉️ Email</a>` : ""}
+        ${lead.email ? `<a class="btn-ghost" href="mailto:${escH(lead.email)}" data-lead-emails="${escH(lead.id)}">✉️ Email</a>` : ""}
       </div>` : ""}
       ${hasLeadsAccess() ? `<div class="ev-sticky"><div class="ev-sticky-head"><span>📌 Sticky note</span><span class="muted small" id="evNoteStatus"></span></div><textarea id="evNoteInput" rows="2" placeholder="Jot anything down — only your team sees this…">${escH(lead.notes || "")}</textarea>${CURRENT_USER?.accessLevel === "admin" ? `<div class="ev-talk" data-talk hidden></div>` : ""}</div>` : lead.notes ? `<div class="ev-note">📌 ${escH(lead.notes)}</div>` : ""}
       ${hasLeadsAccess() ? `<div class="ev-actions">
@@ -14254,7 +14369,7 @@ async function openTentativeConfirmInfoModal(lead) {
     goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(full)}`);
   });
   if (mailLink) root.querySelector("#mailBtn").addEventListener("click", () => {
-    window.location.href = `mailto:${lead.email}?subject=${encodeURIComponent("Next steps to confirm your event — Together, Out Loud")}&body=${encodeURIComponent(root.querySelector("#tiMessage").value)}`;
+    emailClient(lead, "Next steps to confirm your event — Together, Out Loud", root.querySelector("#tiMessage").value);
   });
 }
 
@@ -14904,7 +15019,7 @@ async function openConfirmationMessageModal(lead) {
     await pdfReady;
     await savePageOptions();
     if (!here()) return;
-    window.location.href = `mailto:${lead.email}?subject=${encodeURIComponent("Your event is confirmed — Together, Out Loud")}&body=${encodeURIComponent(finalMessage())}`;
+    emailClient(lead, "Your event is confirmed — Together, Out Loud", finalMessage());
   });
 }
 
@@ -15228,7 +15343,7 @@ async function openCancellationMessageModal(lead, onDone) {
     try { const r = await api(`/api/leads/${lead.id}/cancellation-message-sent`, { method: "POST" }); lead.cancel_msg_sent_at = r.at; const l2 = LEADS.find((x) => x.id === lead.id); if (l2) l2.cancel_msg_sent_at = r.at; } catch {}
   };
   root.querySelector("#cxWa")?.addEventListener("click", async () => { const t = root.querySelector("#cxMsg").value; await stamp(); goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(t)}`); });
-  root.querySelector("#cxMail")?.addEventListener("click", async () => { const t = root.querySelector("#cxMsg").value; await stamp(); window.location.href = `mailto:${lead.email}?subject=${encodeURIComponent("Your booking with Together, Out Loud — cancellation confirmation")}&body=${encodeURIComponent(t)}`; });
+  root.querySelector("#cxMail")?.addEventListener("click", async () => { const t = root.querySelector("#cxMsg").value; await stamp(); emailClient(lead, "Your booking with Together, Out Loud — cancellation confirmation", t); });
 }
 
 async function openThankYouMessageModal(lead) {
@@ -15269,7 +15384,7 @@ async function openThankYouMessageModal(lead) {
   if (mailLink) root.querySelector("#mailBtn").addEventListener("click", async () => {
     const body = root.querySelector("#tyMessage").value;
     await markThankedBeforeLeaving(lead);
-    window.location.href = `mailto:${lead.email}?subject=${encodeURIComponent("Thank you — Together, Out Loud")}&body=${encodeURIComponent(body)}`;
+    emailClient(lead, "Thank you — Together, Out Loud", body);
   });
 }
 
@@ -16670,6 +16785,36 @@ function wireGoogleCalendarSettings(main) {
   });
 }
 
+function wireGmailSettings(main) {
+  const el = main.querySelector("#gmailStatus");
+  if (!el) return;
+  const params = new URLSearchParams(window.location.search);
+  const r = params.get("gmail");
+  if (r) {
+    const reason = params.get("reason");
+    window.history.replaceState({}, "", window.location.pathname);
+    setTimeout(() => alert(r === "connected" ? "Gmail connected ✓ — you can now send and reply to emails from the CRM." : `Couldn't connect Gmail${reason ? `: ${reason}` : ""}`), 100);
+  }
+  gmailStatus(true).then((st) => {
+    if (!st.configured) { el.innerHTML = `<p class="muted small">Not set up yet — this needs the Google Cloud setup on the server first.</p>`; return; }
+    if (st.connected) {
+      el.innerHTML = `<p class="muted small">✅ Connected: <b>${escH(st.email || "")}</b>${st.connectedBy ? ` · by ${escH(st.connectedBy)}` : ""}${st.connectedAt ? ` on ${fmtDate(st.connectedAt.slice(0, 10))}` : ""}.</p>
+        <button class="btn-ghost" id="gmailReconnect">Use a different Gmail</button> <button class="btn-ghost" id="gmailDisconnect">Disconnect</button>`;
+      el.querySelector("#gmailReconnect").addEventListener("click", () => { window.location.href = "/api/gmail/connect"; });
+      el.querySelector("#gmailDisconnect").addEventListener("click", async () => {
+        if (!confirm("Disconnect Gmail? Emails already sent stay in Gmail; the CRM goes back to opening your email app.")) return;
+        await api("/api/gmail/disconnect", { method: "POST" });
+        wireGmailSettings(main);
+      });
+    } else {
+      el.innerHTML = CURRENT_USER?.accessLevel === "admin"
+        ? `<button class="btn-primary" id="gmailConnect">Connect Gmail</button><p class="muted small" style="margin-bottom:0;">Sign in with the mailbox you want clients to see, and allow both permissions (send email, and read email so the CRM can show replies).</p>`
+        : `<p class="muted small">Not connected. Ask an admin to connect it.</p>`;
+      el.querySelector("#gmailConnect")?.addEventListener("click", () => { window.location.href = "/api/gmail/connect"; });
+    }
+  }).catch(() => { el.innerHTML = `<p class="muted small">Couldn't load Gmail status.</p>`; });
+}
+
 function wireGoogleAnalyticsSettings(main) {
   const statusEl = main.querySelector("#googleAnalyticsStatus");
   if (!statusEl) return;
@@ -17105,6 +17250,7 @@ const SETTINGS_GROUPS = [
   ["data", "🔗 Connections & data", /^(Google|Data backup|Activity history)/],
 ];
 let SETTINGS_TAB = "messages";
+try { if (new URLSearchParams(window.location.search).get("gmail")) SETTINGS_TAB = "data"; } catch (e) { /* ignore */ }
 async function renderSettings(main) {
   main.innerHTML = `
     <div class="view-head"><div><h2>Settings</h2></div></div>
@@ -17231,6 +17377,12 @@ async function renderSettings(main) {
     </div>
 
     <div class="card" style="margin-bottom:16px;">
+      <div class="section-label">Google Mail (Gmail)</div>
+      <p class="muted small" style="margin-top:-4px;">Connect the team's Gmail once, and quotes and other messages can be sent by email straight from the CRM (with attachments), from that address. Each event's <b>✉️ Email</b> button then shows your email threads with that client, and you can reply from there. Emails stay in that Gmail's Sent folder as usual.</p>
+      <div id="gmailStatus"><p class="muted small">Loading…</p></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
       <div class="section-label">Data backup</div>
       <p class="muted small" style="margin-top:-4px;">A full export of every lead, payment, expense, quote, team assignment, and task is emailed to togetheroutloudclub@gmail.com automatically on the 1st of each month. You can also get one right now:</p>
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
@@ -17311,6 +17463,7 @@ async function renderSettings(main) {
 
   wireGoogleCalendarSettings(main);
   wireGoogleAnalyticsSettings(main);
+  wireGmailSettings(main);
   wireFeedbackSettings(main);
   wireRiderTemplateEditor(main);
   main.querySelector("#openNotInterestedReportBtn").addEventListener("click", () => openNotInterestedReportModal());

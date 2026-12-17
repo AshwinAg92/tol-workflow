@@ -531,6 +531,18 @@ async function setup() {
       connected_at TEXT NOT NULL
     );
   `);
+  // Gmail: one connected mailbox for the team (send quotes/messages, read and reply to client threads).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS gmail_auth (
+      id TEXT PRIMARY KEY,
+      access_token TEXT,
+      refresh_token TEXT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      email TEXT,
+      connected_by TEXT,
+      connected_at TEXT NOT NULL
+    );
+  `);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS google_event_id TEXT`);
 
   // ---------- Google Analytics (GA4) — direct, free API access ----------
