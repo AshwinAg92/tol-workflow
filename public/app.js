@@ -19992,13 +19992,17 @@ function startClientAlerts() {
   const titleOf = (ov) => (ov && ov.querySelector(".modal-head h3")?.textContent || "").trim();
   const addBack = (ov) => {
     const head = ov && ov.querySelector(".modal-head");
-    if (!head || head.querySelector(".modal-back") || !stack.length) return;
+    if (!head || head.querySelector(".modal-back")) return;
+    const closeBtn = head.querySelector(".icon-btn");
+    if (!stack.length && !closeBtn) return;
     const b = document.createElement("button");
     b.type = "button"; b.className = "btn-ghost modal-back";
-    b.textContent = "← Back"; b.title = "Back to " + (titleOf(stack[stack.length - 1]) || "the previous window");
+    b.textContent = "← Back"; b.title = stack.length ? "Back to " + (titleOf(stack[stack.length - 1]) || "the previous window") : "Back to the page";
     b.style.cssText = "font-size:13px; padding:4px 10px; margin-right:10px; flex-shrink:0;";
     b.addEventListener("click", (e) => {
       e.stopPropagation();
+      // Nothing underneath: Back closes the window the normal way (its own close button).
+      if (!stack.length) { closeBtn?.click(); return; }
       const prev = stack.pop(); if (!prev) return;
       restoring = true;
       root.replaceChildren(prev);
@@ -20007,7 +20011,7 @@ function startClientAlerts() {
     });
     head.insertBefore(b, head.firstChild);
     head.style.justifyContent = "flex-start";
-    const close = head.querySelector(".icon-btn"); if (close) close.style.marginLeft = "auto";
+    if (closeBtn) closeBtn.style.marginLeft = "auto";
   };
   new MutationObserver((records) => {
     let removed = null, added = null;
