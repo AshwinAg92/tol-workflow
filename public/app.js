@@ -7724,7 +7724,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             ${riderDocs.length === 0 ? `<p class="muted small" style="margin:0;">No riders uploaded yet — once a document labelled "Tech Rider" or "Hospitality Rider" is added under Documents, a send button appears here.</p>` : ""}
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-            <button class="btn-ghost" id="openTravelPlanFromTeamBtn">🧳 Travel plan</button>
+            <button class="btn-ghost" id="noTravelBtn">${lead.no_travel ? "↩ Travel is needed after all" : "🚫 No travel needed"}</button>
             ${isAdmin ? `<button class="btn-ghost" id="openTravelShareBtn">🪪 Send IDs & travel details to client</button>` : ""}
           </div>
           <label>Venue</label>
@@ -8051,7 +8051,18 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     ].filter(Boolean).join("\n");
     goWhatsApp(`https://wa.me/?text=${encodeURIComponent(lines)}`);
   });
-  root.querySelector("#openTravelPlanFromTeamBtn").addEventListener("click", () => openTravelPlanModal(leadId));
+  root.querySelector("#noTravelBtn")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget, val = !lead.no_travel;
+    if (val && !confirm("Mark this event as \"no travel needed\"? It leaves the Travel Desk and no travel reminders go out for it.")) return;
+    b.disabled = true;
+    try {
+      await api(`/api/leads/${leadId}/no-travel`, { method: "POST", body: JSON.stringify({ value: val }) });
+      lead.no_travel = val ? 1 : 0; refreshLeads().catch(() => {});
+      b.textContent = val ? "✓ Marked: no travel needed · Undo" : "🚫 No travel needed";
+      b.onclick = null;
+    } catch (err) { alert(err.message); }
+    b.disabled = false;
+  });
   const shareBtn = root.querySelector("#openTravelShareBtn");
   if (shareBtn) shareBtn.addEventListener("click", () => openTravelShareModal(leadId));
   root.querySelector("#addMemberInlineBtn").addEventListener("click", () => {
@@ -19967,4 +19978,50 @@ function startClientAlerts() {
   check();
   setInterval(check, 5 * 60 * 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+})();
+
+// ---------- Back button for stacked windows ----------
+// When a window opens on top of another (e.g. Team → Manage travel), the one
+// underneath is kept (with all its buttons still working) and the new window
+// gets a "← Back" button that brings it back. Closing a window clears the stack.
+(function modalBackStack() {
+  const root = document.getElementById("modalRoot");
+  if (!root || window.MutationObserver === undefined) return;
+  const stack = [];
+  let restoring = false;
+  const titleOf = (ov) => (ov && ov.querySelector(".modal-head h3")?.textContent || "").trim();
+  const addBack = (ov) => {
+    const head = ov && ov.querySelector(".modal-head");
+    if (!head || head.querySelector(".modal-back") || !stack.length) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn-ghost modal-back";
+    b.textContent = "← Back"; b.title = "Back to " + (titleOf(stack[stack.length - 1]) || "the previous window");
+    b.style.cssText = "font-size:13px; padding:4px 10px; margin-right:10px; flex-shrink:0;";
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const prev = stack.pop(); if (!prev) return;
+      restoring = true;
+      root.replaceChildren(prev);
+      prev.querySelector(".modal-back")?.remove();
+      addBack(prev);
+    });
+    head.insertBefore(b, head.firstChild);
+    head.style.justifyContent = "flex-start";
+    const close = head.querySelector(".icon-btn"); if (close) close.style.marginLeft = "auto";
+  };
+  new MutationObserver((records) => {
+    let removed = null, added = null;
+    records.forEach((r) => {
+      r.removedNodes.forEach((n) => { if (n.nodeType === 1 && n.classList?.contains("modal-overlay")) removed = n; });
+      r.addedNodes.forEach((n) => { if (n.nodeType === 1 && n.classList?.contains("modal-overlay")) added = n; });
+    });
+    if (restoring) { restoring = false; return; }
+    if (!added) { if (!root.querySelector(".modal-overlay")) stack.length = 0; return; }
+    // Coming back to a window already in the stack (e.g. a child that reopens its parent after saving): unwind to it.
+    const back = stack.findIndex((o) => titleOf(o) && titleOf(o) === titleOf(added));
+    if (back >= 0) { stack.length = back; addBack(added); return; }
+    // A window redrawing itself (same title) is not a new screen.
+    if (removed && titleOf(removed) && titleOf(removed) !== titleOf(added)) { stack.push(removed); if (stack.length > 10) stack.shift(); }
+    addBack(added);
+  }).observe(root, { childList: true });
 })();
