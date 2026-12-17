@@ -7489,7 +7489,7 @@ function tabTeamWindow(root, leadId, justAdded) {
     const text = el.textContent || "";
     let tab;
     if (el.dataset.tab) tab = el.dataset.tab;
-    else if (el.querySelector("#openTravelPlanFromTeamBtn, #assignOpenTravelBtn")) tab = "travel";
+    else if (el.querySelector("#noTravelBtn, #openTravelShareBtn, #assignOpenTravelBtn")) tab = "travel";
     else if (el.id === "venueInput" || (el.tagName === "LABEL" && /^\s*Venue\s*$/.test(text))) tab = "details";
     else {
       if (el.classList.contains("card") && /Lineup for this event/.test(text)) current = "team";
