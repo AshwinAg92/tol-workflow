@@ -6003,6 +6003,30 @@ function openAddMemberModal(onCreated) {
   });
 }
 
+// WhatsApp message with someone's new login (username + the password just set) and a short brief of the app.
+function openLoginWelcomeModal(member, username, password) {
+  const root = document.getElementById("modalRoot");
+  const first = String(member?.name || "").trim().split(/\s+/)[0] || "there";
+  const dg = String(member?.phone || "").replace(/\D/g, ""), wa = dg.length === 10 ? "91" + dg : dg;
+  const text = tplText("login_welcome", { name: first, username, password, link: window.location.origin + "/login" });
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay">
+      <div class="modal-card" style="width:560px; max-width:96vw;">
+        <div class="modal-head"><h3>📲 Send login details — ${escH(member?.name || username)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          <p class="muted small" style="margin-top:0;">✓ Login saved. Send this so they can sign in — it asks them to change the password straight away. You can edit it here; the wording is in Settings → Messages ("Login details").</p>
+          <textarea id="lwText" rows="16" style="width:100%; font-size:13.5px;">${escH(text)}</textarea>
+          ${wa ? "" : `<p class="small" style="color:#A6432B;">No phone number on their profile — copy the message and send it yourself.</p>`}
+        </div>
+        <div class="modal-foot"><button class="btn-ghost" id="lwCopy">📋 Copy</button>${wa ? `<button class="btn-ghost" id="lwWa">💬 WhatsApp</button>` : ""}<button class="btn-primary" id="lwDone">Done</button></div>
+      </div>
+    </div>`;
+  const close = () => (root.innerHTML = "");
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#lwDone").addEventListener("click", close);
+  root.querySelector("#lwCopy").addEventListener("click", async (e) => { try { await navigator.clipboard.writeText(root.querySelector("#lwText").value); e.currentTarget.textContent = "✓ Copied"; } catch { alert("Couldn't copy — select the text and copy it."); } });
+  root.querySelector("#lwWa")?.addEventListener("click", () => goWhatsApp(`https://wa.me/${wa}?text=${encodeURIComponent(root.querySelector("#lwText").value)}`));
+}
 function openAddLoginForMemberModal(member) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `
@@ -6059,6 +6083,7 @@ function openAddLoginForMemberModal(member) {
       });
       close();
       renderMain();
+      openLoginWelcomeModal(member, username, password);
     } catch (err) {
       alert(err.message);
     }
@@ -6209,7 +6234,7 @@ function openEditMemberModal(member, linkedUser, startTab) {
             </div>
           </div>
           <button type="button" class="btn-ghost" id="genPasswordBtn" style="margin-top:6px;">🎲 Generate a new password</button>
-          <p class="muted small" id="genPasswordNote" style="display:none; margin-top:6px;">Copy this now — it can't be viewed again once saved (only reset).</p>
+          <p class="muted small" id="genPasswordNote" style="display:none; margin-top:6px;">When you save, a WhatsApp message with this password opens, ready to send. Passwords can't be viewed later (only reset).</p>
           ${!linkedUser ? `<label style="margin-top:10px;">Access level (for the new login)</label>
             <select id="emAccess">
               <option value="staff">Staff — everyday use, can't manage logins</option>
@@ -6323,8 +6348,11 @@ function openEditMemberModal(member, linkedUser, startTab) {
       }
       const teamData = await api("/api/team");
       TEAM = teamData;
+      const removedLogin = linkedUser && root.querySelector("#emNoLogin")?.checked;
+      const phoneNow = root.querySelector("#emPhone")?.value || member.phone;
       close();
       renderMain();
+      if (!removedLogin && username && password) openLoginWelcomeModal({ ...member, phone: phoneNow }, username, password);
     } catch (err) {
       alert(err.message);
     }
@@ -6358,7 +6386,7 @@ function openEditLoginModal(user) {
             <button type="button" class="password-toggle" data-toggle-for="elPassword">Show</button>
           </div>
           <button type="button" class="btn-ghost" id="genPasswordBtn" style="margin-top:6px;">🎲 Generate a new password</button>
-          <p class="muted small" id="genPasswordNote" style="display:none; margin-top:6px;">Copy this now — it can't be viewed again once saved (only reset).</p>
+          <p class="muted small" id="genPasswordNote" style="display:none; margin-top:6px;">When you save, a WhatsApp message with this password opens, ready to send. Passwords can't be viewed later (only reset).</p>
           <label>Access level</label>
           <select id="elAccess">
             <option value="staff" ${user.access_level === "staff" ? "selected" : ""}>Staff — everyday use, can't manage logins</option>
@@ -6405,6 +6433,7 @@ function openEditLoginModal(user) {
       });
       close();
       renderMain();
+      if (password) { const mem = (TEAM || []).find((m) => m.id === (user.team_id || user.teamId)); openLoginWelcomeModal(mem || { name: user.username }, username, password); }
     } catch (err) {
       alert(err.message);
     }
@@ -16046,6 +16075,12 @@ function openEditLeadModal(leadId) {
 
 // ---------- Settings — self-service message wording, admin only ----------
 const TEMPLATE_META = {
+  login_welcome: {
+    label: "Login details (welcome to the app)",
+    description: "Sent on WhatsApp right after you add a login or set a new password for someone (Team Manager → 👤 Profile → Account Details, or Add login). {password} is the one you just set.",
+    placeholders: ["name", "username", "password", "link"],
+    default: "Hi {name} 🙏 Welcome to the Together, Out Loud team app!\n\n*Your login*\n🔗 {link}\n👤 Username: {username}\n🔑 Password: {password}\n\n⚠️ Please change this password as soon as you log in: 👤 My Profile → Login.\n\n*What you can do in the app*\n📅 See every event you're on: date, venue, timings and the team\n✅ Accept or decline new events\n🚆 Your travel plan and tickets\n💰 Your fees, payments and ledger, and send expense claims with bills\n💬 Chat with Team TOL and each event's group\n🚫 Tell us the dates you're not available\n👤 Keep your details, bank and ID up to date\n\nTip: open the link on your phone and choose \"Add to Home Screen\" to use it like an app.\n\nTeam TOL",
+  },
   profile_complete_ask: {
     label: "Ask to complete details",
     description: "Sent from Team Manager → 📋 Complete details (💬 WhatsApp or ✉️ Email), to someone already on the team. {link} opens a page that asks only for what's missing.",
