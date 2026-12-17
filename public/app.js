@@ -3982,9 +3982,23 @@ async function renderQuotation(main) {
       await gmailStatus();
       const mailHtml = result.mailto.link
         ? `<div class="email-status sent">✉️ ${GMAIL && GMAIL.connected ? `<a href="#" id="qGmailSend">Send from ${escH(GMAIL.email || "Gmail")}</a> · or ` : ""}<a href="${result.mailto.link}">open in your email app</a></div>`
-        : `<div class="email-status unsent">✉️ Couldn't prepare email — ${result.mailto.reason}</div>`;
+        : !result.lead.email
+          ? `<div class="email-status unsent">✉️ No email for this client yet. Add it to send the quote by email:<div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;"><input id="qAddEmail" type="email" placeholder="client@example.com" style="flex:1; min-width:180px;" /><button class="btn-primary" id="qAddEmailBtn" type="button" style="padding:6px 14px;">Save & email</button></div></div>`
+          : `<div class="email-status unsent">✉️ Couldn't prepare email — ${result.mailto.reason}</div>`;
 
       main.querySelector("#sendStatus").innerHTML = waHtml + mailHtml;
+      main.querySelector("#qAddEmailBtn")?.addEventListener("click", async (e) => {
+        const em = main.querySelector("#qAddEmail").value.trim();
+        if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(em)) return alert("That email address doesn't look right.");
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          await api(`/api/leads/${result.lead.id}`, { method: "PATCH", body: JSON.stringify({ email: em }) });
+          const lead = { ...result.lead, email: em }; refreshLeads().catch(() => {});
+          const subj = subject || "Quotation — Together, Out Loud", text = cardLink ? withCardLinkAtEnd(body, cardLink) : body;
+          b.closest(".email-status").outerHTML = `<div class="email-status sent">✉️ Saved ${escH(em)} on the lead.</div>`;
+          emailClient(lead, subj, text);
+        } catch (err) { alert(err.message); b.disabled = false; }
+      });
       main.querySelector("#qGmailSend")?.addEventListener("click", (e) => { e.preventDefault(); openEmailCompose(result.lead, { subject: subject || "Quotation — Together, Out Loud", body: cardLink ? withCardLinkAtEnd(body, cardLink) : body }); });
       // Same-tab navigation, not window.open(..., "_blank") — on iOS Safari,
       // opening a wa.me link in a new tab leaves a blank tab behind once the
