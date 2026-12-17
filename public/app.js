@@ -5219,7 +5219,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       <input id="teamSearch" type="search" placeholder="🔍 Search by name, instrument, city, phone…" style="margin-bottom:10px;" autocomplete="off" />
       <div class="row-2" style="grid-template-columns:1fr 1fr 1fr;">
         <div><label>City</label><select id="teamCityFilter"></select></div>
-        <div><label>Instrument</label><select id="teamInstFilter"></select></div>
+        <div><label>Instrument / role</label><select id="teamInstFilter"></select></div>
         <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="artists">🎵 Artists</option><option value="core">· Core artists</option><option value="support">🛠 Support team</option><option value="social">💼 Employees</option></select></div>
       </div>
     </div>
@@ -5262,7 +5262,8 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
 
   const grid = main.querySelector("#teamGrid");
   const escT = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  TEAM.slice().sort((a, b) => (a.kind === "freelance" ? 1 : 0) - (b.kind === "freelance" ? 1 : 0) || a.name.localeCompare(b.name)).forEach((m) => {
+  const catRank = (m) => (m.kind === "social" ? 3 : isSupportMember(m) ? 2 : m.kind === "freelance" ? 1 : 0);
+  TEAM.slice().sort((a, b) => catRank(a) - catRank(b) || a.name.localeCompare(b.name)).forEach((m) => {
     const instList = [...new Map((m.instruments || m.specialty || m.role || "").split(/,|&| and /i).map((x) => x.replace(/ player$/i, "").trim()).filter(Boolean).map((x) => [x.toLowerCase(), x])).values()];
     const card = el(`
       <div class="card team-card" style="margin-bottom:6px; padding:10px 14px;">
@@ -5319,9 +5320,26 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
   });
   {
     const cities = [...new Set(TEAM.map((m) => m.base_city).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const insts = [...new Map(TEAM.flatMap((m) => (m.instruments || m.specialty || m.role || "").split(/,|&| and /i).map((x) => x.trim()).filter(Boolean)).map((x) => [x.toLowerCase(), x])).values()].sort((a, b) => a.localeCompare(b));
+    // Instrument / role list grouped by category; the Type filter narrows it to that category.
+    const catOf = (m) => (m.kind === "social" ? "social" : isSupportMember(m) ? "support" : "artist");
+    const supNames = new Set(supportTypeList().map((x) => x.toLowerCase()));
+    const skillGroups = { artist: new Map(), support: new Map(), social: new Map() };
+    TEAM.forEach((m) => (m.instruments || m.specialty || m.role || "").split(/,|&| and /i).map((x) => x.trim()).filter(Boolean).forEach((x) => {
+      const g = catOf(m) === "artist" && supNames.has(x.toLowerCase()) ? "support" : catOf(m);
+      skillGroups[g].set(x.toLowerCase(), x);
+    }));
     main.querySelector("#teamCityFilter").innerHTML = `<option value="">All cities</option>${cities.map((c) => `<option>${c}</option>`).join("")}`;
-    main.querySelector("#teamInstFilter").innerHTML = `<option value="">All instruments</option>${insts.map((c) => `<option>${c}</option>`).join("")}`;
+    const drawInstFilter = () => {
+      const k = main.querySelector("#teamKindFilter").value, sel = main.querySelector("#teamInstFilter"), was = sel.value;
+      const want = k === "support" ? ["support"] : k === "social" ? ["social"] : k === "artists" || k === "core" ? ["artist"] : ["artist", "support", "social"];
+      const head = { artist: "🎵 Instruments", support: "🛠 Support team", social: "💼 Employee roles" };
+      sel.innerHTML = `<option value="">${want.length === 1 ? (want[0] === "artist" ? "All instruments" : "All roles") : "All instruments & roles"}</option>` + want.map((g) => {
+        const xs = [...skillGroups[g].values()].sort((a, b) => (/^vocals?$/i.test(b) - /^vocals?$/i.test(a)) || a.localeCompare(b));
+        return xs.length ? `<optgroup label="${head[g]}">${xs.map((c) => `<option ${c === was ? "selected" : ""}>${escH(c)}</option>`).join("")}</optgroup>` : "";
+      }).join("");
+    };
+    drawInstFilter();
+    main.querySelector("#teamKindFilter").addEventListener("change", drawInstFilter);
     if (isAdmin) api("/api/team/duplicates").then((groups) => {
       if (!groups.length) return;
       const box = main.querySelector("#dupBanner");
