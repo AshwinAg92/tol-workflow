@@ -9863,7 +9863,7 @@ async function regFormPage(req, res, ok) {
 <div class="hp"><label>Website</label><input name="website" tabindex="-1" autocomplete="off"></div>
 <label>I'm joining as *</label><div class="tt">${Object.entries({ artist: ["🎵", "Artist", "Musician, paid per show"], support: ["🛠", "Support team", "Sound, lights, photos, video…"], social: ["💼", "Team member", "Monthly role (social media, office…)"] }).map(([k, [ic, t, d]]) => `<label class="tc${k === pre ? " on" : ""}"><input type="radio" name="team" value="${k}" ${k === pre ? "checked" : ""}><span><b>${ic} ${t}</b><span class="m">${d}</span></span></label>`).join("")}</div>
 <label>Full name (exactly as on your ID) *</label><input name="name" required maxlength="120">
-<div class="r2"><div><label>WhatsApp number *</label><input name="phone" type="tel" required maxlength="20"></div><div><label>Email</label><input name="email" type="email" maxlength="120"></div></div>
+<div class="r2"><div><label>WhatsApp number *</label><input name="phone" type="tel" required maxlength="20"></div><div><label>Email *</label><input name="email" type="email" required maxlength="120" placeholder="you@example.com"></div></div>
 <label id="pickLbl">${TXT[pre].pick}</label>
 <details id="instDd" class="c" style="margin-top:4px;padding:0"><summary style="cursor:pointer;list-style:none;padding:11px 12px;display:flex;justify-content:space-between;gap:8px;align-items:center"><span id="instSel" style="color:#7A6A5A">Choose from the list</span><span aria-hidden="true">&#9662;</span></summary>
 <div style="border-top:1px solid #E6D9C4;padding:10px 12px 0"><input id="instQ" type="search" placeholder="${TXT[pre].search}" autocomplete="off" style="margin:0"></div>
@@ -10061,6 +10061,7 @@ async function regSubmit(req, res) {
   };
   if (!data.name || !data.role || !data.city) return res.status(400).json({ error: "Please fill in name, role and base city." });
   if (data.phone.replace(/\D/g, "").length < 10) return res.status(400).json({ error: "Please enter a valid WhatsApp number." });
+  if (!looksLikeEmail(data.email)) return res.status(400).json({ error: "Please enter a valid email address. We send your event and travel updates there." });
   if (!req.body.consent) return res.status(400).json({ error: "Please tick the consent box." });
   const files = [1, 2, 3].map((n) => ({ n, f: (req.files?.["file" + n] || [])[0] })).filter((x) => x.f);
   if (!files.length || !files.some((x) => x.n === 1)) return res.status(400).json({ error: "Please attach a photo or PDF of your ID." });
