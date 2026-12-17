@@ -8473,6 +8473,10 @@ app.post("/api/leads/:id/no-travel", requireAuth, requireCapability("assign_team
   if (!(await leadInManagerScope(req.user, req.params.id))) return scopeDeny(res);
   const on = !!(req.body || {}).value;
   const ids = await comboLeadIds(req.params.id);
+  if (on) {
+    const planned = (await pool.query("SELECT 1 FROM travel_legs WHERE lead_id = ANY($1) LIMIT 1", [ids])).rows.length;
+    if (planned) return res.status(409).json({ error: "Travel is already planned for this event (journeys or tickets). Remove them in Manage travel first." });
+  }
   await pool.query("UPDATE leads SET no_travel = $1 WHERE id = ANY($2)", [on, ids]);
   logActivity(req, on ? "Marked: no travel needed for this event" : "Travel is needed again for this event", req.params.id);
   res.json({ ok: true, noTravel: on });

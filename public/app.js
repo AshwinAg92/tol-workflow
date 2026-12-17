@@ -7806,7 +7806,9 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             ${riderDocs.length === 0 ? `<p class="muted small" style="margin:0;">No riders uploaded yet — once a document labelled "Tech Rider" or "Hospitality Rider" is added under Documents, a send button appears here.</p>` : ""}
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-            <button class="btn-ghost" id="noTravelBtn">${lead.no_travel ? "↩ Travel is needed after all" : "🚫 No travel needed"}</button>
+            ${(() => { const comboIds = lead.combo_group_id ? LEADS.filter((x) => x.combo_group_id === lead.combo_group_id).map((x) => x.id) : [leadId]; const planned = !lead.no_travel && travelLegsAll.some((l) => comboIds.includes(l.lead_id));
+              return planned ? `<button class="btn-ghost" id="noTravelBtn" disabled title="Travel is already planned for this event. Remove its journeys in Manage travel first." style="opacity:.5; cursor:not-allowed;">🚫 No travel needed</button><span class="muted small" style="align-self:center;">Travel is planned, so this is off.</span>`
+                : `<button class="btn-ghost" id="noTravelBtn">${lead.no_travel ? "↩ Travel is needed after all" : "🚫 No travel needed"}</button>`; })()}
             ${isAdmin ? `<button class="btn-ghost" id="openTravelShareBtn">🪪 Send IDs & travel details to client</button>` : ""}
           </div>
           <label>Venue</label>
