@@ -4180,6 +4180,7 @@ function wireCalendarGrid(container) {
 // for that range and shows on the Calendar as a striped, "🚫 Blocked" cell.
 function openBlockedDatesModal(onChange) {
   const root = document.getElementById("modalRoot");
+  let editingId = null;
   function render() {
     root.innerHTML = `
       <div class="modal-overlay" id="overlay">
@@ -4187,13 +4188,29 @@ function openBlockedDatesModal(onChange) {
           <div class="modal-head"><h3>Blocked dates</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
           <div class="modal-body">
             <p class="muted small" style="margin-top:0;">Dates you block here can't be booked through the public enquiry form, and show up on the Calendar so nothing gets scheduled over them by mistake.</p>
-            ${BLOCKED_DATES.length === 0 ? `<p class="muted small">Nothing blocked right now.</p>` : BLOCKED_DATES.map((b) => `
+            ${BLOCKED_DATES.length === 0 ? `<p class="muted small">Nothing blocked right now.</p>` : BLOCKED_DATES.map((b) => b.id === editingId ? `
+              <div class="dash-list-item" style="background:#FBF6EC; padding:10px; border-radius:10px;">
+                <div class="row-2">
+                  <div><label>From</label><input id="beStart" type="date" value="${b.start_date}" /></div>
+                  <div><label>To (optional)</label><input id="beEnd" type="date" value="${b.end_date !== b.start_date ? b.end_date : ""}" /></div>
+                </div>
+                <label style="margin-top:8px;">Reason (optional, kept private)</label>
+                <input id="beReason" value="${escH(b.reason || "")}" />
+                <div style="display:flex; gap:8px; margin-top:10px;">
+                  <button class="btn-primary" id="beSave">Save</button>
+                  <button class="btn-ghost" id="beCancel">Cancel</button>
+                </div>
+              </div>
+            ` : `
               <div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <div>
                   <div>${fmtDate(b.start_date)}${b.end_date !== b.start_date ? ` – ${fmtDate(b.end_date)}` : ""}</div>
                   ${b.reason ? `<div class="muted small">${b.reason}</div>` : ""}
                 </div>
-                <button class="btn-ghost" data-remove-block="${b.id}" style="font-size:12px; padding:4px 8px; color:#A6432B;">Remove</button>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn-ghost" data-edit-block="${b.id}" style="font-size:12px; padding:4px 8px;">✏️ Edit</button>
+                  <button class="btn-ghost" data-remove-block="${b.id}" style="font-size:12px; padding:4px 8px; color:#A6432B;">Remove</button>
+                </div>
               </div>
             `).join("")}
             <div class="section-label" style="margin-top:16px;">Block new dates</div>
@@ -4219,6 +4236,28 @@ function openBlockedDatesModal(onChange) {
         BLOCKED_DATES = BLOCKED_DATES.filter((b) => b.id !== btn.dataset.removeBlock);
         render();
       });
+    });
+    root.querySelectorAll("[data-edit-block]").forEach((btn) => {
+      btn.addEventListener("click", () => { editingId = btn.dataset.editBlock; render(); root.querySelector("#beStart")?.focus(); });
+    });
+    root.querySelector("#beCancel")?.addEventListener("click", () => { editingId = null; render(); });
+    root.querySelector("#beSave")?.addEventListener("click", async () => {
+      const startDate = root.querySelector("#beStart").value;
+      const endDate = root.querySelector("#beEnd").value;
+      const reason = root.querySelector("#beReason").value.trim();
+      if (!startDate) return alert("Pick a start date first.");
+      const btn = root.querySelector("#beSave");
+      btn.disabled = true;
+      try {
+        const updated = await api(`/api/blocked-dates/${editingId}`, { method: "PUT", body: JSON.stringify({ startDate, endDate: endDate || null, reason: reason || null }) });
+        BLOCKED_DATES = BLOCKED_DATES.map((b) => (b.id === updated.id ? updated : b));
+        BLOCKED_DATES.sort((a, b) => a.start_date.localeCompare(b.start_date));
+        editingId = null;
+        render();
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+      }
     });
     root.querySelector("#bdAddBtn").addEventListener("click", async () => {
       const startDate = root.querySelector("#bdStart").value;

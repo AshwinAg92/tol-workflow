@@ -1419,6 +1419,18 @@ app.post("/api/blocked-dates", requireAuth, requireAdmin, async (req, res) => {
   res.status(201).json((await pool.query("SELECT * FROM blocked_dates WHERE id = $1", [id])).rows[0]);
 });
 
+app.put("/api/blocked-dates/:id", requireAuth, requireAdmin, async (req, res) => {
+  const { startDate, endDate, reason } = req.body;
+  if (!startDate) return res.status(400).json({ error: "startDate is required" });
+  const finalEnd = endDate || startDate;
+  if (finalEnd < startDate) return res.status(400).json({ error: "End date can't be before the start date" });
+  const old = (await pool.query("SELECT * FROM blocked_dates WHERE id = $1", [req.params.id])).rows[0];
+  if (!old) return res.status(404).json({ error: "Not found" });
+  await pool.query("UPDATE blocked_dates SET start_date = $2, end_date = $3, reason = $4 WHERE id = $1", [req.params.id, startDate, finalEnd, reason || null]);
+  logActivity(req, `Changed blocked dates ${old.start_date}${old.end_date !== old.start_date ? ` – ${old.end_date}` : ""} → ${startDate}${finalEnd !== startDate ? ` – ${finalEnd}` : ""}${reason ? ` (${reason})` : ""}`, null);
+  res.json((await pool.query("SELECT * FROM blocked_dates WHERE id = $1", [req.params.id])).rows[0]);
+});
+
 app.delete("/api/blocked-dates/:id", requireAuth, requireAdmin, async (req, res) => {
   await pool.query("DELETE FROM blocked_dates WHERE id = $1", [req.params.id]);
   res.status(204).end();

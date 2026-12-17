@@ -15,4 +15,6 @@ module.exports = [
     body: "Your details, travel needs, bank, ID cards and login are in one place: 👤 My Profile in the app, or the 👤 Details tab on your link page. Please keep them up to date, and change your password if you were sent one." },
   { n: 5, date: "2026-12-17", for: ["artist", "social"], title: "🎬 A 1-minute tour of the app",
     body: "New to the app? Watch the quick tour: togetheroutloud.in/team-app-tour", link: "/team-app-tour" },
+  { n: 6, date: "2026-12-17", for: ["admin"], title: "✏️ Edit blocked dates",
+    body: "Blocked dates now have an ✏️ Edit button — change the dates or the reason without removing and adding again." },
 ];
