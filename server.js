@@ -9908,6 +9908,132 @@ app.get("/join-us", async (req, res) => {
   regFormPage(req, res, !!link.enabled);
 });
 const regUpload = [upload.fields([{ name: "file1", maxCount: 1 }, { name: "file2", maxCount: 1 }, { name: "file3", maxCount: 1 }]), (req, res, next) => { req.body = harmless({ ...req.body }); next(); }];
+// ---------- "Complete your details" link for people already on the team ----------
+// Uses the member's own link token (team.portal_token). The page asks ONLY for what we don't have yet.
+const PROFILE_FIELDS = [
+  { k: "email", label: "Email" }, { k: "phone", label: "WhatsApp number" }, { k: "legalName", label: "Name as on ID" },
+  { k: "dob", label: "Date of birth" }, { k: "gender", label: "Gender" }, { k: "address", label: "Home address" },
+  { k: "emergencyName", label: "Emergency contact name" }, { k: "emergencyPhone", label: "Emergency contact phone" },
+  { k: "nearestStation", label: "Nearest station / airport" }, { k: "foodPref", label: "Food preference" },
+  { k: "idDoc", label: "ID document" }, { k: "bank", label: "Bank / UPI details" },
+];
+function profileGaps(m, idCount) {
+  const d = parseJson(m.reg_details), b = parseJson(m.bank);
+  const have = { email: m.email, phone: String(m.phone || "").replace(/\D/g, "").length >= 10, idDoc: idCount > 0, bank: (b.account && b.ifsc) || b.upi };
+  return PROFILE_FIELDS.filter((x) => !(x.k in have ? have[x.k] : d[x.k])).map((x) => x.k);
+}
+app.get("/api/team/profile-gaps", requireAuth, requireAdmin, async (req, res) => {
+  const rows = (await pool.query("SELECT id, name, kind, phone, email, reg_details, bank, portal_token, profile_updated_at FROM team ORDER BY name")).rows;
+  const ids = (await pool.query("SELECT team_id, count(*)::int n FROM team_id_docs GROUP BY team_id")).rows;
+  const idMap = Object.fromEntries(ids.map((r) => [r.team_id, r.n]));
+  res.json({ fields: PROFILE_FIELDS, people: rows.map((m) => ({ id: m.id, name: m.name, kind: m.kind, phone: m.phone, email: m.email, hasLink: !!m.portal_token, updatedAt: m.profile_updated_at, missing: profileGaps(m, idMap[m.id] || 0) })) });
+});
+// Make (or reuse) the member's link and return the complete-details URL.
+app.post("/api/team/:id/complete-link", requireAuth, requireAdmin, async (req, res) => {
+  const m = (await pool.query("SELECT id, name, phone, email, portal_token FROM team WHERE id = $1", [req.params.id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Not found" });
+  let token = m.portal_token;
+  if (!token) { token = crypto.randomBytes(18).toString("base64url"); await pool.query("UPDATE team SET portal_token = $1 WHERE id = $2", [token, m.id]); }
+  const url = `${SITE}/complete/${token}`;
+  if (req.body && req.body.email) {
+    if (!looksLikeEmail(m.email)) return res.status(400).json({ error: `There's no email for ${m.name} yet. Send the link on WhatsApp instead.` });
+    const row = (await pool.query("SELECT template FROM message_templates WHERE key = 'profile_complete_ask'")).rows[0];
+    const text = (row && row.template ? row.template : PROFILE_ASK_DEFAULT).replace(/\{name\}/g, String(m.name || "").trim().split(/\s+/)[0]).replace(/\{link\}/g, url);
+    const sent = await sendOutsideEmail({ to: m.email.trim(), subject: "Together, Out Loud — please complete your details", text });
+    if (!sent) return res.status(400).json({ error: "Email isn't set up. Connect Gmail in Settings → Connections & data." });
+    logActivity(req, `Emailed ${m.name} the complete-your-details link`, null);
+  }
+  res.json({ url, name: m.name, phone: m.phone, email: m.email });
+});
+const PROFILE_ASK_DEFAULT = "Hi {name}, this is Team TOL. We're updating our records so that bookings, travel and payments go smoothly. Please take two minutes to fill in the details we don't have yet: {link}\n\nIt only asks for what's missing. Thank you!";
+async function completeMember(token) {
+  if (String(token || "").length < 16) return null;
+  return (await pool.query("SELECT * FROM team WHERE portal_token = $1", [String(token)])).rows[0] || null;
+}
+app.get("/complete/:token", async (req, res) => {
+  const m = await completeMember(req.params.token);
+  const n = (await pool.query("SELECT count(*)::int n FROM team_id_docs WHERE team_id = $1", [m ? m.id : ""])).rows[0].n;
+  const css = `body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:560px;margin:0 auto}h1{font-size:23px;margin:0 0 4px}h3{margin:22px 0 0;font-size:16px}.m{color:#7A6A58;font-size:13px}label{display:block;font-size:13px;color:#7A6A58;margin:14px 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:11px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.r2{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:480px){.r2{grid-template-columns:1fr}}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-top:12px}button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:16px;cursor:pointer}button:disabled{opacity:.6}#err{color:#A6432B;margin-top:12px;font-size:14px}.ok{background:#EAF4EC;border:1px solid #CFE6D4;color:#2E6B3E;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:12px}`;
+  const head = (t) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${t}</title><style>${css}</style></head><body><div class="w"><div style="text-align:center;margin-bottom:14px"><img src="/logo.png?v=3" alt="" width="64" height="64" style="object-fit:contain"><div style="letter-spacing:.16em;font-size:12px;font-weight:700;color:#B5541C;margin-top:4px">TOGETHER, OUT LOUD</div></div>`;
+  if (!m) return res.status(404).send(head("Link not active") + `<h1>This link isn't active</h1><p class="m">Please ask Team TOL for a fresh link.</p></div></body></html>`);
+  res.setHeader("Cache-Control", "no-store");
+  const miss = new Set(profileGaps(m, n));
+  const first = escHtml(String(m.name || "").trim().split(/\s+/)[0]);
+  if (!miss.size) return res.send(head("All done") + `<h1>Thank you, ${first}!</h1><p class="m">We already have all your details. If something has changed, you can update it any time in your app under 👤 My Profile.</p></div></body></html>`);
+  const d = parseJson(m.reg_details);
+  const f = (k, html) => (miss.has(k) ? html : "");
+  const pair = (a, b) => (a && b ? `<div class="r2"><div>${a}</div><div>${b}</div></div>` : a || b);
+  res.send(head("Complete your details") + `<h1>Hi ${first}, please complete your details</h1>
+<p class="m">This asks only for what Team TOL doesn't have yet (${miss.size} item${miss.size === 1 ? "" : "s"}). Your details go only to our team and are used for bookings, travel and payments.</p>
+<form id="f" novalidate>
+${pair(f("email", `<label>Email *</label><input name="email" type="email" maxlength="120" required>`), f("phone", `<label>WhatsApp number *</label><input name="phone" type="tel" maxlength="20" required>`))}
+${f("legalName", `<label>Full name exactly as on your ID *</label><input name="legalName" maxlength="120" required value="${escHtml(m.name || "")}">`)}
+${pair(f("dob", `<label>Date of birth *</label><input name="dob" type="date" required>`), f("gender", `<label>Gender (for ticket booking) *</label><select name="gender" required><option value="">—</option><option>Male</option><option>Female</option><option>Other</option></select>`))}
+${f("address", `<label>Home address *</label><textarea name="address" rows="3" maxlength="300" required></textarea>`)}
+${pair(f("emergencyName", `<label>Emergency contact name *</label><input name="emergencyName" maxlength="80" required>`), f("emergencyPhone", `<label>Emergency contact phone *</label><input name="emergencyPhone" type="tel" maxlength="20" required>`))}
+${pair(f("nearestStation", `<label>Nearest railway station / airport *</label><input name="nearestStation" maxlength="120" required placeholder="e.g. NJP / Bagdogra">`), f("foodPref", `<label>Food preference *</label><select name="foodPref" required><option value="">—</option><option>Vegetarian</option><option>Jain</option><option>Eggetarian</option><option>Non-vegetarian</option><option>Vegan</option></select>`))}
+${!d.medical ? `<label>Any medical condition or allergy we should know about (optional)</label><input name="medical" maxlength="300">` : ""}
+${!d.instagram ? `<label>Instagram (optional)</label><input name="instagram" maxlength="80" placeholder="@handle">` : ""}
+${f("idDoc", `<h3>ID document *</h3><p class="m" style="margin:2px 0 0">A government ID so we can book your tickets. Photo or PDF, up to 8 MB.</p><div class="c"><label style="margin-top:0">Document type</label><select name="label1">${REG_LABELS.map((l) => `<option>${l}</option>`).join("")}</select><label>Photo or PDF</label><input type="file" name="file1" accept="image/*,application/pdf" required></div>`)}
+${f("bank", `<h3>Bank details (for your payments)</h3><p class="m" style="margin:2px 0 0">Fill in your bank account, or just a UPI ID.</p><div class="c"><label style="margin-top:0">Account holder name</label><input name="holder" maxlength="120"><div class="r2"><div><label>Account number</label><input name="account" inputmode="numeric" maxlength="24"></div><div><label>IFSC</label><input name="ifsc" maxlength="11" placeholder="e.g. SBIN0001234" style="text-transform:uppercase"></div></div><div class="r2"><div><label>Bank name</label><input name="bankName" maxlength="120"></div><div><label>UPI ID</label><input name="upi" maxlength="80" placeholder="name@bank"></div></div><label>PAN (optional)</label><input name="pan" maxlength="10" style="text-transform:uppercase"></div>`)}
+<label style="display:flex;gap:10px;align-items:flex-start;margin-top:18px"><input type="checkbox" name="consent" style="width:auto;margin-top:3px"> <span>I agree to share these details with Together, Out Loud for event bookings, travel and payments.</span></label>
+<div id="err"></div><button id="go" type="submit">Save my details</button></form>
+<div id="done" style="display:none"><h1>Thank you, ${first}!</h1><p>Your details are saved. You can update them any time in your app under 👤 My Profile.</p></div>
+</div><script>
+const f=document.getElementById('f');
+f.addEventListener('submit',async(e)=>{e.preventDefault();const er=document.getElementById('err'),b=document.getElementById('go');er.textContent='';
+for(const el of f.querySelectorAll('[required]')){if(!String(el.type==='file'?(el.files.length?'x':''):el.value).trim()){const lb=(el.previousElementSibling&&el.previousElementSibling.tagName==='LABEL')?el.previousElementSibling:el.parentElement.querySelector('label');er.textContent='Please fill in: '+(lb?lb.textContent:el.name).replace(' *','');el.focus();return}}
+if(f.bank===undefined&&f.account&&!(f.account.value.trim()&&f.ifsc.value.trim())&&!f.upi.value.trim()){er.textContent='Please add your bank account and IFSC, or a UPI ID.';return}
+if(f.file1&&f.file1.files[0]&&f.file1.files[0].size>8*1024*1024){er.textContent='The file must be under 8 MB.';return}
+if(!f.consent.checked){er.textContent='Please tick the box to agree.';return}
+b.disabled=true;b.textContent='Saving…';
+try{const r=await fetch(location.pathname,{method:'POST',body:new FormData(f)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Something went wrong. Please try again.');f.style.display='none';document.getElementById('done').style.display='block';window.scrollTo(0,0)}
+catch(x){er.textContent=x.message;b.disabled=false;b.textContent='Save my details'}});
+</script></body></html>`);
+});
+app.post("/complete/:token", regUpload, async (req, res) => {
+  const m = await completeMember(req.params.token);
+  if (!m) return res.status(404).json({ error: "This link isn't active. Please ask Team TOL for a fresh one." });
+  const b = req.body || {};
+  const ids = (await pool.query("SELECT count(*)::int n FROM team_id_docs WHERE team_id = $1", [m.id])).rows[0].n;
+  const miss = new Set(profileGaps(m, ids));
+  const sets = [], vals = [];
+  const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+  if (miss.has("email")) { const e = cleanText(b.email, 120); if (!looksLikeEmail(e)) return res.status(400).json({ error: "Please enter a valid email address." }); set("email", e); }
+  if (miss.has("phone")) { const p = cleanText(b.phone, 20); if (!p || p.replace(/\D/g, "").length < 10) return res.status(400).json({ error: "Please enter a valid WhatsApp number." }); set("phone", p); }
+  const details = parseJson(m.reg_details);
+  for (const [k, n] of Object.entries(PROFILE_KEYS)) {
+    const v = cleanText(b[k], n);
+    if (miss.has(k) && !v) return res.status(400).json({ error: "Please fill in: " + (PROFILE_FIELDS.find((x) => x.k === k) || { label: k }).label });
+    if (v && (miss.has(k) || ((k === "medical" || k === "instagram") && !details[k]))) details[k] = v;
+  }
+  if (details.dob && !isDayString(details.dob)) return res.status(400).json({ error: "Please pick a valid date of birth." });
+  set("reg_details", JSON.stringify(details));
+  if (miss.has("bank")) {
+    const { bank, error } = cleanBank(b);
+    if (error) return res.status(400).json({ error });
+    if (!((bank.account && bank.ifsc) || bank.upi)) return res.status(400).json({ error: "Please add your bank account and IFSC, or a UPI ID." });
+    set("bank", JSON.stringify(bank));
+  }
+  let file = null;
+  if (miss.has("idDoc")) {
+    file = req.files && req.files.file1 && req.files.file1[0];
+    if (!file) return res.status(400).json({ error: "Please upload an ID document." });
+    if (!ID_DOC_MIMES.test(file.mimetype || "") || file.size > 8 * 1024 * 1024) return res.status(400).json({ error: "Please upload a photo (JPG/PNG) or a PDF under 8 MB." });
+  }
+  const now = new Date().toISOString();
+  set("profile_updated_at", now);
+  vals.push(m.id);
+  await pool.query(`UPDATE team SET ${sets.join(", ")} WHERE id = $${vals.length}`, vals);
+  if (file) {
+    const label = REG_LABELS.includes(String(b.label1)) ? String(b.label1) : "Other document";
+    await pool.query("INSERT INTO team_id_docs (id, team_id, label, original_name, mime_type, file_data, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7)", [uuid(), m.id, label, file.originalname, file.mimetype, file.buffer, now]);
+  }
+  await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+    [uuid(), escHtml(`✅ ${m.name} completed their details (${miss.size} item${miss.size === 1 ? "" : "s"}: ${[...miss].map((k) => (PROFILE_FIELDS.find((x) => x.k === k) || { label: k }).label).join(", ")}).`), now]).catch(() => {});
+  res.json({ ok: true });
+});
+
 app.post("/join-us", regUpload, async (req, res) => {
   const link = await getRegLink();
   if (!link || !link.enabled) return res.status(404).json({ error: "Registrations are currently closed." });

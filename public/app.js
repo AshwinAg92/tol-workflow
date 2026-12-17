@@ -5164,6 +5164,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         ${isAdmin ? `<button class="btn-ghost" id="ratingsBtn">⭐ Ratings</button>` : ""}
         ${isAdmin ? `<button class="btn-ghost" id="regLinkBtn">\ud83d\udd17 Registration link</button>` : ""}
+        ${isAdmin ? `<button class="btn-ghost" id="completeBtn">📋 Complete details</button>` : ""}
         ${canManage ? `<button class="btn-ghost" id="addMemberBtn">+ Add with login</button>` : ""}
         ${canManage ? `<button class="btn-primary" id="addPersonBtn">+ Add person</button>` : ""}
       </div>
@@ -5391,6 +5392,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
   if (isAdmin) {
     const regLinkBtn = main.querySelector("#regLinkBtn");
     if (regLinkBtn) regLinkBtn.addEventListener("click", () => openRegistrationLinkModal());
+    main.querySelector("#completeBtn")?.addEventListener("click", () => openCompleteDetailsModal());
     main.querySelectorAll(".reg-review-btn").forEach((b) => b.addEventListener("click", () => {
       const reg = pendingRegs.find((r) => r.id === b.dataset.regId);
       if (reg) openRegistrationReviewModal(reg, async () => { TEAM = await api("/api/team"); renderTeam(main, "team"); });
@@ -8597,6 +8599,63 @@ function wireMemberIdSection(box, member, base = "team") {
       if (failed) alert(`${failed} file(s) didn't upload — use a JPG/PNG/PDF under 15 MB.`);
       draw();
     });
+  }
+  draw();
+}
+
+// Ask people already on the team to fill in what's missing (email, address, emergency contact, ID, bank…).
+async function openCompleteDetailsModal() {
+  const root = document.getElementById("modalRoot");
+  let data;
+  try { data = await api("/api/team/profile-gaps"); } catch (err) { return alert(err.message); }
+  const label = Object.fromEntries(data.fields.map((x) => [x.k, x.label]));
+  let show = "missing", kindF = "";
+  const typeOf = (p) => (p.kind === "social" ? "💼 Employee" : p.kind === "support" ? "🛠 Support" : "🎵 Artist");
+  const waNum = (p) => { const dgt = String(p.phone || "").replace(/\D/g, ""); return dgt.length === 10 ? "91" + dgt : dgt; };
+  function draw() {
+    const list = data.people.filter((p) => (show === "missing" ? p.missing.length : true) && (!kindF || (kindF === "artist" ? !["social", "support"].includes(p.kind) : p.kind === kindF)));
+    const incomplete = data.people.filter((p) => p.missing.length).length;
+    root.innerHTML = `
+      <div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:720px;">
+        <div class="modal-head"><h3>📋 Complete details</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          <p class="muted small" style="margin-top:0;">Each person gets their own link. It asks <b>only for what's missing</b> (email, address, emergency contact, ID, bank…) and saves straight into their profile. You get a notice when someone fills it in.</p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+            <select id="cdShow" style="width:auto;"><option value="missing" ${show === "missing" ? "selected" : ""}>Missing something (${incomplete})</option><option value="all" ${show === "all" ? "selected" : ""}>Everyone (${data.people.length})</option></select>
+            <select id="cdKind" style="width:auto;"><option value="">All types</option><option value="artist" ${kindF === "artist" ? "selected" : ""}>🎵 Artists</option><option value="support" ${kindF === "support" ? "selected" : ""}>🛠 Support team</option><option value="social" ${kindF === "social" ? "selected" : ""}>💼 Employees</option></select>
+          </div>
+          ${list.length ? list.map((p) => `<div class="card" style="padding:10px 12px; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:flex-start;">
+              <div style="min-width:0;"><b>${escH(p.name)}</b> <span class="muted small">· ${typeOf(p)}</span>
+                <div class="small" style="margin-top:3px; color:${p.missing.length ? "#A6432B" : "#2E6B3E"};">${p.missing.length ? "Missing: " + p.missing.map((k) => label[k] || k).join(", ") : "✓ All details in"}</div>
+                ${p.updatedAt ? `<div class="muted small">Last updated ${fmtDate(String(p.updatedAt).slice(0, 10))}</div>` : ""}</div>
+              ${p.missing.length ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn-ghost" data-cd-wa="${p.id}" style="font-size:12.5px; padding:5px 10px;" ${waNum(p).length >= 10 ? "" : "disabled title=\"No phone number\""}>💬 WhatsApp</button>
+                <button class="btn-ghost" data-cd-mail="${p.id}" style="font-size:12.5px; padding:5px 10px;" ${p.email ? "" : "disabled title=\"No email yet\""}>✉️ Email</button>
+                <button class="btn-ghost" data-cd-copy="${p.id}" style="font-size:12.5px; padding:5px 10px;">🔗 Copy link</button>
+              </div>` : ""}
+            </div></div>`).join("") : `<p class="muted">Everyone's details are complete. 🎉</p>`}
+        </div>
+        <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
+      </div></div>`;
+    const close = () => (root.innerHTML = "");
+    root.querySelector("#closeModal").addEventListener("click", close);
+    root.querySelector("#cancelModal").addEventListener("click", close);
+    root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+    root.querySelector("#cdShow").addEventListener("change", (e) => { show = e.target.value; draw(); });
+    root.querySelector("#cdKind").addEventListener("change", (e) => { kindF = e.target.value; draw(); });
+    const linkFor = (id, body) => api(`/api/team/${id}/complete-link`, { method: "POST", body: JSON.stringify(body || {}) });
+    root.querySelectorAll("[data-cd-wa]").forEach((b) => b.addEventListener("click", async () => {
+      const p = data.people.find((x) => x.id === b.dataset.cdWa);
+      try { const r = await linkFor(p.id); goWhatsApp(`https://wa.me/${waNum(p)}?text=${encodeURIComponent(tplText("profile_complete_ask", { name: String(p.name || "").trim().split(/\s+/)[0], link: r.url }))}`); b.textContent = "✓ Opened WhatsApp"; } catch (err) { alert(err.message); }
+    }));
+    root.querySelectorAll("[data-cd-mail]").forEach((b) => b.addEventListener("click", async () => {
+      const p = data.people.find((x) => x.id === b.dataset.cdMail); b.disabled = true;
+      try { await linkFor(p.id, { email: true }); b.textContent = "✓ Emailed"; } catch (err) { alert(err.message); b.disabled = false; }
+    }));
+    root.querySelectorAll("[data-cd-copy]").forEach((b) => b.addEventListener("click", async () => {
+      try { const r = await linkFor(b.dataset.cdCopy); try { await navigator.clipboard.writeText(r.url); b.textContent = "✓ Copied"; } catch { prompt("Copy this link:", r.url); } } catch (err) { alert(err.message); }
+    }));
   }
   draw();
 }
@@ -16030,6 +16089,12 @@ function openEditLeadModal(leadId) {
 
 // ---------- Settings — self-service message wording, admin only ----------
 const TEMPLATE_META = {
+  profile_complete_ask: {
+    label: "Ask to complete details",
+    description: "Sent from Team Manager → 📋 Complete details (💬 WhatsApp or ✉️ Email), to someone already on the team. {link} opens a page that asks only for what's missing.",
+    placeholders: ["name", "link"],
+    default: "Hi {name}, this is Team TOL. We're updating our records so that bookings, travel and payments go smoothly. Please take two minutes to fill in the details we don't have yet: {link}\n\nIt only asks for what's missing. Thank you!",
+  },
   reg_approved_email: {
     label: "Email: registration accepted",
     description: "Emailed automatically to someone who registered, when you press \"Approve & add to Team\" (only if they gave an email). {category} is Artist, Support team or Employee.",
