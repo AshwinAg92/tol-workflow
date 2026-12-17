@@ -18209,6 +18209,20 @@ function renderPerformerTabBar() {
   tabsEl.innerHTML = tabs.map((t) => `<button class="performer-tab${performerTab === t.id ? " active" : ""}" data-performer-tab="${t.id}">${t.label}${t.badge > 0 ? `<span class="tab-dot"></span>` : ""}</button>`).join("");
   tabsEl.querySelectorAll("[data-performer-tab]").forEach((btn) => btn.addEventListener("click", () => { performerTab = btn.dataset.performerTab; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
 }
+// Social media Home: the next few events from All events in one compact list (date · place · plan status), tap to plan.
+function perfSocialComingHtml(portal) {
+  const today = todayYmd(), mine = new Set((portal.upcoming || []).filter((e) => e.status !== "declined").map((e) => e.leadId));
+  const evs = (portal.schedule || (portal.upcoming || []).map((e) => ({ leadId: e.leadId, date: e.date, place: e.place, experience: e.experience }))).filter((e) => String(e.date) >= today);
+  if (!evs.length) return `<div class="section-label">Coming up</div><p class="muted small">No confirmed events coming up.</p>`;
+  return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><div class="section-label">Coming up</div>${portal.schedule && evs.length > 5 ? `<button type="button" class="btn-ghost" id="perfSeeAll" style="font-size:12.5px; padding:4px 10px;">All ${evs.length} events ›</button>` : ""}</div>
+    <div class="card perf-coming-list" style="margin-bottom:16px;">${evs.slice(0, 5).map((e) => { const d = new Date(e.date + "T00:00:00");
+      return `<button type="button" class="perf-coming" data-cn-open="${perfEsc(e.leadId)}">
+        <span class="perf-coming-d"><b>${d.getDate()}</b><span>${d.toLocaleDateString("en-IN", { month: "short" })}</span></span>
+        <span class="perf-coming-m"><b>${perfEsc(e.place)}</b><span class="muted small">${perfEsc(e.eventType ? packageName(e.eventType) : e.experience || "")}${e.eventTime ? ` · ${perfEsc(fmtTimeHM(e.eventTime))}` : ""}</span>
+          <span class="small" style="color:${e.cn && e.cn.plan ? "#1C7A80" : "#8A6A54"};">${mine.has(e.leadId) ? "You're going · " : ""}${e.cn ? (e.cn.plan ? "📝 Plan ready" : "No plan yet") : "Open"}</span></span>
+        <span class="perf-coming-go">›</span>
+      </button>`; }).join("")}</div>`;
+}
 const perfGoTab = (tab) => { performerTab = tab; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); };
 
 function renderPerformerTabContent() {
@@ -18238,7 +18252,7 @@ function renderPerformerTabContent() {
           ${recentN.length > 4 ? `<button class="link small" id="perfMoreUpdates" style="margin-top:6px;">+ ${recentN.length - 4} more</button>` : ""}
         </div>`;
       })()}
-      ${next ? `
+      ${portal.kind === "social" ? perfSocialComingHtml(portal) : next ? `
         <div class="section-label">Next up</div>
         <button type="button" class="card perf-next" data-open-event="${perfEsc(next.leadId)}">
           <div style="display:flex; justify-content:space-between; gap:8px;"><b style="font-size:17px;">${perfEsc(next.place)}</b><span class="muted small">${fmtDate(next.date)}</span></div>
@@ -18252,14 +18266,16 @@ function renderPerformerTabContent() {
         <span><span class="muted small">Coming up</span><b class="mono">${inr(money.upcoming)}</b></span>
         <span><span class="muted small">Received this month</span><b class="mono" style="color:#1C7A80;">${inr(money.receivedThisMonth)}</b></span>
       </button>
-      <div class="section-label" style="margin-top:16px;">Calendar</div>
-      <div class="card" id="perfCalCard" style="margin-bottom:16px;">${performerCalendarMarkup(all)}</div>
+      ${portal.kind === "social" ? "" : `<div class="section-label" style="margin-top:16px;">Calendar</div>
+      <div class="card" id="perfCalCard" style="margin-bottom:16px;">${performerCalendarMarkup(all)}</div>`}
       <div class="card" id="pushNotifBanner" style="margin-bottom:16px; display:none;"></div>
       <p class="muted small" style="text-align:center; margin:24px 0 8px;">Can't make a date? <button type="button" class="link small" id="perfUnavailLink" style="color:inherit; text-decoration:underline;">Tell the team</button></p>`;
     body.querySelector("#perfUnavailLink").addEventListener("click", openUnavailModal);
     body.querySelector("#homeMoney").addEventListener("click", () => perfGoTab("money"));
     wirePerfNeeds(body, portal);
-    wireCalendarGridPerformer(document.getElementById("perfCalCard"), all);
+    if (document.getElementById("perfCalCard")) wireCalendarGridPerformer(document.getElementById("perfCalCard"), all);
+    body.querySelectorAll("[data-cn-open]").forEach((r) => r.addEventListener("click", () => openSocialContent(r.dataset.cnOpen)));
+    body.querySelector("#perfSeeAll")?.addEventListener("click", () => perfGoTab("schedule"));
     if (!performerEmbedded) wirePushNotifBanner(body.querySelector("#pushNotifBanner"));
     ["#perfAllUpdates", "#perfMoreUpdates"].forEach((sel) => body.querySelector(sel)?.addEventListener("click", () => { performerTab = "messages"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
     body.querySelectorAll("[data-home-dismiss]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -18325,7 +18341,9 @@ function renderPerformerTabContent() {
         <div style="font-size:17px;"><b>${starsText(portal.myRatings.overall)}</b> <span class="muted small">overall · ${portal.myRatings.count} ratings</span></div>
         ${RATING_KEYS.map(([k, label]) => `<div><span class="muted">${label}</span> ${starsText(portal.myRatings[k])}</div>`).join("")}
         <div class="muted small">Anonymous — averaged from your teammates' ratings after each event.</div>` : `<div class="muted small">Your averages show here after ${3} ratings (${portal.myRatings.count} so far).</div>`}</div>` : ""}
-      ${list.length ? list.map((e) => perfEventRow(e)).join("") : `<p class="muted small">${perfEventsView === "past" ? (portal.kind === "social" ? "No covered events yet." : "No played events yet.") : "No upcoming events assigned to you."}</p>`}`;
+      ${list.length ? list.map((e) => perfEventRow(e)).join("") : `<p class="muted small">${perfEventsView === "past" ? (portal.kind === "social" ? "No covered events yet." : "No played events yet.") : "No upcoming events assigned to you."}</p>`}
+      ${portal.kind === "social" && performerTab === "events" ? `<div class="section-label" style="margin-top:16px;">Calendar</div><div class="card" id="perfCalCard" style="margin-bottom:16px;">${performerCalendarMarkup(all)}</div>` : ""}`;
+    if (document.getElementById("perfCalCard")) wireCalendarGridPerformer(document.getElementById("perfCalCard"), all);
     body.querySelectorAll("[data-seg]").forEach((b) => b.addEventListener("click", () => { perfEventsView = b.dataset.seg; renderPerformerTabContent(); }));
     wireRows();
     return;

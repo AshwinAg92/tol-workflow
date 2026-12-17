@@ -1009,3 +1009,12 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .pf-tabs { display: flex; gap: 4px; padding: 0 18px; border-bottom: 1px solid #EFE6D4; flex-wrap: wrap; }
 .pf-tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; font: inherit; font-weight: 600; color: var(--muted, #8A7A66); cursor: pointer; }
 .pf-tab.on { color: var(--accent, #C4612A); border-bottom-color: var(--accent, #C4612A); }
+
+/* Social media Home: compact "Coming up" list */
+.perf-coming-list { padding:4px 14px; }
+.perf-coming { display:flex; align-items:center; gap:12px; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid #F0E6D6; padding:10px 0; font:inherit; color:inherit; cursor:pointer; }
+.perf-coming:last-child { border-bottom:0; }
+.perf-coming-d { display:flex; flex-direction:column; align-items:center; min-width:42px; padding:4px 0; border-radius:10px; background:#FBF1E4; line-height:1.1; }
+.perf-coming-d b { font-size:17px; } .perf-coming-d span { font-size:11px; color:#8A7A6C; text-transform:uppercase; }
+.perf-coming-m { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; overflow-wrap:anywhere; }
+.perf-coming-go { color:#C1602B; font-size:18px; }
