@@ -1297,6 +1297,8 @@ function quoteCardFields(f) {
   if (f.location) rows.push(["Venue", f.location]);
   if (f.guests) rows.push(["Guests", String(f.guests)]);
   if (f.pcs) rows.push(["Musicians", String(f.pcs)]);
+  const crewNames = QUOTE_CREW.filter((c) => (f.crew || []).includes(c.key)).map((c) => c.label);
+  if (crewNames.length) rows.push(["Crew", crewNames.join(" + ")]);
   if (f.duration && f.format && !/pheras/i.test(f.format)) rows.push(["Duration", String(f.duration)]);
   return { rows, amount: inr(f.charges), b2b: f.isB2b ? inr(f.b2bCharges) : "" };
 }
@@ -1357,11 +1359,11 @@ async function makeQuoteCard(lead, f, wide) {
     const px = 700, py = 120, pw = 420, ph = 390;
     cardRoundRect(g, px, py, pw, ph, 28); g.fillStyle = "rgba(255,255,255,0.72)"; g.fill();
     g.strokeStyle = "rgba(193,96,43,0.4)"; g.lineWidth = 2; g.stroke();
-    center("PERFORMANCE CHARGES", py + 70, `700 18px ${SANS}`, "#8A6A54", 4, px + pw / 2);
+    center((f.crew || []).length ? "TOTAL CHARGES" : "PERFORMANCE CHARGES", py + 70, `700 18px ${SANS}`, "#8A6A54", 4, px + pw / 2);
     const amt = amount || "To be shared";
     fit(amt, 84, 36, pw - 60, 700, SERIF); center(amt, py + 170, g.font, "#C1602B", 0, px + pw / 2);
     if (b2b) center(`B2B rate  ${b2b}`, py + 222, `600 26px ${SANS}`, "#2B2420", 0, px + pw / 2);
-    const meta = [f.pcs ? `${f.pcs} musicians` : "", f.guests ? `${f.guests} guests` : ""].filter(Boolean).join("  ·  ");
+    const meta = [f.pcs ? `${f.pcs} musicians${(f.crew || []).length ? ` + ${f.crew.length} crew` : ""}` : "", f.guests ? `${f.guests} guests` : ""].filter(Boolean).join("  ·  ");
     if (meta) center(meta, py + 290, `500 24px ${SANS}`, "#4A3A30", 0, px + pw / 2);
     center("Valid for 7 days", py + 340, `italic 400 24px ${SERIF}`, "#8A6A54", 0, px + pw / 2);
     center("With love, Team Together, Out Loud", 570, `italic 400 24px ${SERIF}`, "#8A6A54");
@@ -1708,6 +1710,9 @@ async function downloadQuotePDF({ clientName, date, fields, shareOptions = null 
   doc.setTextColor(...PDF_COLORS.dark);
   doc.text(`•  Pcs (No. of Musicians): ${fields.pcs || "—"}`, marginX + 4, y);
   y += 6;
+  const pdfCrew = QUOTE_CREW.filter((c) => (fields.crew || []).includes(c.key));
+  pdfCrew.forEach((c) => { doc.text(`•  ${c.label} (${c.desc}): Rs. ${QUOTE_CREW_FEE.toLocaleString("en-IN")}/-`, marginX + 4, y); y += 6; });
+  if (pdfCrew.length && fields.pcs) { doc.text(`•  Total team travelling: ${Number(fields.pcs) + pdfCrew.length}`, marginX + 4, y); y += 6; }
   if (!isPheras) {
     doc.text(`•  Format: ${fields.formatType || "—"}`, marginX + 4, y);
     y += 4;
@@ -3324,7 +3329,27 @@ async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {
 // editable draft in the exact wording he uses, tweaks anything he wants,
 // then sends via WhatsApp/email. No code change ever needed to adjust
 // wording, amount, or format — the textarea is the source of truth.
-function buildQuoteText({ eventType, format, location, date, occasion, guests, duration, setPieces, formatType, charges, firstName, remarks, isB2b, b2bCharges }) {
+// Technical crew that travels with the band for big Bhajan Jamming crowds (500+). Each one adds a fixed amount to the quote.
+const QUOTE_CREW = [
+  { key: "sound", label: "Sound Engineer", icon: "🎛️", desc: "handles the live mix with the venue's sound vendor" },
+  { key: "led", label: "LED Operator", icon: "🖥️", desc: "runs our visuals on the LED wall" },
+];
+const QUOTE_CREW_FEE = 10000;
+// Bhajan Jamming with a guest count above 500 (the biggest number in "500–1000", "1000+", "More than 1000"…).
+function quoteNeedsCrew(eventType, guests) {
+  if (eventType !== "jam") return false;
+  const nums = String(guests || "").replace(/,/g, "").match(/\d+/g);
+  return !!nums && Math.max(...nums.map(Number)) > 500;
+}
+const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}/-`;
+function buildQuoteText({ eventType, format, location, date, occasion, guests, duration, setPieces, formatType, charges, firstName, remarks, isB2b, b2bCharges, crew = [] }) {
+  const crewOn = QUOTE_CREW.filter((c) => crew.includes(c.key)), crewSum = crewOn.length * QUOTE_CREW_FEE;
+  const team = (Number(setPieces) || 0) + crewOn.length;
+  const crewBlock = !crewOn.length ? "" : `
+*TECHNICAL CREW* _(for crowds of 500+)_
+${crewOn.map((c) => `${c.icon} ${c.label}: ${c.desc} — ${rupees(QUOTE_CREW_FEE)}`).join("\n")}
+${charges ? `\n💰 *Total: ${rupees(Number(charges) + crewSum)}*${isB2b ? ` (B2C) · *${rupees(Number(b2bCharges ?? (charges - B2B_DISCOUNT)) + crewSum)}* (B2B)` : ""}` : ""}${team > crewOn.length ? `\n👥 *Total team travelling: ${team}* (please plan travel, stay and food for ${team})` : ""}
+`;
   const amountLine = !charges
     ? "________"
     : isB2b
@@ -3347,7 +3372,7 @@ ${isPheras ? "" : "⏱️ *Duration:* {duration}\n"}
 *PERFORMANCE DETAILS*
 🎸 Pcs (No. of Musicians): {setPieces}
 ${isPheras ? "" : "🎤 Format: {formatType}\n"}💰 *Performance Charges: {amountLine}*
-
+{crewBlock}
 *SESSION CONDITIONS*
 {sessionConditions}
 
@@ -3369,8 +3394,10 @@ Warmly,
 *Together, Out Loud*
 📷 Instagram: https://www.instagram.com/togetheroutloudclub
 🌐 togetheroutloud.in`;
-  const tpl = MESSAGE_TEMPLATES[`quotation_${eventType}`] || fallback;
+  let tpl = MESSAGE_TEMPLATES[`quotation_${eventType}`] || fallback;
+  if (crewBlock && !tpl.includes("{crewBlock}")) tpl = /\{amountLine\}[^\n]*\n/.test(tpl) ? tpl.replace(/(\{amountLine\}[^\n]*\n)/, "$1{crewBlock}") : tpl + "\n{crewBlock}";
   return fillTemplate(tpl, {
+    crewBlock,
     formatUpper: (format || "").toUpperCase(),
     location: location || "",
     date: date || "",
@@ -3542,6 +3569,8 @@ async function renderQuotation(main) {
             <select id="qFormatType">${CONFIG.packages.map((p) => `<option value="${p.name}">${p.name}</option>`).join("")}</select>
           </div>
         </div>
+        <div id="qCrewWrap" style="margin-top:10px;"><label>Technical crew <span class="muted small">— ₹${QUOTE_CREW_FEE.toLocaleString("en-IN")} each, added to the quote. Ticked automatically for Bhajan Jamming above 500 guests.</span></label>
+          <div style="display:flex; gap:16px; flex-wrap:wrap;">${QUOTE_CREW.map((c) => `<label style="display:inline-flex; gap:6px; align-items:center; font-weight:500; margin:0;"><input type="checkbox" id="qCrew_${c.key}" data-crew="${c.key}" style="width:auto;" /> ${c.icon} ${c.label}</label>`).join("")}</div></div>
         <label>Performance charges (₹)</label>
         <input id="qCharges" type="number" placeholder="e.g. 50000" />
         <div id="qB2bChargesWrap" style="display:none;">
@@ -3631,6 +3660,17 @@ async function renderQuotation(main) {
 
   // Looks up the fixed rate for this lead's format + musician count, if one exists,
   // and fills it in — still fully editable by hand for anything non-standard.
+  // Crew ticks follow the rule (Bhajan Jamming, 500+ guests) until someone changes them by hand.
+  let crewTouched = false;
+  main.querySelectorAll("[data-crew]").forEach((c) => c.addEventListener("change", () => { crewTouched = true; generateDraft(); }));
+  const quoteCrew = () => [...main.querySelectorAll("[data-crew]")].filter((c) => c.checked).map((c) => c.dataset.crew);
+  const quoteCrewSum = () => quoteCrew().length * QUOTE_CREW_FEE;
+  function applyCrewRule() {
+    if (crewTouched) return;
+    const on = quoteNeedsCrew(main.querySelector("#qPackage").value, main.querySelector("#qGuests").value);
+    main.querySelectorAll("[data-crew]").forEach((c) => { c.checked = on; });
+  }
+  main.querySelector("#qGuests").addEventListener("input", () => { applyCrewRule(); });
   function applyStandardPricing() {
     const selectedPackage = main.querySelector("#qPackage").value;
     const pcs = main.querySelector("#qSet").value;
@@ -3673,8 +3713,10 @@ async function renderQuotation(main) {
     main.querySelector("#qB2bCharges").value = "";
     b2bChargesTouched = false;
     main.querySelector("#qRemarks").value = "";
+    crewTouched = false;
     updatePackageDependentFields();
     applyStandardPricing();
+    applyCrewRule();
 
     // Everything the client already told us on the enquiry form, surfaced here
     // so whoever's quoting doesn't have to flip back to Leads to check it.
@@ -3720,6 +3762,7 @@ async function renderQuotation(main) {
       firstName: lead ? leadFirstName(lead) : "",
       isB2b: !!(lead && lead.is_b2b),
       b2bCharges: main.querySelector("#qB2bCharges").value,
+      crew: quoteCrew(),
     });
   }
 
@@ -3728,6 +3771,8 @@ async function renderQuotation(main) {
     main.querySelector("#qSubject").value = `Quotation for ${packageName(e.target.value)} — Together, Out Loud`;
     updatePackageDependentFields();
     applyStandardPricing();
+    crewTouched = false;
+    applyCrewRule();
     generateDraft();
   });
   main.querySelector("#qSet").addEventListener("input", () => { applyStandardPricing(); });
@@ -3774,7 +3819,7 @@ async function renderQuotation(main) {
       const result = await api(`/api/leads/${leadId}/quote`, {
         method: "POST",
         body: JSON.stringify({
-          amount: charges || null, subject, body,
+          amount: charges ? Number(charges) + quoteCrewSum() : null, subject, body,
           pcs: main.querySelector("#qSet").value || null,
           eventType: main.querySelector("#qPackage").value,
           duration: (main.querySelector("#qPackage").value === "pheras") ? null : (main.querySelector("#qDuration").value || null),
@@ -3824,9 +3869,10 @@ async function renderQuotation(main) {
       guests: main.querySelector("#qGuests").value,
       duration: main.querySelector("#qDuration").value,
       pcs: main.querySelector("#qSet").value,
-      charges: main.querySelector("#qCharges").value,
+      charges: main.querySelector("#qCharges").value ? Number(main.querySelector("#qCharges").value) + quoteCrewSum() : "",
       isB2b: !!(lead && lead.is_b2b),
-      b2bCharges: main.querySelector("#qB2bCharges").value,
+      b2bCharges: main.querySelector("#qB2bCharges").value ? Number(main.querySelector("#qB2bCharges").value) + quoteCrewSum() : "",
+      crew: quoteCrew(),
     };
   }
   main.querySelector("#quoteCardBtn").addEventListener("click", async () => {
@@ -3875,9 +3921,10 @@ async function renderQuotation(main) {
           duration: main.querySelector("#qDuration").value,
           pcs: main.querySelector("#qSet").value,
           formatType: main.querySelector("#qFormatType").value,
-          charges: main.querySelector("#qCharges").value,
+          charges: main.querySelector("#qCharges").value ? Number(main.querySelector("#qCharges").value) + quoteCrewSum() : "",
           isB2b: !!(lead && lead.is_b2b),
-          b2bCharges: main.querySelector("#qB2bCharges").value,
+          b2bCharges: main.querySelector("#qB2bCharges").value ? Number(main.querySelector("#qB2bCharges").value) + quoteCrewSum() : "",
+          crew: quoteCrew(),
         },
       });
     } finally {
@@ -15962,7 +16009,7 @@ const TEMPLATE_META = {
   },
 };
 
-const QUOTE_TEMPLATE_PLACEHOLDERS = ["firstName", "formatUpper", "location", "date", "occasion", "guests", "duration", "setPieces", "formatType", "amountLine", "sessionConditions", "remarks"];
+const QUOTE_TEMPLATE_PLACEHOLDERS = ["firstName", "formatUpper", "location", "date", "occasion", "guests", "duration", "setPieces", "formatType", "amountLine", "crewBlock", "sessionConditions", "remarks"];
 
 // ---------- Website content management (CMS for the marketing site) ----------
 // 919832302001 -> "+91 98323 02001" for the Website > Contact numbers boxes.
