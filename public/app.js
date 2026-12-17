@@ -3648,6 +3648,7 @@ async function renderQuotation(main) {
         <label>Message</label>
         <textarea id="qBody" rows="18" style="width:100%; font-family:'JetBrains Mono',monospace; font-size:12.5px; padding:10px; border:1px solid #DDD5C4; border-radius:6px;"></textarea>
         <button class="btn-primary full" id="sendQuoteBtn" style="margin-top:12px;">💬 Mark as quoted & prepare messages</button>
+        <button class="btn-ghost full" id="copyQuoteBtn" style="margin-top:8px;">📋 Copy quote & mark as quoted</button>
         <button class="btn-ghost full" id="downloadQuotePdfBtn" style="margin-top:8px;">📄 Download quote as PDF</button>
         <button class="btn-ghost full" id="quoteCardBtn" style="margin-top:8px;">🖼️ Preview / download quote card</button>
         <div id="sendStatus"></div>
@@ -3865,8 +3866,36 @@ async function renderQuotation(main) {
     return true;
   }
 
+  // "Copy quote" runs the same steps as Mark as quoted, but copies the text instead of opening WhatsApp.
+  // The clipboard write starts on the click itself (browsers only allow copying right after a tap) and
+  // is filled in once the quote is saved and its card link is ready.
+  let quoteCopyMode = false, quoteCopyResolve = null, quoteCopyDone = null, quoteCopiedEarly = false;
+  const copyNow = (t) => { // synchronous, inside the tap itself
+    try { const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed; top:0; left:-9999px;"; document.body.appendChild(ta); ta.select(); const ok = document.execCommand("copy"); ta.remove(); return ok; } catch { return false; }
+  };
+  const copyQuoteText = async (t) => {
+    try { await navigator.clipboard.writeText(t); return true; } catch { /* older way below */ }
+    try {
+      const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed; top:0; left:-9999px;";
+      document.body.appendChild(ta); ta.select(); const ok = document.execCommand("copy"); ta.remove(); return ok;
+    } catch { return false; }
+  };
+  main.querySelector("#copyQuoteBtn").addEventListener("click", () => {
+    quoteCopyMode = true; quoteCopyDone = null; quoteCopyResolve = null;
+    // Copy the text straight away; the card link is added below once it's ready (if the browser allows).
+    quoteCopiedEarly = copyNow(main.querySelector("#qBody").value);
+    try {
+      if (window.ClipboardItem && navigator.clipboard?.write) {
+        const p = new Promise((res) => { quoteCopyResolve = res; });
+        quoteCopyDone = navigator.clipboard.write([new ClipboardItem({ "text/plain": p.then((t) => new Blob([t], { type: "text/plain" })) })]).then(() => true, () => false);
+      }
+    } catch { quoteCopyDone = null; }
+    main.querySelector("#sendQuoteBtn").click();
+  });
   main.querySelector("#sendQuoteBtn").addEventListener("click", async () => {
-    if (!validateQuoteFields()) return;
+    const copyOnly = quoteCopyMode, copiedEarly = quoteCopiedEarly; quoteCopyMode = false; quoteCopiedEarly = false;
+    const copyResolve = quoteCopyResolve, copyDone = quoteCopyDone; quoteCopyResolve = null; quoteCopyDone = null;
+    if (!validateQuoteFields()) { copyResolve?.(""); return; }
     const leadId = leadSelect.value;
     const body = main.querySelector("#qBody").value;
     const subject = main.querySelector("#qSubject").value;
@@ -3910,7 +3939,17 @@ async function renderQuotation(main) {
           ? `<div class="email-status unsent">✉️ No email for this client yet. Add it to send the quote by email:<div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;"><input id="qAddEmail" type="email" placeholder="client@example.com" style="flex:1; min-width:180px;" /><button class="btn-primary" id="qAddEmailBtn" type="button" style="padding:6px 14px;">Save & email</button></div></div>`
           : `<div class="email-status unsent">✉️ Couldn't prepare email — ${result.mailto.reason}</div>`;
 
-      main.querySelector("#sendStatus").innerHTML = waHtml + mailHtml;
+      const quoteText = cardLink ? withCardLinkAtEnd(body, cardLink) : body;
+      let copyHtml = "";
+      if (copyOnly) {
+        let copied = false;
+        if (copyResolve && copyDone) { copyResolve(quoteText); copied = await copyDone; }
+        if (!copied) copied = await copyQuoteText(quoteText);
+        if (!copied && copiedEarly) copied = true; // the text was copied on the tap (without the card link)
+        copyHtml = `<div class="email-status sent">📋 ${copied ? "Quote copied and marked as quoted — paste it into WhatsApp Web, email or anywhere." : "Marked as quoted."} <a href="#" id="qCopyAgain">${copied ? "Copy again" : "Copy the quote"}</a></div>`;
+      }
+      main.querySelector("#sendStatus").innerHTML = copyHtml + (copyOnly ? (result.whatsapp.link ? `<div class="email-status sent">💬 <a href="${result.whatsapp.link}">Open in WhatsApp</a> instead</div>` : "") : waHtml) + mailHtml;
+      main.querySelector("#qCopyAgain")?.addEventListener("click", async (e) => { e.preventDefault(); if (await copyQuoteText(quoteText)) e.target.textContent = "✓ Copied"; else alert("Couldn't copy — select the text in the quote box and copy it."); });
       main.querySelector("#qAddEmailBtn")?.addEventListener("click", async (e) => {
         const em = main.querySelector("#qAddEmail").value.trim();
         if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(em)) return alert("That email address doesn't look right.");
@@ -3927,8 +3966,9 @@ async function renderQuotation(main) {
       // Same-tab navigation, not window.open(..., "_blank") — on iOS Safari,
       // opening a wa.me link in a new tab leaves a blank tab behind once the
       // WhatsApp app takes over the handoff.
-      if (result.whatsapp.link) goWhatsApp(result.whatsapp.link);
+      if (result.whatsapp.link && !copyOnly) goWhatsApp(result.whatsapp.link);
     } catch (err) {
+      copyResolve?.("");
       alert(err.message);
     } finally {
       btn.disabled = false;
