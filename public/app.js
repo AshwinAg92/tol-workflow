@@ -1359,7 +1359,7 @@ async function makeQuoteCard(lead, f, wide) {
     const px = 700, py = 120, pw = 420, ph = 390;
     cardRoundRect(g, px, py, pw, ph, 28); g.fillStyle = "rgba(255,255,255,0.72)"; g.fill();
     g.strokeStyle = "rgba(193,96,43,0.4)"; g.lineWidth = 2; g.stroke();
-    center((f.crew || []).length ? "TOTAL CHARGES" : "PERFORMANCE CHARGES", py + 70, `700 18px ${SANS}`, "#8A6A54", 4, px + pw / 2);
+    center("PERFORMANCE CHARGES", py + 70, `700 18px ${SANS}`, "#8A6A54", 4, px + pw / 2);
     const amt = amount || "To be shared";
     fit(amt, 84, 36, pw - 60, 700, SERIF); center(amt, py + 170, g.font, "#C1602B", 0, px + pw / 2);
     if (b2b) center(`B2B rate  ${b2b}`, py + 222, `600 26px ${SANS}`, "#2B2420", 0, px + pw / 2);
@@ -1711,8 +1711,8 @@ async function downloadQuotePDF({ clientName, date, fields, shareOptions = null 
   doc.text(`•  Pcs (No. of Musicians): ${fields.pcs || "—"}`, marginX + 4, y);
   y += 6;
   const pdfCrew = QUOTE_CREW.filter((c) => (fields.crew || []).includes(c.key));
-  pdfCrew.forEach((c) => { doc.text(`•  ${c.label} (${c.desc}): Rs. ${QUOTE_CREW_FEE.toLocaleString("en-IN")}/-`, marginX + 4, y); y += 6; });
-  if (pdfCrew.length && fields.pcs) { doc.text(`•  Total team travelling: ${Number(fields.pcs) + pdfCrew.length}`, marginX + 4, y); y += 6; }
+  if (pdfCrew.length) { doc.text(`•  Technical crew: ${pdfCrew.map((c) => c.label).join(" & ")}`, marginX + 4, y); y += 6; }
+  if (pdfCrew.length && fields.pcs) { doc.text(`•  Total team: ${Number(fields.pcs) + pdfCrew.length}`, marginX + 4, y); y += 6; }
   if (!isPheras) {
     doc.text(`•  Format: ${fields.formatType || "—"}`, marginX + 4, y);
     y += 4;
@@ -3344,12 +3344,9 @@ function quoteNeedsCrew(eventType, guests) {
 const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}/-`;
 function buildQuoteText({ eventType, format, location, date, occasion, guests, duration, setPieces, formatType, charges, firstName, remarks, isB2b, b2bCharges, crew = [] }) {
   const crewOn = QUOTE_CREW.filter((c) => crew.includes(c.key)), crewSum = crewOn.length * QUOTE_CREW_FEE;
+  if (charges && crewSum) { const base = Number(charges); charges = base + crewSum; if (isB2b) b2bCharges = Number(b2bCharges ?? (base - B2B_DISCOUNT)) + crewSum; }
   const team = (Number(setPieces) || 0) + crewOn.length;
-  const crewBlock = !crewOn.length ? "" : `
-*TECHNICAL CREW* _(for crowds of 500+)_
-${crewOn.map((c) => `${c.icon} ${c.label}: ${c.desc} — ${rupees(QUOTE_CREW_FEE)}`).join("\n")}
-${charges ? `\n💰 *Total: ${rupees(Number(charges) + crewSum)}*${isB2b ? ` (B2C) · *${rupees(Number(b2bCharges ?? (charges - B2B_DISCOUNT)) + crewSum)}* (B2B)` : ""}` : ""}${team > crewOn.length ? `\n👥 *Total team travelling: ${team}* (please plan travel, stay and food for ${team})` : ""}
-`;
+  const crewBlock = !crewOn.length ? "" : `🎛️ Technical crew: ${crewOn.map((c) => c.label).join(" & ")}\n👥 Total team: ${team > crewOn.length ? team : crewOn.length + " + musicians"}\n`;
   const amountLine = !charges
     ? "________"
     : isB2b
@@ -3371,8 +3368,8 @@ ${occasion ? "🎉 *Occasion:* {occasion}\n" : ""}👥 *Guests:* {guests}
 ${isPheras ? "" : "⏱️ *Duration:* {duration}\n"}
 *PERFORMANCE DETAILS*
 🎸 Pcs (No. of Musicians): {setPieces}
-${isPheras ? "" : "🎤 Format: {formatType}\n"}💰 *Performance Charges: {amountLine}*
-{crewBlock}
+${isPheras ? "" : "🎤 Format: {formatType}\n"}{crewBlock}💰 *Performance Charges: {amountLine}*
+
 *SESSION CONDITIONS*
 {sessionConditions}
 
@@ -3395,7 +3392,7 @@ Warmly,
 📷 Instagram: https://www.instagram.com/togetheroutloudclub
 🌐 togetheroutloud.in`;
   let tpl = MESSAGE_TEMPLATES[`quotation_${eventType}`] || fallback;
-  if (crewBlock && !tpl.includes("{crewBlock}")) tpl = /\{amountLine\}[^\n]*\n/.test(tpl) ? tpl.replace(/(\{amountLine\}[^\n]*\n)/, "$1{crewBlock}") : tpl + "\n{crewBlock}";
+  if (crewBlock && !tpl.includes("{crewBlock}")) tpl = /[^\n]*\{amountLine\}/.test(tpl) ? tpl.replace(/([^\n]*\{amountLine\})/, "{crewBlock}$1") : tpl + "\n{crewBlock}";
   return fillTemplate(tpl, {
     crewBlock,
     formatUpper: (format || "").toUpperCase(),
@@ -3569,7 +3566,7 @@ async function renderQuotation(main) {
             <select id="qFormatType">${CONFIG.packages.map((p) => `<option value="${p.name}">${p.name}</option>`).join("")}</select>
           </div>
         </div>
-        <div id="qCrewWrap" style="margin-top:10px;"><label>Technical crew <span class="muted small">— ₹${QUOTE_CREW_FEE.toLocaleString("en-IN")} each, added to the quote. Ticked automatically for Bhajan Jamming above 500 guests.</span></label>
+        <div id="qCrewWrap" style="margin-top:10px;"><label>Technical crew <span class="muted small">— ₹${QUOTE_CREW_FEE.toLocaleString("en-IN")} each, added into the performance charges (the client sees one figure). Ticked automatically for Bhajan Jamming above 500 guests.</span></label>
           <div style="display:flex; gap:16px; flex-wrap:wrap;">${QUOTE_CREW.map((c) => `<label style="display:inline-flex; gap:6px; align-items:center; font-weight:500; margin:0;"><input type="checkbox" id="qCrew_${c.key}" data-crew="${c.key}" style="width:auto;" /> ${c.icon} ${c.label}</label>`).join("")}</div></div>
         <label>Performance charges (₹)</label>
         <input id="qCharges" type="number" placeholder="e.g. 50000" />
