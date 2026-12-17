@@ -6272,7 +6272,7 @@ function openEditMemberModal(member, linkedUser, startTab) {
             <div><label>Username</label><input id="emUsername" autocomplete="off" value="${linkedUser ? linkedUser.username : ""}" placeholder="${linkedUser ? "" : "Leave blank for no login"}" /></div>
             <div><label>${linkedUser ? "New password (leave blank to keep unchanged)" : "Password"}</label>
               <div class="password-field">
-                <input id="emPassword" type="password" autocomplete="new-password" placeholder="${linkedUser ? "Hidden for safety — type or generate a new one" : "Choose a password"}" />
+                <input id="emPassword" type="password" autocomplete="new-password" placeholder="${linkedUser ? "Hidden" : "Choose a password"}" />
                 <button type="button" class="password-toggle" data-toggle-for="emPassword">Show</button>
               </div>
             </div>
@@ -6435,7 +6435,7 @@ function openEditLoginModal(user) {
           <input id="elUsername" autocomplete="off" value="${user.username}" />
           <label>New password (leave blank to keep unchanged)</label>
           <div class="password-field">
-            <input id="elPassword" type="password" autocomplete="new-password" placeholder="Hidden for safety — type or generate a new one" />
+            <input id="elPassword" type="password" autocomplete="new-password" placeholder="Hidden" />
             <button type="button" class="password-toggle" data-toggle-for="elPassword">Show</button>
           </div>
           <button type="button" class="btn-ghost" id="genPasswordBtn" style="margin-top:6px;">🎲 Generate a new password</button>
