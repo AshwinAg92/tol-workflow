@@ -2410,10 +2410,62 @@ async function sendPushToAll(title, body, url = "/login", { adminOnly = false } 
   }));
 }
 
-// An artist's in-app update, plus a phone push to that artist's own devices (if they've turned notifications on).
+// An artist's in-app update, plus a phone push to that artist's own devices (if they've turned notifications on),
+// plus an email (batched, see queueTeamEmail).
 async function addTeamNotification(teamId, message, createdAt) {
   await pool.query("INSERT INTO notifications (id, team_id, message, created_at) VALUES ($1, $2, $3, $4)", [uuid(), teamId, message, createdAt || new Date().toISOString()]);
   sendPushToTeam(teamId, "Together, Out Loud", message).catch((e) => console.error("Artist push failed (not fatal):", e.message));
+  queueTeamEmail(teamId, message);
+}
+
+// ---------- Email to people outside the office (team members, registrants) ----------
+// From the connected Gmail when there is one (Settings → Connections & data), else Resend/SMTP if configured, else nothing.
+const SITE = process.env.PUBLIC_SITE_URL || "https://www.togetheroutloud.in";
+const plainText = (t) => String(t || "").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const looksLikeEmail = (v) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(String(v || "").trim());
+async function sendOutsideEmail({ to, subject, text }) {
+  if (!looksLikeEmail(to)) return false;
+  // Local testing only: write the email to a file instead of sending it.
+  if (process.env.EMAIL_DRYRUN_FILE) { require("fs").appendFileSync(process.env.EMAIL_DRYRUN_FILE, `TO: ${to}\nSUBJECT: ${subject}\n${text}\n=====\n`); return "dryrun"; }
+  const hasGmail = (await pool.query("SELECT 1 FROM gmail_auth WHERE id = $1", [GMAIL_ROW]).catch(() => ({ rows: [] }))).rows[0];
+  if (hasGmail) {
+    try {
+      const { email: me } = await gmailToken();
+      await gmailApi("messages/send", { method: "POST", body: JSON.stringify({ raw: gmailRaw({ from: `"Together, Out Loud" <${me}>`, to, subject, text }) }) });
+      return "gmail";
+    } catch (e) { console.error("Team email via Gmail failed:", e.message); }
+  }
+  if (process.env.RESEND_API_KEY || getMailTransport()) { await sendMailSmart({ to, subject, text }); return "mail"; }
+  return false;
+}
+async function teamEmailsOn() {
+  const r = (await pool.query("SELECT template FROM message_templates WHERE key = 'team_emails'").catch(() => ({ rows: [] }))).rows[0];
+  return !r || r.template !== "off";
+}
+// Several updates for one person within a few minutes (an event with its travel, a trip of several legs) go out as one email.
+// Chat messages are left out: those are conversations, answered in the app.
+const TEAM_EMAIL_WAIT_MS = Number(process.env.TEAM_EMAIL_WAIT_MS) || 3 * 60 * 1000;
+const teamEmailQueue = new Map();
+function queueTeamEmail(teamId, message) {
+  if (!teamId || /^\s*💬/.test(String(message))) return;
+  const q = teamEmailQueue.get(teamId) || { msgs: [], timer: null };
+  if (!q.msgs.includes(message)) q.msgs.push(message);
+  if (!q.timer) q.timer = setTimeout(() => { teamEmailQueue.delete(teamId); sendTeamEmail(teamId, q.msgs).catch((e) => console.error("Team email failed (not fatal):", e.message)); }, TEAM_EMAIL_WAIT_MS);
+  teamEmailQueue.set(teamId, q);
+}
+async function sendTeamEmail(teamId, msgs) {
+  if (!msgs.length || !(await teamEmailsOn())) return;
+  const m = (await pool.query("SELECT name, email, portal_token FROM team WHERE id = $1", [teamId])).rows[0];
+  if (!m || !looksLikeEmail(m.email)) return;
+  const first = String(m.name || "").trim().split(/\s+/)[0] || "there";
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const lines = msgs.map((x) => plainText(x).trim().replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) => `${Number(d)} ${MON[Number(mo) - 1] || mo} ${y}`));
+  const subject = lines.length === 1 ? `Together, Out Loud — ${lines[0].replace(/\s+/g, " ").slice(0, 90)}${lines[0].length > 90 ? "…" : ""}` : `Together, Out Loud — ${lines.length} updates for you`;
+  const link = m.portal_token ? `${SITE}/me/${m.portal_token}` : `${SITE}/login`;
+  const text = [`Hi ${first},`, "", lines.length === 1 ? lines[0] : lines.map((l) => "• " + l).join("\n\n"), "",
+    `See the details, travel and your events here: ${link}`, "", "Team TOL", "Together, Out Loud",
+    "", "(This is an automatic update. If you have a question, reply to this email or message us in the app.)"].join("\n");
+  await sendOutsideEmail({ to: m.email.trim(), subject, text });
 }
 // Travel notices: an identical message to the same person within the hour is sent once (a trip of several legs would otherwise repeat it).
 async function addTravelNotification(teamId, message, createdAt) {
@@ -9963,12 +10015,28 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
   await pool.query("DELETE FROM member_registration_files WHERE registration_id = $1", [reg.id]);
   await pool.query("UPDATE member_registrations SET status = 'approved', team_id = $1 WHERE id = $2", [teamId, reg.id]);
   logActivity(req, `${REG_TEAMS[regTeam]} registration approved into Team: ${name}`, null);
-  res.json({ teamId });
+  const emailed = b.notify === false ? false : await sendRegistrationEmail("approved", { ...d, name, role: instruments || d.role }, { category: REG_TEAMS[regTeam] }).catch((e) => { console.error("Registration email failed:", e.message); return false; });
+  res.json({ teamId, emailed: !!emailed });
 });
 app.post("/api/member-registrations/:id/reject", requireAuth, requireAdmin, async (req, res) => {
+  const reg = (await pool.query("SELECT data FROM member_registrations WHERE id = $1 AND status = 'pending'", [req.params.id])).rows[0];
   await pool.query("DELETE FROM member_registrations WHERE id = $1 AND status = 'pending'", [req.params.id]);
-  res.json({ ok: true });
+  let emailed = false;
+  if (reg && req.body?.notify !== false) { const d = JSON.parse(reg.data); emailed = await sendRegistrationEmail("rejected", d).catch((e) => { console.error("Registration email failed:", e.message); return false; }); }
+  res.json({ ok: true, emailed: !!emailed });
 });
+// Emails to someone who registered: accepted / not taken forward. Wording is editable in Settings → Messages.
+const REG_EMAIL_DEFAULTS = {
+  reg_approved_email: "Hi {name},\n\nThank you for registering with Together, Out Loud. We're happy to tell you that your registration as {category} ({role}) has been accepted, and you're now part of our team.\n\nWe'll get in touch when there's an event for you. You'll also get an email here whenever we add you to an event or plan your travel.\n\nWarm regards,\nTeam TOL\nTogether, Out Loud",
+  reg_rejected_email: "Hi {name},\n\nThank you for your interest in Together, Out Loud and for taking the time to register.\n\nAfter going through it, we're not able to take your registration forward right now. This isn't a reflection of your work, and we'd be glad to hear from you again in the future.\n\nWishing you all the very best,\nTeam TOL\nTogether, Out Loud",
+};
+async function sendRegistrationEmail(kind, d, extra = {}) {
+  const key = kind === "approved" ? "reg_approved_email" : "reg_rejected_email";
+  const row = (await pool.query("SELECT template FROM message_templates WHERE key = $1", [key])).rows[0];
+  const vars = { name: String(d.name || "").trim().split(/\s+/)[0] || "there", fullName: d.name || "", role: d.role || "", category: extra.category || REG_TEAMS[regTeamOf(d.team)] || "Artist" };
+  const text = (row && row.template ? row.template : REG_EMAIL_DEFAULTS[key]).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  return sendOutsideEmail({ to: String(d.email || "").trim(), subject: kind === "approved" ? "Welcome to Together, Out Loud — registration accepted" : "Your registration with Together, Out Loud", text });
+}
 
 // ---------- Personalised event cards (link preview for confirmation messages) ----------
 // WhatsApp can't open a specific chat AND attach an image, so the card is hosted at

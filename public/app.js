@@ -8748,7 +8748,7 @@ function openRegistrationReviewModal(reg, onDone) {
     } catch (err) { alert(err.message); btn.disabled = false; }
   });
   root.querySelector("#rvReject").addEventListener("click", async () => {
-    if (!confirm("Reject and delete this registration, including the uploaded documents?")) return;
+    if (!confirm(`Reject and delete this registration, including the uploaded documents?${d.email ? `\n\n${d.name || "They"} will get a polite email (${d.email}) saying it isn't being taken forward.` : ""}`)) return;
     try { await api(`/api/member-registrations/${reg.id}/reject`, { method: "POST" }); close(); await onDone(); } catch (err) { alert(err.message); }
   });
 }
@@ -16030,6 +16030,18 @@ function openEditLeadModal(leadId) {
 
 // ---------- Settings — self-service message wording, admin only ----------
 const TEMPLATE_META = {
+  reg_approved_email: {
+    label: "Email: registration accepted",
+    description: "Emailed automatically to someone who registered, when you press \"Approve & add to Team\" (only if they gave an email). {category} is Artist, Support team or Employee.",
+    placeholders: ["name", "fullName", "category", "role"],
+    default: "Hi {name},\n\nThank you for registering with Together, Out Loud. We're happy to tell you that your registration as {category} ({role}) has been accepted, and you're now part of our team.\n\nWe'll get in touch when there's an event for you. You'll also get an email here whenever we add you to an event or plan your travel.\n\nWarm regards,\nTeam TOL\nTogether, Out Loud",
+  },
+  reg_rejected_email: {
+    label: "Email: registration not taken forward",
+    description: "Emailed automatically to someone who registered, when you press Reject on their registration (only if they gave an email).",
+    placeholders: ["name", "fullName", "category", "role"],
+    default: "Hi {name},\n\nThank you for your interest in Together, Out Loud and for taking the time to register.\n\nAfter going through it, we're not able to take your registration forward right now. This isn't a reflection of your work, and we'd be glad to hear from you again in the future.\n\nWishing you all the very best,\nTeam TOL\nTogether, Out Loud",
+  },
   photog_drive_ask: {
     label: "Ask a photographer for their Drive link",
     description: "Sent from \"📨 Ask for the Drive link on WhatsApp\" in an event's 📸 Content window (office and the social media app), under a photographer who hasn't shared a link yet.",
@@ -17306,7 +17318,7 @@ const SETTINGS_GROUPS = [
   ["messages", "💬 Messages", null],
   ["money", "💰 Pricing & payments", /^(Pricing|Rate card|Quotation wording|Bank \/ UPI)/],
   ["clients", "🤝 Clients", /^(Follow-up behavior|Thank-you|Client feedback|Not Interested)/],
-  ["team", "🎤 Team & events", /^(Our tech manager|Support team|Check-in penalties)/],
+  ["team", "🎤 Team & events", /^(Our tech manager|Support team|Emails to the team|Check-in penalties)/],
   ["rider", "🎛 Tech rider", /^Tech rider template/],
   ["data", "🔗 Connections & data", /^(Google|Data backup|Activity history)/],
 ];
@@ -17329,6 +17341,14 @@ async function renderSettings(main) {
       </div>
       <button class="btn-ghost" id="tmSave" style="margin-top:8px;" disabled>Save</button>
       <span class="muted small" id="tmStatus" role="status"></span>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;" id="teamEmailsCard">
+      <div class="section-label">Emails to the team</div>
+      <p class="muted small" style="margin-top:-4px;">Artists, support team and employees get an email (to the address in their profile) whenever they're added to an event, their travel is planned or changed, they're paid, and other updates about them. Updates that come within a few minutes of each other go out as one email. Chat messages aren't emailed. People who register get an email when you accept or reject them (wording in Settings → Messages).</p>
+      <p class="muted small" style="margin-top:0;">Emails are sent from your connected Gmail (Settings → Connections & data).</p>
+      <label class="check-row" style="margin:6px 0 0;"><input type="checkbox" id="teEmailsOn" ${MESSAGE_TEMPLATES.team_emails !== "off" ? "checked" : ""} /> <b>Email the team about their updates</b></label>
+      <span class="muted small" id="teStatus" role="status"></span>
     </div>
 
     <div class="card" style="margin-bottom:16px;" id="supportRolesCard">
@@ -17549,6 +17569,11 @@ async function renderSettings(main) {
       box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { rows.splice(Number(b.dataset.del), 1); draw(); st.textContent = "Not saved yet"; }));
     };
     draw();
+    main.querySelector("#teEmailsOn")?.addEventListener("change", async (e) => {
+      const st = main.querySelector("#teStatus"); const v = e.target.checked ? "on" : "off";
+      try { await api("/api/message-templates/team_emails", { method: "PATCH", body: JSON.stringify({ template: v }) }); MESSAGE_TEMPLATES.team_emails = v; st.textContent = " Saved ✓"; }
+      catch (err) { st.textContent = " " + err.message; e.target.checked = !e.target.checked; }
+    });
     main.querySelector("#srAdd").addEventListener("click", () => { rows.push({ name: "", fee: 0, quote: false, auto: "never" }); draw(); box.querySelector(".sr-row:last-child [data-f=name]").focus(); });
     main.querySelector("#srSave").addEventListener("click", async () => {
       const clean = rows.map((r) => ({ name: String(r.name || "").trim().slice(0, 40), fee: Math.max(0, Math.round(Number(r.fee) || 0)), quote: !!r.quote, auto: SUPPORT_AUTO[r.auto] ? r.auto : "never" })).filter((r) => r.name);
