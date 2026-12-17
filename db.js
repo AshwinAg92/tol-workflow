@@ -1738,6 +1738,15 @@ Warmly,
     id TEXT PRIMARY KEY, team_id TEXT, title TEXT NOT NULL, ref_url TEXT, drive_url TEXT, what TEXT, who TEXT, by_date TEXT,
     status TEXT NOT NULL DEFAULT 'new', reply TEXT, replied_at TEXT, created_at TEXT NOT NULL, updated_at TEXT)`);
 
+  // Discussions: a running log of regular discussions (date, topic, notes, people involved) with replies for updates.
+  // people = JSON array of team ids; everyone involved sees it in My Profile (and the social app's Ideas & Drive).
+  await pool.query(`CREATE TABLE IF NOT EXISTS team_talks (
+    id TEXT PRIMARY KEY, talk_date TEXT NOT NULL, topic TEXT NOT NULL, notes TEXT, people TEXT NOT NULL DEFAULT '[]',
+    created_team_id TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT)`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS team_talk_replies (
+    id TEXT PRIMARY KEY, talk_id TEXT NOT NULL, author_team_id TEXT, author TEXT NOT NULL, from_admin BOOLEAN NOT NULL DEFAULT false, body TEXT NOT NULL, created_at TEXT NOT NULL)`);
+  await pool.query("CREATE INDEX IF NOT EXISTS team_talk_replies_talk_idx ON team_talk_replies (talk_id, created_at)");
+
   // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
   await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (
     id TEXT PRIMARY KEY, team_id TEXT, user_id TEXT, from_admin BOOLEAN NOT NULL DEFAULT false,

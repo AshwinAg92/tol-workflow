@@ -6360,7 +6360,28 @@ async function hubPayload(m) {
   const links = (await pool.query("SELECT * FROM social_drive_links ORDER BY created_at DESC")).rows.map((r) => hubLinkView(r, m));
   const ideas = (await pool.query(`SELECT i.*, t.name AS member_name FROM social_ideas i LEFT JOIN team t ON t.id = i.team_id
     ${m ? "WHERE i.team_id = $1" : ""} ORDER BY i.created_at DESC`, m ? [m.id] : [])).rows.map((r) => hubIdeaView(r, m));
-  return { links, ideas, categories: HUB_CATS, statuses: HUB_STATUS.map((k) => ({ key: k, label: HUB_STATUS_LABEL[k] })), whoOptions: HUB_WHO };
+  return { links, ideas, categories: HUB_CATS, statuses: HUB_STATUS.map((k) => ({ key: k, label: HUB_STATUS_LABEL[k] })), whoOptions: HUB_WHO, ...(await talksPayload(m)) };
+}
+// ---- Discussions (date, topic, notes, people involved, replies) ----
+// Admins see every discussion; a team member sees the ones they're in or started.
+async function talkPeopleOptions() {
+  const rows = (await pool.query("SELECT id, name, kind FROM team ORDER BY name")).rows;
+  const rank = (r) => (/^Prakriti/.test(r.name) ? 0 : /^Ashwin/.test(r.name) ? 1 : r.kind === "core" ? 2 : r.kind === "social" ? 3 : 4);
+  return rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((r) => ({ id: r.id, name: r.name, kind: r.kind }));
+}
+async function talksPayload(m) {
+  const people = await talkPeopleOptions(), nameOf = Object.fromEntries(people.map((p) => [p.id, p.name]));
+  let rows = (await pool.query("SELECT * FROM team_talks ORDER BY talk_date DESC, created_at DESC")).rows;
+  if (m) rows = rows.filter((r) => r.created_team_id === m.id || jsonOr(r.people, []).includes(m.id));
+  const ids = rows.map((r) => r.id);
+  const replies = ids.length ? (await pool.query("SELECT * FROM team_talk_replies WHERE talk_id = ANY($1) ORDER BY created_at", [ids])).rows : [];
+  const talks = rows.map((r) => {
+    const ppl = jsonOr(r.people, []);
+    return { id: r.id, date: r.talk_date, topic: r.topic, notes: r.notes || "", people: ppl.map((id) => ({ id, name: nameOf[id] || "Removed member" })),
+      by: r.created_by || "", createdAt: r.created_at, updatedAt: r.updated_at || r.created_at, canEdit: !m || r.created_team_id === m.id,
+      replies: replies.filter((x) => x.talk_id === r.id).map((x) => ({ id: x.id, author: x.author, fromAdmin: x.from_admin, body: x.body, at: x.created_at, mine: !!m && x.author_team_id === m.id })) };
+  });
+  return { talks, people };
 }
 function hubLinkFields(b) {
   const title = hubText(b.title, 140);
@@ -6483,6 +6504,85 @@ app.post("/api/social-hub/ideas/:id", requireAuth, requireAdmin, async (req, res
     res.json(await hubPayload(null));
   } catch (err) { hubFail(res, err); }
 });
+
+function talkFields(b, people) {
+  const topic = hubText(b.topic, 160);
+  if (!topic) throw Object.assign(new Error("Give the discussion a topic."), { status: 400 });
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || "")) ? b.date : todayIST();
+  const ids = new Set(people.map((p) => p.id));
+  const ppl = [...new Set((Array.isArray(b.people) ? b.people : []).map(String))].filter((id) => ids.has(id));
+  return { topic, date, notes: hubText(b.notes, 6000), people: ppl };
+}
+// viewer = { admin: true, name } or { m } (a team member). Returns the talk row it may change, or throws.
+async function talkFor(id, viewer, edit) {
+  const r = (await pool.query("SELECT * FROM team_talks WHERE id = $1", [String(id || "")])).rows[0];
+  if (!r) throw Object.assign(new Error("That discussion is gone."), { status: 404 });
+  if (viewer.admin) return r;
+  const inIt = r.created_team_id === viewer.m.id || jsonOr(r.people, []).includes(viewer.m.id);
+  if (!inIt || (edit && r.created_team_id !== viewer.m.id)) throw Object.assign(new Error(edit ? "Only the person who started this discussion can change it." : "You're not in this discussion."), { status: 403 });
+  return r;
+}
+async function talkNotify(r, msg, exceptTeamId, alertAdmin) {
+  const to = new Set([...jsonOr(r.people, []), r.created_team_id].filter(Boolean));
+  for (const id of to) if (id !== exceptTeamId) await addTeamNotification(id, msg).catch(() => {});
+  if (alertAdmin) await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)", [uuid(), escHtml(msg), new Date().toISOString()]).catch(() => {});
+}
+const talkWhere = (r) => `“${r.topic}” (${fmtWall(r.talk_date)})`;
+// One handler set, used by admin (viewer.admin) and by team members (login or link page).
+async function talkCreate(viewer, body) {
+  const people = await talkPeopleOptions(), f = talkFields(body || {}, people), now = new Date().toISOString(), id = uuid();
+  const by = viewer.admin ? viewer.name : viewer.m.name;
+  await pool.query("INSERT INTO team_talks (id, talk_date, topic, notes, people, created_team_id, created_by, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)",
+    [id, f.date, f.topic, f.notes, JSON.stringify(f.people), viewer.admin ? null : viewer.m.id, by, now]);
+  const r = (await pool.query("SELECT * FROM team_talks WHERE id = $1", [id])).rows[0];
+  await talkNotify(r, `🗣 ${by} added a discussion ${talkWhere(r)} — you're in it. Open Discussions in My Profile to see it.`, viewer.admin ? null : viewer.m.id, false);
+  if (!viewer.admin) await talkNotify({ people: "[]" }, `🗣 ${by} added a discussion ${talkWhere(r)}.`, null, true);
+}
+async function talkEdit(viewer, id, body) {
+  const r = await talkFor(id, viewer, true);
+  if (body && body.remove) { await pool.query("DELETE FROM team_talk_replies WHERE talk_id = $1", [r.id]); await pool.query("DELETE FROM team_talks WHERE id = $1", [r.id]); return; }
+  const people = await talkPeopleOptions(), f = talkFields(body || {}, people), before = new Set(jsonOr(r.people, []));
+  await pool.query("UPDATE team_talks SET talk_date=$2, topic=$3, notes=$4, people=$5, updated_at=$6 WHERE id=$1", [r.id, f.date, f.topic, f.notes, JSON.stringify(f.people), new Date().toISOString()]);
+  const added = f.people.filter((x) => !before.has(x)), by = viewer.admin ? viewer.name : viewer.m.name;
+  for (const pid of added) await addTeamNotification(pid, `🗣 ${by} added you to the discussion “${f.topic}” (${fmtWall(f.date)}). Open Discussions in My Profile to see it.`).catch(() => {});
+}
+async function talkReply(viewer, id, body) {
+  const r = await talkFor(id, viewer, false), text = hubText(body && body.body, 3000);
+  if (!text) throw Object.assign(new Error("Write your update first."), { status: 400 });
+  const by = viewer.admin ? viewer.name : viewer.m.name;
+  await pool.query("INSERT INTO team_talk_replies (id, talk_id, author_team_id, author, from_admin, body, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    [uuid(), r.id, viewer.admin ? null : viewer.m.id, by, !!viewer.admin, text, new Date().toISOString()]);
+  await pool.query("UPDATE team_talks SET updated_at = $2 WHERE id = $1", [r.id, new Date().toISOString()]);
+  await talkNotify(r, `🗣 ${by} on ${talkWhere(r)}: “${text.length > 140 ? text.slice(0, 140) + "…" : text}”`, viewer.admin ? null : viewer.m.id, !viewer.admin);
+}
+const talkRun = (fn, payload) => async (req, res) => {
+  try {
+    let viewer, m = null;
+    if (req.params.token === undefined && req.user && req.user.access_level === "admin" && req.path.startsWith("/api/social-hub")) viewer = { admin: true, name: req.user.name || "Team TOL" };
+    else { m = await socialMember(req); if (!m) return res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." }); viewer = { m }; }
+    if (fn) await fn(viewer, req.params.id, req.body);
+    res.json(payload === "hub" ? await hubPayload(viewer.admin ? null : m) : await talksPayload(viewer.admin ? null : m));
+  } catch (err) { hubFail(res, err); }
+};
+const talkCreateRoute = (viewer, _id, body) => talkCreate(viewer, body);
+// Admin (Social media page) and the social media app / link page: answers are the whole hub payload.
+app.post("/api/social-hub/talks", requireAuth, requireAdmin, talkRun(talkCreateRoute, "hub"));
+app.post("/api/social-hub/talks/:id", requireAuth, requireAdmin, talkRun(talkEdit, "hub"));
+app.post("/api/social-hub/talks/:id/reply", requireAuth, requireAdmin, talkRun(talkReply, "hub"));
+for (const base of ["/api/my/social-hub", "/api/public/me/:token/social-hub"]) {
+  const auth = base.startsWith("/api/my") ? [requireAuth] : [];
+  app.post(base + "/talks", ...auth, talkRun(talkCreateRoute, "hub"));
+  app.post(base + "/talks/:id", ...auth, talkRun(talkEdit, "hub"));
+  app.post(base + "/talks/:id/reply", ...auth, talkRun(talkReply, "hub"));
+}
+// Anyone on the team (My Profile in the CRM / app, and the link page): only the discussions they're in.
+for (const base of ["/api/my/talks", "/api/public/me/:token/talks"]) {
+  const auth = base.startsWith("/api/my") ? [requireAuth] : [];
+  app.get(base, ...auth, talkRun(null, "talks"));
+  app.post(base, ...auth, talkRun(talkCreateRoute, "talks"));
+  app.post(base + "/:id", ...auth, talkRun(talkEdit, "talks"));
+  app.post(base + "/:id/reply", ...auth, talkRun(talkReply, "talks"));
+}
 
 // Events the content person isn't on but has started work for (plan, photographers or a ticked step): for their To do.
 async function contentOthersFor(m, mineIds) {

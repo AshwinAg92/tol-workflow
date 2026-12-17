@@ -40,6 +40,15 @@
   .sh-err { color:#A3322A; font-size:13px; margin-top:8px; }
   .sh-empty { color:#8A7A6C; font-size:13.5px; padding:6px 2px 12px; }
   .sh-admin { margin-top:10px; border-top:1px solid #EFE4D2; padding-top:10px; }
+  .sh-ppl { display:flex; gap:6px 12px; flex-wrap:wrap; }
+  .sh-ppl label { display:inline-flex; gap:5px; align-items:center; font-weight:500; margin:0; }
+  .sh-tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:6px; }
+  .sh-tag { background:#F1E7D8; color:#5A4A3E; border-radius:999px; padding:2px 9px; font-size:12px; }
+  .sh-rp { border-top:1px solid #EFE4D2; margin-top:10px; padding-top:8px; }
+  .sh-rpi { padding:6px 0; font-size:13.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .sh-rpi b { font-weight:600; }
+  .sh-date { display:inline-flex; flex-direction:column; align-items:center; min-width:46px; padding:4px 0; border-radius:10px; background:#FBF1E4; line-height:1.1; margin-right:10px; }
+  .sh-date b { font-size:17px; } .sh-date span { font-size:11px; color:#8A7A6C; text-transform:uppercase; }
   .sh-2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   @media (max-width:560px) { .sh-2 { grid-template-columns:1fr; } }
   `;
@@ -50,8 +59,8 @@
 
   function mount(el, opts) {
     injectCss();
-    const admin = opts.mode === "admin";
-    const st = { tab: opts.tab || "ideas", data: null, form: null, editId: null, filter: admin ? "open" : "all", q: "", err: "" };
+    const admin = opts.mode === "admin", member = opts.mode === "member";
+    const st = { tab: member ? "talks" : opts.tab || "ideas", openTalk: null, morePeople: false, data: null, form: null, editId: null, filter: admin ? "open" : "all", q: "", err: "" };
     const req = async (path, body) => {
       const r = await fetch(opts.base + path, body === undefined ? { credentials: "same-origin" } : { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
@@ -91,6 +100,42 @@
         <div class="sh-err" data-ferr></div></form>`;
     }
 
+    const TP = member ? "" : "/talks";
+    const todayIst = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    function talkForm(t) {
+      const v = t || { date: todayIst(), topic: "", notes: "", people: [] }, picked = new Set(v.people.map((p) => p.id));
+      const main = st.data.people.filter((p) => p.kind !== "freelance"), more = st.data.people.filter((p) => p.kind === "freelance");
+      const box = (p) => `<label><input type="checkbox" name="people" value="${esc(p.id)}" ${picked.has(p.id) ? "checked" : ""}/> ${esc(p.name)}</label>`;
+      const showMore = st.morePeople || more.some((p) => picked.has(p.id));
+      return `<form class="sh-form" data-f="talk">
+        <div class="sh-2"><div><label>Date</label><input type="date" name="date" value="${esc(v.date)}" /></div>
+          <div><label>Topic</label><input type="text" name="topic" maxlength="160" value="${esc(v.topic)}" placeholder="e.g. January content plan" /></div></div>
+        <label>People involved</label><div class="sh-ppl">${main.map(box).join("")}${showMore ? more.map(box).join("") : ""}</div>
+        ${more.length && !showMore ? `<button type="button" class="sh-btn" data-more-ppl style="margin-top:6px; font-size:12.5px; padding:4px 10px;">＋ Freelancers</button>` : ""}
+        <div class="sh-hint">They'll get a notification and see it in their My Profile.</div>
+        <label>What was discussed / decided</label><textarea name="notes" style="min-height:110px;" placeholder="Points discussed, decisions, who does what by when…">${esc(v.notes)}</textarea>
+        <div class="sh-row"><button type="submit" class="sh-btn pri">${t ? "Save changes" : "Save discussion"}</button><button type="button" class="sh-btn" data-cancel>Cancel</button></div>
+        <div class="sh-err" data-ferr></div></form>`;
+    }
+    function talksHtml() {
+      const all = st.data.talks || [];
+      const canStart = !member;
+      const card = (t) => { if (st.editId === t.id) return talkForm(t); const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(t.date) || [];
+        const open = st.openTalk === t.id || all.length === 1;
+        return `<div class="sh-card" data-talk="${esc(t.id)}">
+          <div class="sh-top" style="justify-content:flex-start;"><span class="sh-date"><b>${+d[3] || ""}</b><span>${d[2] ? MONTHS[+d[2] - 1] : ""}</span></span>
+            <div style="flex:1; min-width:0;"><div class="sh-title">${esc(t.topic)}</div>
+            <div class="sh-mut">${fmtDay(t.date)}${t.by ? ` · by ${esc(t.by)}` : ""}${t.replies.length ? ` · 💬 ${t.replies.length} update${t.replies.length === 1 ? "" : "s"}` : ""}</div>
+            ${t.people.length ? `<div class="sh-tags">${t.people.map((p) => `<span class="sh-tag">${esc(p.name)}</span>`).join("")}</div>` : ""}</div></div>
+          ${open ? `${t.notes ? `<div class="sh-what">${esc(t.notes)}</div>` : ""}
+            <div class="sh-rp">${t.replies.map((r) => `<div class="sh-rpi"><b>${esc(r.author)}</b> <span class="sh-mut">${fmtWhen(r.at)}</span><br>${esc(r.body)}</div>`).join("")}
+              <textarea class="sh-rep" data-reply-box placeholder="Add an update…" style="min-height:56px; margin-top:6px;"></textarea>
+              <div class="sh-row" style="margin-top:8px;"><button class="sh-btn pri" data-reply>Post update</button>${t.canEdit ? `<button class="sh-btn" data-edit-talk>Edit</button><button class="sh-btn del" data-del-talk>Delete</button>` : ""}<span class="sh-mut" data-msg></span></div></div>`
+          : `<div class="sh-row" style="margin-top:8px;"><button class="sh-btn" data-open-talk>Open${t.notes ? " notes" : ""} & updates ›</button></div>`}
+        </div>`; };
+      return `${canStart ? (st.form === "talk" && !st.editId ? talkForm() : `<div class="sh-row" style="margin:0 0 12px;"><button class="sh-btn pri" data-new="talk">＋ New discussion</button></div>`) : ""}
+        ${all.length ? all.map(card).join("") : `<div class="sh-empty">${member ? "No discussions yet. When you're included in one, it shows up here." : "No discussions yet. Log each meeting or call here: the date, who was involved and what was decided."}</div>`}`;
+    }
     function ideasHtml() {
       const all = st.data.ideas;
       const open = (i) => i.status === "new" || i.status === "planned";
@@ -130,16 +175,17 @@
 
     function draw() {
       if (!st.data) { el.innerHTML = `<div class="sh"><div class="sh-empty">${st.err ? esc(st.err) : "Loading…"}</div></div>`; return; }
+      if (member) { el.innerHTML = `<div class="sh">${talksHtml()}</div>`; wire(); return; }
       const newIdeas = st.data.ideas.filter((i) => i.status === "new").length;
       el.innerHTML = `<div class="sh">
-        <div class="sh-seg"><button class="${st.tab === "ideas" ? "on" : ""}" data-tab="ideas">💡 Content ideas${admin && newIdeas ? ` (${newIdeas} new)` : ` (${st.data.ideas.length})`}</button><button class="${st.tab === "links" ? "on" : ""}" data-tab="links">📁 Drive link bank (${st.data.links.length})</button></div>
-        ${st.tab === "ideas" ? ideasHtml() : linksHtml()}</div>`;
+        <div class="sh-seg"><button class="${st.tab === "ideas" ? "on" : ""}" data-tab="ideas">💡 Content ideas${admin && newIdeas ? ` (${newIdeas} new)` : ` (${st.data.ideas.length})`}</button><button class="${st.tab === "links" ? "on" : ""}" data-tab="links">📁 Drive link bank (${st.data.links.length})</button><button class="${st.tab === "talks" ? "on" : ""}" data-tab="talks">🗣 Discussions (${(st.data.talks || []).length})</button></div>
+        ${st.tab === "ideas" ? ideasHtml() : st.tab === "talks" ? talksHtml() : linksHtml()}</div>`;
       wire();
     }
 
     function formValues(f) {
-      const o = {}; new FormData(f).forEach((v, k) => { if (k === "who") (o.who = o.who || []).push(v); else o[k] = v; });
-      o.who = o.who || []; return o;
+      const o = {}; new FormData(f).forEach((v, k) => { if (k === "who" || k === "people") (o[k] = o[k] || []).push(v); else o[k] = v; });
+      o.who = o.who || []; o.people = o.people || []; return o;
     }
     function wire() {
       el.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; st.form = null; st.editId = null; draw(); }));
@@ -157,9 +203,24 @@
         const btn = f.querySelector("[type=submit]"), errEl = f.querySelector("[data-ferr]"), kind = f.dataset.f;
         btn.disabled = true; errEl.textContent = "";
         try {
-          const path = (kind === "idea" ? "/ideas" : "/links") + (st.editId ? "/" + encodeURIComponent(st.editId) : "");
+          const path = (kind === "idea" ? "/ideas" : kind === "talk" ? TP : "/links") + (st.editId ? "/" + encodeURIComponent(st.editId) : "");
           st.data = await req(path, formValues(f)); st.form = null; st.editId = null; draw();
         } catch (e) { btn.disabled = false; errEl.textContent = e.message; }
+      }));
+      el.querySelector("[data-more-ppl]")?.addEventListener("click", () => { const f = el.querySelector('form[data-f="talk"]'), keep = f ? formValues(f) : null; st.morePeople = true; draw();
+        const f2 = el.querySelector('form[data-f="talk"]'); if (f2 && keep) { f2.date.value = keep.date; f2.topic.value = keep.topic; f2.notes.value = keep.notes; f2.querySelectorAll('[name=people]').forEach((c) => { c.checked = keep.people.includes(c.value); }); } });
+      el.querySelectorAll("[data-open-talk]").forEach((b) => b.addEventListener("click", () => { st.openTalk = b.closest("[data-talk]").dataset.talk; draw(); }));
+      el.querySelectorAll("[data-edit-talk]").forEach((b) => b.addEventListener("click", () => { st.editId = b.closest("[data-talk]").dataset.talk; st.form = null; draw(); }));
+      el.querySelectorAll("[data-del-talk]").forEach((b) => b.addEventListener("click", async () => {
+        if (!confirm("Delete this discussion and its updates?")) return;
+        try { st.data = await req(TP + "/" + encodeURIComponent(b.closest("[data-talk]").dataset.talk), { remove: true }); draw(); } catch (e) { alert(e.message); }
+      }));
+      el.querySelectorAll("[data-reply]").forEach((b) => b.addEventListener("click", async () => {
+        const card = b.closest("[data-talk]"), box = card.querySelector("[data-reply-box]"), msg = card.querySelector("[data-msg]");
+        if (!box.value.trim()) { box.focus(); return; }
+        b.disabled = true; msg.textContent = "Posting…";
+        try { st.openTalk = card.dataset.talk; st.data = await req(TP + "/" + encodeURIComponent(card.dataset.talk) + "/reply", { body: box.value }); draw(); }
+        catch (e) { b.disabled = false; msg.textContent = e.message; }
       }));
       el.querySelectorAll("[data-edit-idea]").forEach((b) => b.addEventListener("click", () => { st.editId = b.closest("[data-idea]").dataset.idea; st.form = null; draw(); }));
       el.querySelectorAll("[data-edit-link]").forEach((b) => b.addEventListener("click", () => { st.editId = b.closest("[data-link]").dataset.link; st.form = null; draw(); }));

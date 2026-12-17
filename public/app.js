@@ -18046,6 +18046,7 @@ async function drawPerformerSettings(body) {
   const sel = (id, opts, cur) => `<select id="${id}"><option value="">—</option>${opts.map((o) => `<option ${o === cur ? "selected" : ""}>${o}</option>`).join("")}</select>`;
   body.innerHTML = `
     <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;"><button class="btn-ghost" id="setBack" style="padding:4px 10px;">‹ Back</button><h3 style="margin:0;">👤 My Profile</h3></div>
+    <div class="card set-card" id="myTalksCard" style="display:none;"><div class="section-label">🗣 Discussions you're in</div><div id="myTalksBody"></div></div>
     <p class="muted small" style="margin-top:4px;">Keep these up to date — Team TOL uses them for bookings, travel and paying you. Only Team TOL can see them.</p>
 
     <div class="card set-card"><div class="section-label">👤 Your details</div>
@@ -18091,6 +18092,8 @@ async function drawPerformerSettings(body) {
       <p class="small" id="setLoginMsg" style="margin:6px 0 0;"></p>
       <p class="muted small" style="margin:6px 0 0;">Forgot your password? Ask Team TOL to set a new one for you.</p>
     </div>`;
+  // Discussions this person is in (only shown when there are some).
+  api("/api/my/talks").then((t) => { if (!(t.talks || []).length || !window.SocialHub) return; const card = body.querySelector("#myTalksCard"); if (!card) return; card.style.display = ""; window.SocialHub.mount(body.querySelector("#myTalksBody"), { base: "/api/my/talks", mode: "member" }); }).catch(() => {});
   wirePasswordToggles(body);
   body.querySelector("#setBack").addEventListener("click", () => {
     if (document.getElementById("performerBody")) { performerTab = "home"; renderPerformerTabBar(); renderPerformerTabContent(); }
@@ -19491,7 +19494,7 @@ window.openEventFromPanel = async (leadId, tab) => {
 
 // ---- Client activity alerts: toast + browser-tab badge anywhere in the CRM, dashboard refresh when it is open ----
 function startClientAlerts() {
-  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration|^🚫 |^💡 |^📁 [^ ]+ .*added a Drive link/.test(n.message || "");
+  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration|^🚫 |^💡 |^🗣 |^📁 [^ ]+ .*added a Drive link/.test(n.message || "");
   const seen = new Set();
   let primed = false, unseen = 0;
   const baseTitle = document.title;
@@ -19506,7 +19509,7 @@ function startClientAlerts() {
     const t = document.createElement("div");
     t.style.cssText = "background:#3A2A1A; color:#fff; padding:12px 14px; border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:14px; cursor:pointer; border-left:5px solid #F0A438;";
     t.textContent = text;
-    t.addEventListener("click", () => { t.remove(); if (/^📝 New registration/.test(text)) { currentTab = "teampay"; teamPayView.tab = "team"; } else if (/^(💡|📁) /.test(text)) currentTab = "social"; else currentTab = "dashboard"; renderNav(); renderMain(); });
+    t.addEventListener("click", () => { t.remove(); if (/^📝 New registration/.test(text)) { currentTab = "teampay"; teamPayView.tab = "team"; } else if (/^(💡|📁|🗣) /.test(text)) currentTab = "social"; else currentTab = "dashboard"; renderNav(); renderMain(); });
     host.appendChild(t);
     setTimeout(() => t.remove(), 12000);
   };
