@@ -8912,6 +8912,16 @@ app.get("/api/public/me/:token", async (req, res) => {
   const p = await loadArtistPortal(req.params.token);
   if (!p) return res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." });
   const out = await buildArtistPortal(p);
+  // Their own saved details (bank masked), so the link page can show them.
+  {
+    const m = (await pool.query("SELECT email, phone, reg_details, bank FROM team WHERE id = $1", [p.member.id])).rows[0] || {};
+    const d = parseJson(m.reg_details), bk = parseJson(m.bank);
+    const idN = (await pool.query("SELECT count(*)::int n FROM team_id_docs WHERE team_id = $1", [p.member.id])).rows[0].n;
+    const details = {}; Object.keys(PROFILE_KEYS).forEach((k) => { if (d[k]) details[k] = d[k]; });
+    out.profile = { email: m.email || "", phone: m.phone || "", details, idCount: idN,
+      bank: { holder: bk.holder || "", account: bk.account ? "•••• " + String(bk.account).slice(-4) : "", ifsc: bk.ifsc || "", bankName: bk.bankName || "", upi: bk.upi || "" },
+      missing: profileGaps({ ...m, reg_details: m.reg_details, bank: m.bank }, idN), completeUrl: "/complete/" + encodeURIComponent(req.params.token) };
+  }
   if (p.member.kind === "social") {
     out.contentStart = CONTENT_START;
     const m = (await pool.query("SELECT id, name, kind, access FROM team WHERE id = $1", [p.member.id])).rows[0];

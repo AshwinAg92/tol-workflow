@@ -8538,20 +8538,10 @@ function wireMemberIdSection(box, member, base = "team") {
           <input id="emIdFile" type="file" multiple accept="image/*,application/pdf" style="display:none;" /></label>
         <span id="emIdStatus" class="muted small"></span>
       </div>
-      ${details ? `<div class="muted small" style="margin-top:8px; line-height:1.5;">
-        <b>Details they shared:</b> ${[
-          details.legalName ? `Name on ID: ${esc(details.legalName)}` : "",
-          details.dob ? `DOB: ${esc(details.dob)}` : "",
-          details.gender ? `Gender: ${esc(details.gender)}` : "",
-          details.address ? `Address: ${esc(details.address)}` : "",
-          details.nearestStation ? `Nearest station/airport: ${esc(details.nearestStation)}` : "",
-          details.foodPref ? `Food: ${esc(details.foodPref)}` : "",
-          details.medical ? `Medical: ${esc(details.medical)}` : "",
-          details.emergencyName || details.emergencyPhone ? `Emergency: ${esc(details.emergencyName || "")} ${esc(details.emergencyPhone || "")}` : "",
-          details.instagram ? `Instagram: ${esc(details.instagram)}` : "",
-          details.feeExpectation ? `Fee expectation: ${esc(details.feeExpectation)}` : "",
-          details.notes ? `Notes: ${esc(details.notes)}` : "",
-        ].filter(Boolean).join(" · ")}</div>` : ""}
+      ${details && Object.values(details).some(Boolean) ? `<div style="margin-top:10px; border:1px solid #EFE4D2; border-radius:10px; padding:8px 12px; background:#FFFCF7;">
+        <div style="font-weight:700; margin-bottom:4px;">📋 Personal details</div>
+        ${[["Name as on ID", details.legalName], ["Date of birth", details.dob ? fmtDate(details.dob) : ""], ["Gender", details.gender], ["Home address", details.address], ["Emergency contact", [details.emergencyName, details.emergencyPhone].filter(Boolean).join(" · ")], ["Nearest station / airport", details.nearestStation], ["Food", details.foodPref], ["Medical", details.medical], ["Instagram", details.instagram], ["Fee expectation", details.feeExpectation], ["Notes", details.notes]].filter(([, v]) => v).map(([k, v]) => `<div style="display:flex; gap:10px; justify-content:space-between; font-size:13px; padding:4px 0; border-top:1px dashed #F0E6D8;"><span class="muted">${k}</span><span style="text-align:right;">${esc(v)}</span></div>`).join("")}
+      </div>` : ""}
       ${member.bank && Object.values(member.bank).some(Boolean) ? `<div class="small" style="margin-top:8px; line-height:1.5; background:#F3F8F6; border-radius:8px; padding:6px 9px;"><b>🏦 Bank:</b> ${bankLine(member.bank, esc)}</div>` : ""}`;
     box.querySelectorAll(".id-del").forEach((b) => b.addEventListener("click", async () => {
       if (!confirm("Remove this ID card?")) return;
