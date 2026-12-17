@@ -14397,8 +14397,6 @@ function openConfirmEventModal(lead, rateHint) {
             <div><label for="ceEventTime" style="margin-top:0;">Event time</label><input id="ceEventTime" type="time" value="${lead.event_time || ""}" /></div>
             <div><label for="ceVenue" style="margin-top:0;">Venue</label><input id="ceVenue" value="${escH(lead.venue || "")}" placeholder="e.g. Mayfair, Siliguri" /></div>
           </div>
-          <label for="ceDrums">🥁 Drums</label>
-          ${drumsSelectHtml("ceDrums", lead.drums)}
         </div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Cancel</button><button class="btn-primary" id="submitModal">Confirm event</button></div>
       </div>
@@ -14421,7 +14419,6 @@ function openConfirmEventModal(lead, rateHint) {
       const eventTime = root.querySelector("#ceEventTime").value, venue = root.querySelector("#ceVenue").value.trim();
       if (eventTime) eventDay.eventTime = eventTime;
       if (venue) eventDay.venue = venue;
-      if (root.querySelector("#ceDrums").value) eventDay.drums = root.querySelector("#ceDrums").value;
       const secondary = isComboSecondary(lead);
       await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify(secondary
         ? { stage: "Confirmed", date: chosenDate, ...eventDay }
@@ -16101,8 +16098,6 @@ function openEditLeadModal(leadId) {
           </div>
           <label>Band size (Pcs)</label>
           <input id="mPcs" type="number" min="1" value="${lead.pcs || ""}" placeholder="e.g. 4" />
-          <label>🥁 Drums</label>
-          ${drumsSelectHtml("mDrums", lead.drums)}
           ${isComboSecondary(lead) && hasAccountsAccess() ? `<p class="muted small" style="color:#6B4488;">🔗 Price and payments for this combo are on its main date (${fmtDate(comboMain(lead).date)}).</p>` : ""}
           ${hasAccountsAccess() && !isComboSecondary(lead) && ["Tentative", "Confirmed", "Completed"].includes(lead.stage) ? `
             <label>${lead.stage === "Tentative" ? "Tentative rate held (₹)" : "Final confirmed amount (₹)"}</label>
@@ -16152,7 +16147,7 @@ function openEditLeadModal(leadId) {
           occasion: root.querySelector("#mOccasion").value || null,
           occasionOther: root.querySelector("#mOccasion").value === "Other" ? (root.querySelector("#mOccasionOther").value.trim() || null) : null,
           pcs: root.querySelector("#mPcs").value.trim() || null,
-          drums: root.querySelector("#mDrums").value || null,
+          drums: lead.drums || null,
           ...(root.querySelector("#mFinalAmount") ? { finalAmount: root.querySelector("#mFinalAmount").value ? Number(root.querySelector("#mFinalAmount").value) : null } : {}),
           ...(root.querySelector(`#mInclusion_${RATE_INCLUSIONS[0].id}`) ? { rateInclusions: JSON.stringify(readRateInclusions(root, "m")) } : {}),
           ...(root.querySelector("#mRateNote") ? { rateNote: root.querySelector("#mRateNote").value.trim() || null } : {}),
