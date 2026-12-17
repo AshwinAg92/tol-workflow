@@ -1729,6 +1729,15 @@ Warmly,
   // Photo / video links received for the event (from the client's photographer, ours, or anyone): [{ id, url, from, note, at, by }].
   await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS media_links TEXT");
 
+  // Social media hub: a shared bank of Google Drive links (added by the office or the social media team) and the
+  // content ideas the social media person sends the office (a reference link, what they want shot, status, reply).
+  await pool.query(`CREATE TABLE IF NOT EXISTS social_drive_links (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, category TEXT, note TEXT, ref_url TEXT,
+    added_team_id TEXT, added_by TEXT, created_at TEXT NOT NULL, updated_at TEXT)`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS social_ideas (
+    id TEXT PRIMARY KEY, team_id TEXT, title TEXT NOT NULL, ref_url TEXT, drive_url TEXT, what TEXT, who TEXT, by_date TEXT,
+    status TEXT NOT NULL DEFAULT 'new', reply TEXT, replied_at TEXT, created_at TEXT NOT NULL, updated_at TEXT)`);
+
   // ---- Team chat: direct messages between the admin and each team member, and what the admin has read ----
   await pool.query(`CREATE TABLE IF NOT EXISTS team_messages (
     id TEXT PRIMARY KEY, team_id TEXT, user_id TEXT, from_admin BOOLEAN NOT NULL DEFAULT false,

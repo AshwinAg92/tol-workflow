@@ -6336,6 +6336,154 @@ app.post("/api/my/content/:leadId/step", requireAuth, socialStep);
 app.get("/api/public/me/:token/content/:leadId", socialGet);
 app.put("/api/public/me/:token/content/:leadId", socialPut);
 app.post("/api/public/me/:token/content/:leadId/step", socialStep);
+// ---- Social media hub: Drive link bank + content ideas ----
+// The social media team and the admin share one bank of Drive links. Content ideas are the social media person's
+// requests to the office ("recreate this reel") — only admins see them in the CRM.
+const HUB_CATS = ["Brand & logos", "Raw footage", "Edited reels", "Photos", "Lyrics & songs", "Other"];
+const HUB_STATUS = ["new", "planned", "shot", "posted", "skipped"];
+const HUB_STATUS_LABEL = { new: "New", planned: "Planned", shot: "Shot", posted: "Posted", skipped: "Not doing" };
+const HUB_WHO = ["Prakriti", "Ashwin", "Whole band", "Other"];
+const hubUrl = (v, need) => {
+  const u = String(v || "").trim().slice(0, 1000);
+  if (!u) { if (need) throw Object.assign(new Error("Please paste the link."), { status: 400 }); return null; }
+  if (!/^https?:\/\/\S+$/i.test(u)) throw Object.assign(new Error("That doesn't look like a link — it should start with https://"), { status: 400 });
+  return u;
+};
+const hubText = (v, max) => { const t = String(v == null ? "" : v).trim().slice(0, max); return t || null; };
+const hubLinkView = (r, m) => ({ id: r.id, title: r.title, url: r.url, category: r.category || "Other", note: r.note || "", refUrl: r.ref_url || "",
+  addedBy: r.added_by || "", fromOffice: !r.added_team_id, createdAt: r.created_at, canEdit: !m || r.added_team_id === m.id });
+const hubIdeaView = (r, m) => ({ id: r.id, title: r.title, refUrl: r.ref_url || "", driveUrl: r.drive_url || "", what: r.what || "",
+  who: String(r.who || "").split(",").map((x) => x.trim()).filter(Boolean), byDate: r.by_date || "", status: r.status || "new",
+  reply: r.reply || "", repliedAt: r.replied_at || "", createdAt: r.created_at, updatedAt: r.updated_at || r.created_at, by: r.member_name || "",
+  canEdit: !m || (r.team_id === m.id && r.status === "new") });
+async function hubPayload(m) {
+  const links = (await pool.query("SELECT * FROM social_drive_links ORDER BY created_at DESC")).rows.map((r) => hubLinkView(r, m));
+  const ideas = (await pool.query(`SELECT i.*, t.name AS member_name FROM social_ideas i LEFT JOIN team t ON t.id = i.team_id
+    ${m ? "WHERE i.team_id = $1" : ""} ORDER BY i.created_at DESC`, m ? [m.id] : [])).rows.map((r) => hubIdeaView(r, m));
+  return { links, ideas, categories: HUB_CATS, statuses: HUB_STATUS.map((k) => ({ key: k, label: HUB_STATUS_LABEL[k] })), whoOptions: HUB_WHO };
+}
+function hubLinkFields(b) {
+  const title = hubText(b.title, 140);
+  if (!title) throw Object.assign(new Error("Give the link a name, e.g. “Raw footage – Guwahati”."), { status: 400 });
+  return { title, url: hubUrl(b.url, true), category: HUB_CATS.includes(b.category) ? b.category : "Other", note: hubText(b.note, 1000), refUrl: hubUrl(b.refUrl, false) };
+}
+function hubIdeaFields(b) {
+  const refUrl = hubUrl(b.refUrl, false), what = hubText(b.what, 3000);
+  const title = hubText(b.title, 140) || (what ? what.split(/\n/)[0].slice(0, 80) : null);
+  if (!title) throw Object.assign(new Error("Give the idea a short title or describe what you want."), { status: 400 });
+  const who = (Array.isArray(b.who) ? b.who : []).filter((x) => HUB_WHO.includes(x)).join(", ") || null;
+  const byDate = /^\d{4}-\d{2}-\d{2}$/.test(String(b.byDate || "")) ? b.byDate : null;
+  return { title, refUrl, driveUrl: hubUrl(b.driveUrl, false), what, who, byDate };
+}
+const hubFail = (res, err) => res.status(err.status || 500).json({ error: err.status ? err.message : "Something went wrong — try again." });
+async function hubSocial(req, res) {
+  const m = await socialMember(req);
+  if (!m || m.kind !== "social") { res.status(404).json({ error: "This link isn't valid — ask Team TOL for a fresh one." }); return null; }
+  return m;
+}
+async function hubNotifySocial(msg, exceptId) {
+  const members = (await pool.query("SELECT id FROM team WHERE kind = 'social'")).rows;
+  for (const t of members) if (t.id !== exceptId) await addTeamNotification(t.id, msg).catch(() => {});
+}
+async function hubAlertAdmin(msg, push) {
+  await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)", [uuid(), escHtml(msg), new Date().toISOString()]);
+  if (push) sendPushToAll(push.title, push.body, "/login", { adminOnly: true }).catch(() => {});
+}
+// Social media side (the app with a login, and the link page with a token).
+const hubGetSocial = async (req, res) => { const m = await hubSocial(req, res); if (m) res.json(await hubPayload(m)); };
+const hubAddLinkSocial = async (req, res) => {
+  const m = await hubSocial(req, res); if (!m) return;
+  try {
+    const f = hubLinkFields(req.body || {}), now = new Date().toISOString();
+    await pool.query("INSERT INTO social_drive_links (id, title, url, category, note, ref_url, added_team_id, added_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [uuid(), f.title, f.url, f.category, f.note, f.refUrl, m.id, m.name, now]);
+    hubAlertAdmin(`📁 ${m.name} added a Drive link: “${f.title}” (${f.category}).`).catch(() => {});
+    res.status(201).json(await hubPayload(m));
+  } catch (err) { hubFail(res, err); }
+};
+const hubEditLinkSocial = async (req, res) => {
+  const m = await hubSocial(req, res); if (!m) return;
+  try {
+    const row = (await pool.query("SELECT * FROM social_drive_links WHERE id = $1", [req.params.id])).rows[0];
+    if (!row || row.added_team_id !== m.id) return res.status(403).json({ error: "You can only change links you added." });
+    if (req.body && req.body.remove) await pool.query("DELETE FROM social_drive_links WHERE id = $1", [row.id]);
+    else { const f = hubLinkFields(req.body || {});
+      await pool.query("UPDATE social_drive_links SET title=$2, url=$3, category=$4, note=$5, ref_url=$6, updated_at=$7 WHERE id=$1", [row.id, f.title, f.url, f.category, f.note, f.refUrl, new Date().toISOString()]); }
+    res.json(await hubPayload(m));
+  } catch (err) { hubFail(res, err); }
+};
+const hubAddIdeaSocial = async (req, res) => {
+  const m = await hubSocial(req, res); if (!m) return;
+  try {
+    const f = hubIdeaFields(req.body || {}), now = new Date().toISOString();
+    await pool.query("INSERT INTO social_ideas (id, team_id, title, ref_url, drive_url, what, who, by_date, status, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'new',$9,$9)",
+      [uuid(), m.id, f.title, f.refUrl, f.driveUrl, f.what, f.who, f.byDate, now]);
+    hubAlertAdmin(`💡 ${m.name} shared a content idea: “${f.title}”${f.who ? ` (needs ${f.who})` : ""}${f.byDate ? ` · by ${fmtWall(f.byDate)}` : ""}. See it in Social media → Content ideas.`,
+      { title: `💡 New content idea from ${m.name}`, body: f.title }).catch(() => {});
+    res.status(201).json(await hubPayload(m));
+  } catch (err) { hubFail(res, err); }
+};
+const hubEditIdeaSocial = async (req, res) => {
+  const m = await hubSocial(req, res); if (!m) return;
+  try {
+    const row = (await pool.query("SELECT * FROM social_ideas WHERE id = $1", [req.params.id])).rows[0];
+    if (!row || row.team_id !== m.id) return res.status(403).json({ error: "You can only change your own ideas." });
+    if (row.status !== "new") return res.status(400).json({ error: "Team TOL has already picked this up — message them to change it." });
+    if (req.body && req.body.remove) await pool.query("DELETE FROM social_ideas WHERE id = $1", [row.id]);
+    else { const f = hubIdeaFields(req.body || {});
+      await pool.query("UPDATE social_ideas SET title=$2, ref_url=$3, drive_url=$4, what=$5, who=$6, by_date=$7, updated_at=$8 WHERE id=$1", [row.id, f.title, f.refUrl, f.driveUrl, f.what, f.who, f.byDate, new Date().toISOString()]); }
+    res.json(await hubPayload(m));
+  } catch (err) { hubFail(res, err); }
+};
+app.get("/api/my/social-hub", requireAuth, hubGetSocial);
+app.post("/api/my/social-hub/links", requireAuth, hubAddLinkSocial);
+app.post("/api/my/social-hub/links/:id", requireAuth, hubEditLinkSocial);
+app.post("/api/my/social-hub/ideas", requireAuth, hubAddIdeaSocial);
+app.post("/api/my/social-hub/ideas/:id", requireAuth, hubEditIdeaSocial);
+app.get("/api/public/me/:token/social-hub", hubGetSocial);
+app.post("/api/public/me/:token/social-hub/links", hubAddLinkSocial);
+app.post("/api/public/me/:token/social-hub/links/:id", hubEditLinkSocial);
+app.post("/api/public/me/:token/social-hub/ideas", hubAddIdeaSocial);
+app.post("/api/public/me/:token/social-hub/ideas/:id", hubEditIdeaSocial);
+// Admin side (CRM → Social media).
+app.get("/api/social-hub", requireAuth, requireAdmin, async (req, res) => res.json(await hubPayload(null)));
+app.post("/api/social-hub/links", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const f = hubLinkFields(req.body || {}), now = new Date().toISOString();
+    await pool.query("INSERT INTO social_drive_links (id, title, url, category, note, ref_url, added_team_id, added_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8)",
+      [uuid(), f.title, f.url, f.category, f.note, f.refUrl, "Team TOL", now]);
+    hubNotifySocial(`📁 New Drive link from Team TOL: “${f.title}” (${f.category}). Open it in Ideas & Drive.`).catch(() => {});
+    logActivity(req, `Added Drive link “${f.title}” to the social media bank`, null);
+    res.status(201).json(await hubPayload(null));
+  } catch (err) { hubFail(res, err); }
+});
+app.post("/api/social-hub/links/:id", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const row = (await pool.query("SELECT * FROM social_drive_links WHERE id = $1", [req.params.id])).rows[0];
+    if (!row) return res.status(404).json({ error: "That link is gone." });
+    if (req.body && req.body.remove) await pool.query("DELETE FROM social_drive_links WHERE id = $1", [row.id]);
+    else { const f = hubLinkFields(req.body || {});
+      await pool.query("UPDATE social_drive_links SET title=$2, url=$3, category=$4, note=$5, ref_url=$6, updated_at=$7 WHERE id=$1", [row.id, f.title, f.url, f.category, f.note, f.refUrl, new Date().toISOString()]); }
+    res.json(await hubPayload(null));
+  } catch (err) { hubFail(res, err); }
+});
+app.post("/api/social-hub/ideas/:id", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const row = (await pool.query("SELECT * FROM social_ideas WHERE id = $1", [req.params.id])).rows[0];
+    if (!row) return res.status(404).json({ error: "That idea is gone." });
+    if (req.body && req.body.remove) { await pool.query("DELETE FROM social_ideas WHERE id = $1", [row.id]); return res.json(await hubPayload(null)); }
+    const status = HUB_STATUS.includes(req.body.status) ? req.body.status : row.status;
+    const reply = req.body.reply === undefined ? row.reply : hubText(req.body.reply, 2000);
+    const now = new Date().toISOString(), replyChanged = (reply || "") !== (row.reply || "");
+    await pool.query("UPDATE social_ideas SET status=$2, reply=$3, replied_at=$4, updated_at=$5 WHERE id=$1", [row.id, status, reply, replyChanged ? now : row.replied_at, now]);
+    if (row.team_id && (status !== row.status || replyChanged)) {
+      const bits = [status !== row.status ? HUB_STATUS_LABEL[status] : null, replyChanged && reply ? `Team TOL: “${reply}”` : null].filter(Boolean).join(" — ");
+      await addTeamNotification(row.team_id, `💡 Your idea “${row.title}”: ${bits}`).catch(() => {});
+    }
+    res.json(await hubPayload(null));
+  } catch (err) { hubFail(res, err); }
+});
+
 // Events the content person isn't on but has started work for (plan, photographers or a ticked step): for their To do.
 async function contentOthersFor(m, mineIds) {
   if (!m || m.kind !== "social" || !accessOf(m).allEvents) return [];

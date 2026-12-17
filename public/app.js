@@ -576,6 +576,7 @@ const NAV = [
   { id: "team", label: "Team" },
   { id: "ratings", label: "Artist ratings" },
   { id: "website", label: "Website" },
+  { id: "social", label: "Social media" },
   { id: "settings", label: "Settings" },
 ];
 // Purely visual grouping for the sidebar — a small uppercase label is shown
@@ -602,6 +603,7 @@ const NAV_GROUPS = {
   team: "Operations",
   ratings: "Admin",
   website: "Admin",
+  social: "Admin",
   settings: "Admin",
   myprofile: "Account",
 };
@@ -1949,7 +1951,7 @@ function renderNav() {
   const perms = CURRENT_USER?.accessLevel === "staff" ? CURRENT_USER.permissions : null;
   let visibleNav = NAV.filter((n) => {
     if (n.id === "today") return hasLeadsAccess() || canAssignTeam();
-    if (n.id === "settings" || n.id === "website" || n.id === "ratings") return CURRENT_USER?.accessLevel === "admin";
+    if (n.id === "settings" || n.id === "website" || n.id === "ratings" || n.id === "social") return CURRENT_USER?.accessLevel === "admin";
     if (n.id === "travelcal" || n.id === "traveldesk") return canAssignTeam();
     if (n.id === "panchang") return hasLeadsAccess();
     if (n.id === "tasks") return true; // Chats: everyone can talk to Team TOL and the team
@@ -17734,6 +17736,10 @@ function renderMain() {
   else if (currentTab === "traveldesk") renderTravelDesk(main);
   else if (currentTab === "panchang") renderPanchang(main);
   else if (currentTab === "website") renderWebsiteContent(main);
+  else if (currentTab === "social") {
+    main.innerHTML = `<div style="max-width:820px;"><h2 style="margin:0 0 4px;">Social media</h2><p class="muted small" style="margin:0 0 14px;">Content ideas from the social media team, and the Drive link bank you share with them.</p><div id="socialHubBody"></div></div>`;
+    window.SocialHub.mount(main.querySelector("#socialHubBody"), { base: "/api/social-hub", mode: "admin" });
+  }
 }
 
 // ---------- Auth ----------
@@ -18193,7 +18199,7 @@ function renderPerformerTabBar() {
   ] : [
     { id: "home", label: "Home" },
     { id: "events", label: portal.kind === "social" ? "My events" : "Events", badge: pending },
-    ...(portal.kind === "social" ? [{ id: "todo", label: "To do", badge: perfContentToDo(portal).length }] : []),
+    ...(portal.kind === "social" ? [{ id: "todo", label: "To do", badge: perfContentToDo(portal).length }, { id: "hub", label: "💡 Ideas & Drive" }] : []),
     ...(portal.schedule ? [{ id: "schedule", label: "All events" }] : []),
     { id: "money", label: "Money" },
     { id: "messages", label: "Messages", badge: notifications.length + announcements.length },
@@ -18272,6 +18278,11 @@ function renderPerformerTabContent() {
     return;
   }
 
+  if (performerTab === "hub" && portal.kind === "social") {
+    body.innerHTML = `<div id="perfHubBody"></div>`;
+    window.SocialHub.mount(body.querySelector("#perfHubBody"), { base: "/api/my/social-hub", mode: "social" });
+    return;
+  }
   if (performerTab === "todo" && portal.kind === "social") {
     const evs = perfContentEvents(portal), open = perfContentToDo(portal), today = todayYmd();
     const soon = evs.filter((e) => e.date > today).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 6);
@@ -19462,7 +19473,7 @@ window.openEventFromPanel = async (leadId, tab) => {
 
 // ---- Client activity alerts: toast + browser-tab badge anywhere in the CRM, dashboard refresh when it is open ----
 function startClientAlerts() {
-  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration|^🚫 /.test(n.message || "");
+  const isClientAlert = (n) => /^(\ud83d\udcac|\ud83d\udcce|📝) Client |^📝 New registration|^🚫 |^💡 |^📁 [^ ]+ .*added a Drive link/.test(n.message || "");
   const seen = new Set();
   let primed = false, unseen = 0;
   const baseTitle = document.title;
@@ -19477,7 +19488,7 @@ function startClientAlerts() {
     const t = document.createElement("div");
     t.style.cssText = "background:#3A2A1A; color:#fff; padding:12px 14px; border-radius:12px; box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:14px; cursor:pointer; border-left:5px solid #F0A438;";
     t.textContent = text;
-    t.addEventListener("click", () => { t.remove(); if (/^📝 New registration/.test(text)) { currentTab = "teampay"; teamPayView.tab = "team"; } else currentTab = "dashboard"; renderNav(); renderMain(); });
+    t.addEventListener("click", () => { t.remove(); if (/^📝 New registration/.test(text)) { currentTab = "teampay"; teamPayView.tab = "team"; } else if (/^(💡|📁) /.test(text)) currentTab = "social"; else currentTab = "dashboard"; renderNav(); renderMain(); });
     host.appendChild(t);
     setTimeout(() => t.remove(), 12000);
   };
