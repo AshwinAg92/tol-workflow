@@ -1297,8 +1297,8 @@ function quoteCardFields(f) {
   if (f.location) rows.push(["Venue", f.location]);
   if (f.guests) rows.push(["Guests", String(f.guests)]);
   if (f.pcs) rows.push(["Musicians", String(f.pcs)]);
-  const crewNames = QUOTE_CREW.filter((c) => (f.crew || []).includes(c.key)).map((c) => c.label);
-  if (crewNames.length) rows.push(["Crew", crewNames.join(" + ")]);
+  const crewNames = (f.crew || []).filter(Boolean);
+  if (crewNames.length) rows.push(["Crew", joinAnd(crewNames)]);
   if (f.duration && f.format && !/pheras/i.test(f.format)) rows.push(["Duration", String(f.duration)]);
   return { rows, amount: inr(f.charges), b2b: f.isB2b ? inr(f.b2bCharges) : "" };
 }
@@ -1710,8 +1710,8 @@ async function downloadQuotePDF({ clientName, date, fields, shareOptions = null 
   doc.setTextColor(...PDF_COLORS.dark);
   doc.text(`•  Pcs (No. of Musicians): ${fields.pcs || "—"}`, marginX + 4, y);
   y += 6;
-  const pdfCrew = QUOTE_CREW.filter((c) => (fields.crew || []).includes(c.key));
-  if (pdfCrew.length) { doc.text(`•  Technical crew: ${pdfCrew.map((c) => c.label).join(" & ")}`, marginX + 4, y); y += 6; }
+  const pdfCrew = (fields.crew || []).filter(Boolean);
+  if (pdfCrew.length) { doc.text(`•  Technical crew: ${joinAnd(pdfCrew)}`, marginX + 4, y); y += 6; }
   if (pdfCrew.length && fields.pcs) { doc.text(`•  Total team: ${Number(fields.pcs) + pdfCrew.length}`, marginX + 4, y); y += 6; }
   if (!isPheras) {
     doc.text(`•  Format: ${fields.formatType || "—"}`, marginX + 4, y);
@@ -3329,24 +3329,43 @@ async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {
 // editable draft in the exact wording he uses, tweaks anything he wants,
 // then sends via WhatsApp/email. No code change ever needed to adjust
 // wording, amount, or format — the textarea is the source of truth.
-// Technical crew that travels with the band for big Bhajan Jamming crowds (500+). Each one adds a fixed amount to the quote.
-const QUOTE_CREW = [
-  { key: "sound", label: "Sound Engineer", icon: "🎛️", desc: "handles the live mix with the venue's sound vendor" },
-  { key: "led", label: "LED Operator", icon: "🖥️", desc: "runs our visuals on the LED wall" },
+// Support team roles (Settings → Team & events → Support team). Roles "offered in quotes" become tick boxes in the
+// Quotation; each ticked role adds its charge into the performance charges (the client only sees one figure).
+// Team members whose role/instrument is one of these (or who are on the social media team) list under "Support team".
+const SUPPORT_AUTO = { never: "Only when I tick it", jam500: "Bhajan Jamming above 500 guests", any500: "Any event above 500 guests", always: "Every quote" };
+const SUPPORT_ROLES_DEFAULT = [
+  { name: "Sound Engineer", fee: 10000, quote: true, auto: "jam500" },
+  { name: "LED Operator", fee: 10000, quote: true, auto: "jam500" },
+  { name: "Photographer", fee: 0, quote: false, auto: "never" },
+  { name: "Videographer", fee: 0, quote: false, auto: "never" },
 ];
-const QUOTE_CREW_FEE = 10000;
-// Bhajan Jamming with a guest count above 500 (the biggest number in "500–1000", "1000+", "More than 1000"…).
-function quoteNeedsCrew(eventType, guests) {
-  if (eventType !== "jam") return false;
-  const nums = String(guests || "").replace(/,/g, "").match(/\d+/g);
-  return !!nums && Math.max(...nums.map(Number)) > 500;
+function supportRoles() {
+  try { const v = JSON.parse(MESSAGE_TEMPLATES.support_roles || ""); if (Array.isArray(v)) return v.filter((r) => r && r.name); } catch (e) { /* default */ }
+  return SUPPORT_ROLES_DEFAULT;
+}
+const joinAnd = (xs) => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " & " + xs[xs.length - 1];
+const quoteCrewRoles = () => supportRoles().filter((r) => r.quote);
+const guestsOver500 = (guests) => { const nums = String(guests || "").replace(/,/g, "").match(/\d+/g); return !!nums && Math.max(...nums.map(Number)) > 500; };
+function quoteCrewAuto(r, eventType, guests) {
+  if (r.auto === "always") return true;
+  if (r.auto === "jam500") return eventType === "jam" && guestsOver500(guests);
+  if (r.auto === "any500") return guestsOver500(guests);
+  return false;
+}
+const crewSumOf = (names) => quoteCrewRoles().filter((r) => (names || []).includes(r.name)).reduce((t, r) => t + (Number(r.fee) || 0), 0);
+// Is this team member support staff (not a musician)? Social media team always is.
+function isSupportMember(m) {
+  if (!m) return false;
+  if (m.kind === "social") return true;
+  const roles = supportRoles().map((r) => r.name.toLowerCase());
+  return String([m.instruments, m.role].filter(Boolean).join(",")).split(/[,&/]+/).map((x) => x.trim().toLowerCase()).some((x) => x && roles.includes(x));
 }
 const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}/-`;
 function buildQuoteText({ eventType, format, location, date, occasion, guests, duration, setPieces, formatType, charges, firstName, remarks, isB2b, b2bCharges, crew = [] }) {
-  const crewOn = QUOTE_CREW.filter((c) => crew.includes(c.key)), crewSum = crewOn.length * QUOTE_CREW_FEE;
+  const crewOn = quoteCrewRoles().filter((r) => crew.includes(r.name)), crewSum = crewSumOf(crew);
   if (charges && crewSum) { const base = Number(charges); charges = base + crewSum; if (isB2b) b2bCharges = Number(b2bCharges ?? (base - B2B_DISCOUNT)) + crewSum; }
   const team = (Number(setPieces) || 0) + crewOn.length;
-  const crewBlock = !crewOn.length ? "" : `🎛️ Technical crew: ${crewOn.map((c) => c.label).join(" & ")}\n👥 Total team: ${team > crewOn.length ? team : crewOn.length + " + musicians"}\n`;
+  const crewBlock = !crewOn.length ? "" : `🎛️ Technical crew: ${joinAnd(crewOn.map((c) => c.name))}\n👥 Total team: ${team > crewOn.length ? team : crewOn.length + " + musicians"}\n`;
   const amountLine = !charges
     ? "________"
     : isB2b
@@ -3566,8 +3585,8 @@ async function renderQuotation(main) {
             <select id="qFormatType">${CONFIG.packages.map((p) => `<option value="${p.name}">${p.name}</option>`).join("")}</select>
           </div>
         </div>
-        <div id="qCrewWrap" style="margin-top:10px;"><label>Technical crew <span class="muted small">— ₹${QUOTE_CREW_FEE.toLocaleString("en-IN")} each, added into the performance charges (the client sees one figure). Ticked automatically for Bhajan Jamming above 500 guests.</span></label>
-          <div style="display:flex; gap:16px; flex-wrap:wrap;">${QUOTE_CREW.map((c) => `<label style="display:inline-flex; gap:6px; align-items:center; font-weight:500; margin:0;"><input type="checkbox" id="qCrew_${c.key}" data-crew="${c.key}" style="width:auto;" /> ${c.icon} ${c.label}</label>`).join("")}</div></div>
+        <div id="qCrewWrap" style="margin-top:10px;${quoteCrewRoles().length ? "" : " display:none;"}"><label>Technical crew <span class="muted small">— each adds its charge into the performance charges (the client sees one figure). Change the list in Settings → Team &amp; events → Support team.</span></label>
+          <div style="display:flex; gap:16px; flex-wrap:wrap;">${quoteCrewRoles().map((r) => `<label style="display:inline-flex; gap:6px; align-items:center; font-weight:500; margin:0;"><input type="checkbox" data-crew="${escH(r.name)}" style="width:auto;" /> ${escH(r.name)} <span class="muted small">${Number(r.fee) ? "+₹" + Number(r.fee).toLocaleString("en-IN") : "no charge"}</span></label>`).join("")}</div></div>
         <label>Performance charges (₹)</label>
         <input id="qCharges" type="number" placeholder="e.g. 50000" />
         <div id="qB2bChargesWrap" style="display:none;">
@@ -3661,11 +3680,11 @@ async function renderQuotation(main) {
   let crewTouched = false;
   main.querySelectorAll("[data-crew]").forEach((c) => c.addEventListener("change", () => { crewTouched = true; generateDraft(); }));
   const quoteCrew = () => [...main.querySelectorAll("[data-crew]")].filter((c) => c.checked).map((c) => c.dataset.crew);
-  const quoteCrewSum = () => quoteCrew().length * QUOTE_CREW_FEE;
+  const quoteCrewSum = () => crewSumOf(quoteCrew());
   function applyCrewRule() {
     if (crewTouched) return;
-    const on = quoteNeedsCrew(main.querySelector("#qPackage").value, main.querySelector("#qGuests").value);
-    main.querySelectorAll("[data-crew]").forEach((c) => { c.checked = on; });
+    const type = main.querySelector("#qPackage").value, guests = main.querySelector("#qGuests").value;
+    main.querySelectorAll("[data-crew]").forEach((c) => { const r = quoteCrewRoles().find((x) => x.name === c.dataset.crew); c.checked = !!(r && quoteCrewAuto(r, type, guests)); });
   }
   main.querySelector("#qGuests").addEventListener("input", () => { applyCrewRule(); });
   function applyStandardPricing() {
@@ -5064,7 +5083,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       <div class="row-2" style="grid-template-columns:1fr 1fr 1fr;">
         <div><label>City</label><select id="teamCityFilter"></select></div>
         <div><label>Instrument</label><select id="teamInstFilter"></select></div>
-        <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="core">Core</option><option value="freelance">Freelance</option><option value="social">Social media</option></select></div>
+        <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="core">Core</option><option value="freelance">Freelance</option><option value="social">Social media</option><option value="support">🛠 Support team</option><option value="artists">🎵 Artists (musicians)</option></select></div>
       </div>
     </div>
     <div id="dupBanner"></div>
@@ -5114,7 +5133,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
             <span class="muted small" data-person-caret="${m.id}">\u25b8</span>
             <span style="font-weight:600;">${escT(m.name)}</span>
-            ${m.kind === "social" ? SOCIAL_BADGE : m.kind === "freelance" ? `<span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:1px 7px; font-weight:600;">Freelance</span>` : `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:1px 7px; font-weight:600;">Core</span>`}
+            ${m.kind !== "social" && isSupportMember(m) ? `<span class="mono small" style="background:#E3F0EC; color:#2E6B5E; border-radius:4px; padding:1px 6px;">🛠 Support</span> ` : ""}${m.kind === "social" ? SOCIAL_BADGE : m.kind === "freelance" ? `<span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:1px 7px; font-weight:600;">Freelance</span>` : `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:1px 7px; font-weight:600;">Core</span>`}
             ${instList.map((i) => `<span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:1px 7px;">${escT(i)}</span>`).join("")}
           </div>
           <span class="muted small">${m.kind === "freelance" && !teamIdsWithLogin.has(m.id) ? "No login \u00b7 " : ""}${escT([m.phone, m.base_city].filter(Boolean).join(" \u00b7 "))}${m.activeShows.length ? ` \u00b7 ${m.activeShows.length} upcoming` : ""}</span>
@@ -5157,6 +5176,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
     card.dataset.search = [m.name, m.role, m.specialty, m.instruments, m.base_city, m.phone, m.email].filter(Boolean).join(" ").toLowerCase();
     card.dataset.city = m.base_city || "";
     card.dataset.kind = m.kind === "freelance" || m.kind === "social" ? m.kind : "core";
+    card.dataset.support = isSupportMember(m) ? "1" : "";
     card.dataset.inst = (m.instruments || m.specialty || m.role || "").split(/,|&| and /i).map((x) => x.trim().toLowerCase()).filter(Boolean).join("|");
     grid.appendChild(card);
   });
@@ -5179,7 +5199,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       const kind = main.querySelector("#teamKindFilter").value;
       let shown = 0;
       grid.querySelectorAll(".team-card").forEach((c) => {
-        const hit = (!q || (c.dataset.search || "").includes(q)) && (!city || c.dataset.city === city) && (!kind || c.dataset.kind === kind) && (!inst || (c.dataset.inst || "").split("|").includes(inst));
+        const hit = (!q || (c.dataset.search || "").includes(q)) && (!city || c.dataset.city === city) && (!kind || (kind === "support" ? c.dataset.support === "1" : kind === "artists" ? c.dataset.support !== "1" : c.dataset.kind === kind)) && (!inst || (c.dataset.inst || "").split("|").includes(inst));
         c.style.display = hit ? "" : "none";
         if (hit) shown++;
       });
@@ -5954,7 +5974,7 @@ const SOCIAL_ROLES = ["Content creator", "Video editor", "Photographer", "Videog
 function instrumentPickerHtml(id, current, opt = {}) {
   const cur = String(current || "").split(/,|&| and /i).map((x) => x.replace(/ player$/i, "").trim()).filter(Boolean);
   const all = new Map();
-  [...(opt.base ? opt.base : [...BASE_INSTRUMENTS, ...(TEAM || []).filter((m) => m.kind !== "social").flatMap((m) => String(m.instruments || "").split(",").map((x) => x.trim()).filter(Boolean))]), ...cur]
+  [...(opt.base ? opt.base : [...BASE_INSTRUMENTS, ...supportRoles().map((r) => r.name), ...(TEAM || []).filter((m) => m.kind !== "social").flatMap((m) => String(m.instruments || "").split(",").map((x) => x.trim()).filter(Boolean))]), ...cur]
     .forEach((i) => { if (!/^(admin|manager)$/i.test(i) && !all.has(i.toLowerCase())) all.set(i.toLowerCase(), i); });
   const sel = new Set(cur.map((x) => x.toLowerCase()));
   const opts = [...all.values()].sort((a, b) => a.localeCompare(b));
@@ -7656,7 +7676,10 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             </div>
             <div id="teamMembersList" style="display:${startExpanded ? "block" : "none"};">
               <input id="teamPickSearch" type="search" placeholder="🔍 Search everyone — name, instrument, city…" style="margin-bottom:8px;" autocomplete="off" value="${String(teamListMemo.search || "").replace(/"/g, "&quot;")}" />
-              ${TEAM.slice().sort((x, y) => (byTeamId[y.id] ? 1 : 0) - (byTeamId[x.id] ? 1 : 0) || (x.kind === "freelance" ? 1 : 0) - (y.kind === "freelance" ? 1 : 0) || x.name.localeCompare(y.name)).map((m) => {
+              ${(() => {
+                // Musicians first ("Artists"), then everyone else (sound, LED, photographers, social media) under "Support team".
+                const groupHead = (label, n, note) => `<div class="tp-group-head" style="margin:12px 0 4px; font-weight:700; font-size:13px; color:#5E4B3A; letter-spacing:.02em;">${label} <span class="muted" style="font-weight:500;">(${n})${note ? " · " + note : ""}</span></div>`;
+                const rowHtml = (m) => {
                 const a = byTeamId[m.id];
                 const existingFee = feeExpenseByTeamId[m.id];
                 const waDigits = (m.phone || "").replace(/\D/g, "");
@@ -7702,7 +7725,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                       <label class="tp-row-who">
                         <input type="checkbox" class="assign-team-checkbox" data-team-id="${m.id}" ${(a || m.id === autoCheckTeamId) ? "checked" : ""} />
                         <span class="tp-row-name">
-                          <b>${m.name}</b>${m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : isSocial(m) ? " " + SOCIAL_BADGE : ""}
+                          <b>${m.name}</b>${isSocial(m) ? " " + SOCIAL_BADGE : isSupportMember(m) ? ` <span class="mono small" style="background:#E3F0EC; color:#2E6B5E; border-radius:4px; padding:0 6px;">Support</span>` : m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : ""}
                           <span class="muted">${m.instruments || m.role ? ` · ${m.instruments || m.role}` : ""}${m.base_city ? ` · 📍 ${m.base_city}` : ""}</span>
                           ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : alsoGig ? `<br><span class="muted" style="font-size:12px; white-space:normal;">🕒 Also playing that day: ${String(alsoGig.label).replace(/</g, "&lt;")}${alsoGig.slot ? ` (${alsoGig.slot})` : ""}</span>` : ""}
                         </span>
@@ -7730,7 +7753,11 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                     ${a && a.note ? `<div class="muted small tp-row-extra">📝 ${a.note}</div>` : ""}
                   </div>
                 `;
-              }).join("")}
+              };
+                const sorted = TEAM.slice().sort((x, y) => (byTeamId[y.id] ? 1 : 0) - (byTeamId[x.id] ? 1 : 0) || (x.kind === "freelance" ? 1 : 0) - (y.kind === "freelance" ? 1 : 0) || x.name.localeCompare(y.name));
+                const arts = sorted.filter((m) => !isSupportMember(m)), sup = sorted.filter((m) => isSupportMember(m));
+                return groupHead("🎵 Artists", arts.length) + arts.map(rowHtml).join("") + (sup.length ? groupHead("🛠 Support team", sup.length, "sound, visuals, photos, social media") + sup.map(rowHtml).join("") : "");
+              })()}
             </div>
           `;
           })()}
@@ -8136,6 +8163,11 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       const q = pickSearch.value.trim().toLowerCase();
       teamListMemo.search = pickSearch.value;
       root.querySelectorAll(".team-pick-row").forEach((r) => { r.style.display = !q || r.dataset.search.includes(q) ? "" : "none"; });
+      root.querySelectorAll(".tp-group-head").forEach((h) => {
+        let n = h.nextElementSibling, any = false;
+        while (n && !n.classList.contains("tp-group-head")) { if (n.classList.contains("team-pick-row") && n.style.display !== "none") any = true; n = n.nextElementSibling; }
+        h.style.display = any ? "" : "none";
+      });
     };
     pickSearch.addEventListener("input", filterPicks);
     if (pickSearch.value) filterPicks();
@@ -17068,7 +17100,7 @@ const SETTINGS_GROUPS = [
   ["messages", "💬 Messages", null],
   ["money", "💰 Pricing & payments", /^(Pricing|Rate card|Quotation wording|Bank \/ UPI)/],
   ["clients", "🤝 Clients", /^(Follow-up behavior|Thank-you|Client feedback|Not Interested)/],
-  ["team", "🎤 Team & events", /^(Our tech manager|Check-in penalties)/],
+  ["team", "🎤 Team & events", /^(Our tech manager|Support team|Check-in penalties)/],
   ["rider", "🎛 Tech rider", /^Tech rider template/],
   ["data", "🔗 Connections & data", /^(Google|Data backup|Activity history)/],
 ];
@@ -17090,6 +17122,14 @@ async function renderSettings(main) {
       </div>
       <button class="btn-ghost" id="tmSave" style="margin-top:8px;" disabled>Save</button>
       <span class="muted small" id="tmStatus" role="status"></span>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;" id="supportRolesCard">
+      <div class="section-label">Support team</div>
+      <p class="muted small" style="margin-top:-4px;">Roles that aren't musicians, like a sound engineer, LED operator or photographer. Team members with one of these roles appear under <b>Support team</b> when you pick an event's lineup. Their own pay per event is set in their Profile → Fee Structure, like any artist.<br>Roles marked <b>In quotes</b> become tick boxes in the Quotation, and their charge is added into the performance charges.</p>
+      <div id="srRows"></div>
+      <button class="btn-ghost" id="srAdd" type="button" style="margin-top:6px;">＋ Add a role</button>
+      <div style="margin-top:10px;"><button class="btn" id="srSave" type="button">Save</button> <span class="muted small" id="srStatus" role="status"></span></div>
     </div>
 
     ${riderTemplateCardHtml()}
@@ -17274,6 +17314,40 @@ async function renderSettings(main) {
   wireFeedbackSettings(main);
   wireRiderTemplateEditor(main);
   main.querySelector("#openNotInterestedReportBtn").addEventListener("click", () => openNotInterestedReportModal());
+  {
+    // Support team roles: name, charge to the client per event, offered in quotes, and when it's ticked automatically.
+    const box = main.querySelector("#srRows"), st = main.querySelector("#srStatus");
+    let rows = supportRoles().map((r) => ({ ...r }));
+    const draw = () => {
+      box.innerHTML = rows.map((r, i) => `
+        <div class="sr-row" data-i="${i}" style="display:grid; grid-template-columns:minmax(130px,1.4fr) minmax(110px,1fr) auto minmax(150px,1.4fr) auto; gap:8px; align-items:end; padding:8px 0; border-bottom:1px solid #EFE9DC;">
+          <div><label class="small">Role</label><input data-f="name" maxlength="40" value="${escH(r.name)}" placeholder="e.g. Light Operator" /></div>
+          <div><label class="small">Charge to client (₹ per event)</label><input data-f="fee" type="number" min="0" step="500" value="${Number(r.fee) || 0}" /></div>
+          <label class="small" style="display:flex; gap:6px; align-items:center; margin:0 0 10px; white-space:nowrap;"><input data-f="quote" type="checkbox" style="width:auto;" ${r.quote ? "checked" : ""} /> In quotes</label>
+          <div><label class="small">Ticked automatically</label><select data-f="auto">${Object.entries(SUPPORT_AUTO).map(([k, l]) => `<option value="${k}" ${(r.auto || "never") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          <button class="btn-ghost" data-del="${i}" type="button" title="Remove this role" style="color:#A6432B; margin-bottom:6px;">✕</button>
+        </div>`).join("") || `<p class="muted small">No roles yet.</p>`;
+      box.querySelectorAll("[data-f]").forEach((el) => el.addEventListener(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", () => {
+        const r = rows[Number(el.closest(".sr-row").dataset.i)], k = el.dataset.f;
+        r[k] = k === "quote" ? el.checked : k === "fee" ? Number(el.value) || 0 : el.value;
+        st.textContent = "Not saved yet";
+      }));
+      box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { rows.splice(Number(b.dataset.del), 1); draw(); st.textContent = "Not saved yet"; }));
+    };
+    draw();
+    main.querySelector("#srAdd").addEventListener("click", () => { rows.push({ name: "", fee: 0, quote: false, auto: "never" }); draw(); box.querySelector(".sr-row:last-child [data-f=name]").focus(); });
+    main.querySelector("#srSave").addEventListener("click", async () => {
+      const clean = rows.map((r) => ({ name: String(r.name || "").trim().slice(0, 40), fee: Math.max(0, Math.round(Number(r.fee) || 0)), quote: !!r.quote, auto: SUPPORT_AUTO[r.auto] ? r.auto : "never" })).filter((r) => r.name);
+      const names = clean.map((r) => r.name.toLowerCase());
+      if (names.some((n, i) => names.indexOf(n) !== i)) { st.textContent = "Two roles have the same name."; return; }
+      try {
+        const v = JSON.stringify(clean.length ? clean : []);
+        await api("/api/message-templates/support_roles", { method: "PATCH", body: JSON.stringify({ template: v }) });
+        MESSAGE_TEMPLATES.support_roles = v; rows = clean.map((r) => ({ ...r })); draw();
+        st.textContent = "Saved ✓";
+      } catch (e) { st.textContent = "Couldn't save — " + e.message; }
+    });
+  }
   {
     const tn = main.querySelector("#tmName"), tp = main.querySelector("#tmPhone"), ts = main.querySelector("#tmSave"), tst = main.querySelector("#tmStatus");
     if (tn) {
