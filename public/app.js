@@ -3466,10 +3466,17 @@ function quoteCrewAuto(r, eventType, guests) {
   return false;
 }
 const crewSumOf = (names) => quoteCrewRoles().filter((r) => (names || []).includes(r.name)).reduce((t, r) => t + (Number(r.fee) || 0), 0);
-// Is this team member support staff (not a musician)? Social media team always is.
+// Team types: Artist (kind core = core member, freelance), Support team (kind support), Employee (kind social; salary).
+const SUPPORT_TYPES_BASE = ["Sound Engineer", "Light Operator", "LED Operator", "Photographer", "Videographer", "Content Creator", "Video Editor", "Drone Operator", "Stage Manager"];
+const EMPLOYEE_ROLES = ["Social media manager", "Content creator", "Video editor", "Graphic designer", "Manager", "Office / admin", "Accounts"];
+const supportTypeList = () => [...new Map([...SUPPORT_TYPES_BASE, ...supportRoles().map((r) => r.name), ...(typeof TEAM !== "undefined" ? TEAM : []).filter((m) => m.kind === "support").flatMap((m) => String(m.instruments || "").split(",").map((x) => x.trim()).filter(Boolean))].map((x) => [x.toLowerCase(), x])).values()];
+const TYPE_LABEL = { core: "Artist · core", freelance: "Artist", support: "Support team", social: "Employee" };
+const SUPPORT_BADGE = `<span class="mono small" style="background:#E3F0EC; color:#2E6B5E; border-radius:4px; padding:0 6px; font-weight:600;">Support</span>`;
+// Is this team member support staff (not a musician)? Kind "support", or an older entry whose role is a support role.
 function isSupportMember(m) {
   if (!m) return false;
-  if (m.kind === "social") return true;
+  if (m.kind === "support") return true;
+  if (m.kind === "social") return false;
   const roles = supportRoles().map((r) => r.name.toLowerCase());
   return String([m.instruments, m.role].filter(Boolean).join(",")).split(/[,&/]+/).map((x) => x.trim().toLowerCase()).some((x) => x && roles.includes(x));
 }
@@ -5175,7 +5182,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
         <div class="section-label" style="color:#B5541C;">New registrations (${pendingRegs.length})</div>
         <p class="muted small" style="margin-top:-4px;">Submitted through your registration links or the website. Review the details and ID, then approve to add them to the team (artists as Freelance, social media as Social media team).</p>
         ${pendingRegs.map((r) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-top:1px solid #EFE6D6;">
-          <div><b>${(r.data.name || "").replace(/</g, "&lt;")}</b>${r.data.team === "social" ? " " + SOCIAL_BADGE : ""} <span class="muted small">· ${(r.data.role || "").replace(/</g, "&lt;")} · ${(r.data.city || "").replace(/</g, "&lt;")}${r.duplicateOf ? ` · ⚠ phone matches ${r.duplicateOf.name.replace(/</g, "&lt;")}` : ""}</span></div>
+          <div><b>${(r.data.name || "").replace(/</g, "&lt;")}</b>${r.data.team === "social" ? " " + SOCIAL_BADGE : r.data.team === "support" ? " " + SUPPORT_BADGE : ""} <span class="muted small">· ${(r.data.role || "").replace(/</g, "&lt;")} · ${(r.data.city || "").replace(/</g, "&lt;")}${r.duplicateOf ? ` · ⚠ phone matches ${r.duplicateOf.name.replace(/</g, "&lt;")}` : ""}</span></div>
           <button class="btn-primary reg-review-btn" data-reg-id="${r.id}" style="font-size:12.5px; padding:5px 12px;">Review</button></div>`).join("")}
       </div>` : ""}
     ${isAdmin && LEADS.some((l) => l.is_seed) ? `
@@ -5198,7 +5205,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       <div class="row-2" style="grid-template-columns:1fr 1fr 1fr;">
         <div><label>City</label><select id="teamCityFilter"></select></div>
         <div><label>Instrument</label><select id="teamInstFilter"></select></div>
-        <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="core">Core</option><option value="freelance">Freelance</option><option value="social">Social media</option><option value="support">🛠 Support team</option><option value="artists">🎵 Artists (musicians)</option></select></div>
+        <div><label>Type</label><select id="teamKindFilter"><option value="">Everyone</option><option value="artists">🎵 Artists</option><option value="core">· Core artists</option><option value="support">🛠 Support team</option><option value="social">💼 Employees</option></select></div>
       </div>
     </div>
     <div id="dupBanner"></div>
@@ -5248,10 +5255,10 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
             <span class="muted small" data-person-caret="${m.id}">\u25b8</span>
             <span style="font-weight:600;">${escT(m.name)}</span>
-            ${m.kind !== "social" && isSupportMember(m) ? `<span class="mono small" style="background:#E3F0EC; color:#2E6B5E; border-radius:4px; padding:1px 6px;">🛠 Support</span> ` : ""}${m.kind === "social" ? SOCIAL_BADGE : m.kind === "freelance" ? `<span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:1px 7px; font-weight:600;">Freelance</span>` : `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:1px 7px; font-weight:600;">Core</span>`}
+            ${m.kind === "social" ? SOCIAL_BADGE : isSupportMember(m) ? SUPPORT_BADGE : m.kind === "freelance" ? `<span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:1px 7px; font-weight:600;">Artist</span>` : `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:1px 7px; font-weight:600;">Core artist</span>`}
             ${instList.map((i) => `<span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:1px 7px;">${escT(i)}</span>`).join("")}
           </div>
-          <span class="muted small">${m.kind === "freelance" && !teamIdsWithLogin.has(m.id) ? "No login \u00b7 " : ""}${escT([m.phone, m.base_city].filter(Boolean).join(" \u00b7 "))}${m.activeShows.length ? ` \u00b7 ${m.activeShows.length} upcoming` : ""}</span>
+          <span class="muted small">${(m.kind === "freelance" || m.kind === "support") && !teamIdsWithLogin.has(m.id) ? "No login \u00b7 " : ""}${escT([m.phone, m.base_city].filter(Boolean).join(" \u00b7 "))}${m.activeShows.length ? ` \u00b7 ${m.activeShows.length} upcoming` : ""}</span>
         </div>
         <div data-person-details="${m.id}" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid #EEE7D8; font-size:13px; line-height:1.7;">
           ${m.role ? `<div><span class="muted">Role:</span> ${escT(m.role)}</div>` : ""}
@@ -5270,7 +5277,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
             ${canAssignTeam() ? `<button class="btn-ghost" data-artist-link="${m.id}" style="font-size:12px; padding:4px 9px;">\ud83d\udd17 My-events link</button>` : ""}
             ${canManage ? `<button class="btn-ghost" data-edit-member="${m.id}" style="font-size:12px; padding:4px 9px;">👤 Profile</button>` : ""}
           </div>
-          ${m.kind === "freelance" && !teamIdsWithLogin.has(m.id) ? `<div class="muted small" style="margin-top:6px;">No login needed \u2014 they accept or decline through the WhatsApp link you send for each event.</div>` : ""}
+          ${(m.kind === "freelance" || m.kind === "support") && !teamIdsWithLogin.has(m.id) ? `<div class="muted small" style="margin-top:6px;">No login needed \u2014 they accept or decline through the WhatsApp link you send for each event.</div>` : ""}
         </div>
       </div>
     `);
@@ -5290,7 +5297,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
     if (linkBtn) linkBtn.addEventListener("click", () => openArtistLinkModal(m));
     card.dataset.search = [m.name, m.role, m.specialty, m.instruments, m.base_city, m.phone, m.email].filter(Boolean).join(" ").toLowerCase();
     card.dataset.city = m.base_city || "";
-    card.dataset.kind = m.kind === "freelance" || m.kind === "social" ? m.kind : "core";
+    card.dataset.kind = ["freelance", "social", "support"].includes(m.kind) ? m.kind : "core";
     card.dataset.support = isSupportMember(m) ? "1" : "";
     card.dataset.inst = (m.instruments || m.specialty || m.role || "").split(/,|&| and /i).map((x) => x.trim().toLowerCase()).filter(Boolean).join("|");
     grid.appendChild(card);
@@ -5314,7 +5321,7 @@ async function renderTeam(main, subTab = "team", { embedded = false } = {}) {
       const kind = main.querySelector("#teamKindFilter").value;
       let shown = 0;
       grid.querySelectorAll(".team-card").forEach((c) => {
-        const hit = (!q || (c.dataset.search || "").includes(q)) && (!city || c.dataset.city === city) && (!kind || (kind === "support" ? c.dataset.support === "1" : kind === "artists" ? c.dataset.support !== "1" : c.dataset.kind === kind)) && (!inst || (c.dataset.inst || "").split("|").includes(inst));
+        const hit = (!q || (c.dataset.search || "").includes(q)) && (!city || c.dataset.city === city) && (!kind || (kind === "support" ? c.dataset.support === "1" : kind === "artists" ? (c.dataset.support !== "1" && c.dataset.kind !== "social") : kind === "core" ? (c.dataset.kind === "core" && c.dataset.support !== "1") : c.dataset.kind === kind)) && (!inst || (c.dataset.inst || "").split("|").includes(inst));
         c.style.display = hit ? "" : "none";
         if (hit) shown++;
       });
@@ -5417,7 +5424,7 @@ function feeRateOn(m, date) {
 // Fee history for one artist, with a form to revise the rate from a chosen date.
 
 // ---------- Social media team: salary plan, what they can see, travel ----------
-const SOCIAL_BADGE = `<span class="mono small" style="background:#FCE4EE; color:#A3245A; border-radius:4px; padding:0 6px; font-weight:600;">Social media</span>`;
+const SOCIAL_BADGE = `<span class="mono small" style="background:#FCE4EE; color:#A3245A; border-radius:4px; padding:0 6px; font-weight:600;">Employee</span>`;
 const isSocial = (m) => !!m && m.kind === "social";
 // The plan in force on a date (latest revision that has started), from what /api/team sends admins.
 const salaryPlanOnClient = (m, day) => (m && m.salary_plans || []).find((p) => p.effective_from <= (day || "9999-12-31")) || null;
@@ -5449,11 +5456,12 @@ async function openSalaryModal(member, onChange) {
           </div>
           <div class="section-label">${cur ? "Change the pay" : "Set the pay"}</div>
           <div class="sal-models">
-            <label class="sal-model"><input type="radio" name="salModel" value="fixed" ${model === "fixed" ? "checked" : ""} /><span><b>Fixed</b><span class="muted small">A monthly salary</span></span></label>
-            <label class="sal-model"><input type="radio" name="salModel" value="fixed_event" ${model === "fixed_event" ? "checked" : ""} /><span><b>Fixed + per event</b><span class="muted small">Monthly salary plus an amount for each event they come to</span></span></label>
+            <label class="sal-model"><input type="radio" name="salModel" value="fixed" ${model === "fixed" ? "checked" : ""} /><span><b>Monthly salary</b><span class="muted small">A fixed amount every month</span></span></label>
+            <label class="sal-model"><input type="radio" name="salModel" value="fixed_event" ${model === "fixed_event" && !(cur && Number(cur.monthly) === 0) ? "checked" : ""} /><span><b>Monthly + per event</b><span class="muted small">Plus an amount for each event they come to</span></span></label>
+            <label class="sal-model"><input type="radio" name="salModel" value="per_event" ${model === "fixed_event" && cur && Number(cur.monthly) === 0 ? "checked" : ""} /><span><b>Per event only</b><span class="muted small">No monthly salary</span></span></label>
           </div>
           <div class="row-2">
-            <div><label>Monthly salary (₹)</label><input id="salMonthly" type="number" min="0" inputmode="numeric" value="${cur ? cur.monthly : ""}" placeholder="e.g. 20000" /></div>
+            <div id="salMonthlyBox"><label>Monthly salary (₹)</label><input id="salMonthly" type="number" min="0" inputmode="numeric" value="${cur ? cur.monthly : ""}" placeholder="e.g. 20000" /></div>
             <div id="salPerEventBox"><label>Per event (₹)</label><input id="salPerEvent" type="number" min="0" inputmode="numeric" value="${cur && cur.per_event ? cur.per_event : ""}" placeholder="e.g. 1500" /></div>
           </div>
           <div class="row-2">
@@ -5485,12 +5493,12 @@ async function openSalaryModal(member, onChange) {
     root.querySelector("#cancelModal").addEventListener("click", close);
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
     const msg = root.querySelector("#salMsg");
-    const syncModel = () => { root.querySelector("#salPerEventBox").style.visibility = root.querySelector('input[name="salModel"]:checked').value === "fixed_event" ? "visible" : "hidden"; };
+    const syncModel = () => { const v = root.querySelector('input[name="salModel"]:checked').value; root.querySelector("#salPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible"; root.querySelector("#salMonthlyBox").style.visibility = v === "per_event" ? "hidden" : "visible"; };
     root.querySelectorAll('input[name="salModel"]').forEach((r) => r.addEventListener("change", syncModel)); syncModel();
     root.querySelector("#salSave").addEventListener("click", async (e) => {
       const btn = e.currentTarget; btn.disabled = true;
       try {
-        await api(`/api/team/${member.id}/salary`, { method: "POST", body: JSON.stringify({ model: root.querySelector('input[name="salModel"]:checked').value, monthly: root.querySelector("#salMonthly").value, perEvent: root.querySelector("#salPerEvent").value, from: root.querySelector("#salFrom").value, note: root.querySelector("#salNote").value }) });
+        await api(`/api/team/${member.id}/salary`, { method: "POST", body: JSON.stringify({ model: root.querySelector('input[name="salModel"]:checked').value === "fixed" ? "fixed" : "fixed_event", monthly: root.querySelector('input[name="salModel"]:checked').value === "per_event" ? 0 : root.querySelector("#salMonthly").value, perEvent: root.querySelector("#salPerEvent").value, from: root.querySelector("#salFrom").value, note: root.querySelector("#salNote").value }) });
         await load(); draw();
       } catch (err) { alert(err.message); btn.disabled = false; }
     });
@@ -5814,28 +5822,32 @@ function openAddPersonModal(onCreated, defaults = {}) {
       <div class="modal-head"><h3>Add a person</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         <label>Name *</label><input id="apName" />
-        <div id="apInstBox"><label>Instruments (tick all that apply)</label>${instrumentPickerHtml("apInstruments", "")}</div>
-        <div id="apRoleBox" hidden><label>Role (tick all that apply)</label>${instrumentPickerHtml("apRoles", "", { base: SOCIAL_ROLES, placeholder: "Select roles\u2026" })}</div>
-        <div class="row-2">
-          <div><label>Type</label><select id="apKind"><option value="freelance" ${defaults.kind !== "core" ? "selected" : ""}>Freelance (called as needed)</option><option value="core" ${defaults.kind === "core" ? "selected" : ""}>Core (plays with you regularly)</option><option value="social" ${defaults.kind === "social" ? "selected" : ""}>Social media team (monthly salary)</option></select></div>
-          <div><label>Base city</label><input id="apCity" placeholder="e.g. Kolkata" /></div>
+        <label>Type *</label>
+        <div class="ap-types" role="radiogroup" aria-label="Type">
+          ${[["artist", "🎵", "Artist", "Musician · paid per event"], ["support", "🛠", "Support team", "Sound, lights, photos… · paid per event"], ["social", "💼", "Employee", "Monthly salary and/or per event"]].map(([v, ic, t, d]) => `<label class="ap-type"><input type="radio" name="apType" value="${v}" ${(defaults.kind === "social" ? "social" : defaults.kind === "support" ? "support" : "artist") === v ? "checked" : ""} /><span><b>${ic} ${t}</b><span class="muted small">${d}</span></span></label>`).join("")}
         </div>
+        <div id="apInstBox"><label>Instruments (tick all that apply)</label>${instrumentPickerHtml("apInstruments", "")}
+          <label class="check-row" style="margin:2px 0 6px;"><input type="checkbox" id="apCore" ${defaults.kind === "core" ? "checked" : ""} /> <span><b>Core member</b> <span class="muted small">— plays with you regularly (shown as Core artist)</span></span></label></div>
+        <div id="apSupBox" hidden><label>Support type (tick all that apply — one person can do several)</label>${instrumentPickerHtml("apSupport", "", { base: supportTypeList(), placeholder: "Select support types\u2026" })}</div>
+        <div id="apRoleBox" hidden><label>Role (tick all that apply)</label>${instrumentPickerHtml("apRoles", "", { base: [...EMPLOYEE_ROLES, ...SOCIAL_ROLES], placeholder: "Select roles\u2026" })}</div>
+        <div><label>Base city</label><input id="apCity" placeholder="e.g. Kolkata" /></div>
         <div class="row-2">
           <div><label>Phone / WhatsApp</label><input id="apPhone" type="tel" /></div>
           <div><label>Email</label><input id="apEmail" type="email" /></div>
         </div>
-        ${hasAccountsAccess() ? `<div class="row-2" id="apFeeRow" style="margin-top:8px;">
-          <div><label>Local fee (\u20b9)</label><input id="apLocalFee" type="number" /></div>
-          <div><label>Outstation fee (\u20b9)</label><input id="apOutFee" type="number" /></div>
-        </div>` : ""}
+        ${hasAccountsAccess() ? `<div id="apFeeRow" style="margin-top:8px;"><div class="row-2">
+          <div><label>Fee per event, local (\u20b9)</label><input id="apLocalFee" type="number" min="0" /></div>
+          <div><label>Fee per event, outstation (\u20b9)</label><input id="apOutFee" type="number" min="0" /></div>
+        </div><p class="muted small" style="margin:2px 0 0;">What you pay them per event. You can revise it later in their Profile → Fee Structure.</p></div>` : ""}
         ${hasAccountsAccess() && isAdmin ? `<div id="apSalaryBox" class="card" style="margin-top:10px; padding:10px 12px;" hidden>
-          <div class="section-label" style="margin-top:0;">💼 Salary</div>
+          <div class="section-label" style="margin-top:0;">💼 Pay</div>
           <div class="sal-models">
-            <label class="sal-model"><input type="radio" name="apSalModel" value="fixed" checked /><span><b>Fixed</b><span class="muted small">A monthly salary</span></span></label>
-            <label class="sal-model"><input type="radio" name="apSalModel" value="fixed_event" /><span><b>Fixed + per event</b><span class="muted small">Plus an amount for each event they come to</span></span></label>
+            <label class="sal-model"><input type="radio" name="apSalModel" value="fixed" checked /><span><b>Monthly salary</b><span class="muted small">A fixed amount every month</span></span></label>
+            <label class="sal-model"><input type="radio" name="apSalModel" value="fixed_event" /><span><b>Monthly + per event</b><span class="muted small">Plus an amount for each event they come to</span></span></label>
+            <label class="sal-model"><input type="radio" name="apSalModel" value="per_event" /><span><b>Per event only</b><span class="muted small">No monthly salary</span></span></label>
           </div>
           <div class="row-2">
-            <div><label>Monthly salary (₹)</label><input id="apSalMonthly" type="number" min="0" inputmode="numeric" placeholder="e.g. 20000" /></div>
+            <div id="apSalMonthlyBox"><label>Monthly salary (₹)</label><input id="apSalMonthly" type="number" min="0" inputmode="numeric" placeholder="e.g. 20000" /></div>
             <div id="apSalPerEventBox" style="visibility:hidden;"><label>Per event (₹)</label><input id="apSalPerEvent" type="number" min="0" inputmode="numeric" placeholder="e.g. 1500" /></div>
           </div>
           <label>Joining date</label><input id="apSalFrom" type="date" value="${todayYmd()}" />
@@ -5855,21 +5867,29 @@ function openAddPersonModal(onCreated, defaults = {}) {
       <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Cancel</button><button class="btn-primary" id="apSave">Add</button></div>
     </div></div>`;
   wireInstrumentPicker(root, "apInstruments");
+  wireInstrumentPicker(root, "apSupport");
   wireInstrumentPicker(root, "apRoles");
   wirePasswordToggles(root);
-  const isSoc = () => root.querySelector("#apKind").value === "social";
+  const apType = () => root.querySelector('input[name="apType"]:checked')?.value || "artist";
+  const isSoc = () => apType() === "social";
   const syncKind = () => {
-    const soc = isSoc();
-    root.querySelector("#apInstBox").hidden = soc;
+    const t = apType(), soc = t === "social";
+    root.querySelector("#apInstBox").hidden = t !== "artist";
+    root.querySelector("#apSupBox").hidden = t !== "support";
     root.querySelector("#apRoleBox").hidden = !soc;
     if (root.querySelector("#apFeeRow")) root.querySelector("#apFeeRow").hidden = soc;
     if (root.querySelector("#apSalaryBox")) root.querySelector("#apSalaryBox").hidden = !soc;
+    root.querySelectorAll(".ap-type").forEach((l) => l.classList.toggle("on", l.querySelector("input").checked));
     const ml = root.querySelector("#apMakeLogin");
     if (ml && !ml.dataset.touched) { ml.checked = soc; root.querySelector("#apLoginBox").hidden = !soc; }
   };
-  root.querySelector("#apKind").addEventListener("change", syncKind);
+  root.querySelectorAll('input[name="apType"]').forEach((r) => r.addEventListener("change", syncKind));
   root.querySelector("#apMakeLogin")?.addEventListener("change", (e) => { e.target.dataset.touched = "1"; root.querySelector("#apLoginBox").hidden = !e.target.checked; });
-  root.querySelectorAll('input[name="apSalModel"]').forEach((r) => r.addEventListener("change", () => { root.querySelector("#apSalPerEventBox").style.visibility = root.querySelector('input[name="apSalModel"]:checked').value === "fixed_event" ? "visible" : "hidden"; }));
+  root.querySelectorAll('input[name="apSalModel"]').forEach((r) => r.addEventListener("change", () => {
+    const v = root.querySelector('input[name="apSalModel"]:checked').value;
+    root.querySelector("#apSalPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible";
+    root.querySelector("#apSalMonthlyBox").style.visibility = v === "per_event" ? "hidden" : "visible";
+  }));
   root.querySelector("#apName").addEventListener("input", (e) => { const u = root.querySelector("#apUsername"); if (u && !u.dataset.touched) u.value = e.target.value.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9._-]/g, ""); });
   root.querySelector("#apUsername")?.addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
   syncKind();
@@ -5884,13 +5904,17 @@ function openAddPersonModal(onCreated, defaults = {}) {
     const soc = isSoc(), makeLogin = !!root.querySelector("#apMakeLogin")?.checked;
     const username = (root.querySelector("#apUsername")?.value || "").trim(), password = root.querySelector("#apPassword")?.value || "";
     if (makeLogin && (!username || !password)) return alert("Enter a username and password for the login, or untick \"Create a login now\".");
-    const salModel = root.querySelector('input[name="apSalModel"]:checked')?.value || "fixed";
-    const salMonthly = root.querySelector("#apSalMonthly")?.value || "", salPerEvent = root.querySelector("#apSalPerEvent")?.value || "";
-    if (soc && salModel === "fixed_event" && salMonthly && !(Number(salPerEvent) > 0)) return alert("Enter the amount for each event, or choose Fixed.");
+    const salPick = root.querySelector('input[name="apSalModel"]:checked')?.value || "fixed";
+    // "Per event only" is a plan with no monthly part.
+    const salModel = salPick === "fixed" ? "fixed" : "fixed_event";
+    const salMonthly = salPick === "per_event" ? (root.querySelector("#apSalPerEvent")?.value ? "0" : "") : root.querySelector("#apSalMonthly")?.value || "", salPerEvent = root.querySelector("#apSalPerEvent")?.value || "";
+    if (soc && salPick === "fixed_event" && salMonthly && !(Number(salPerEvent) > 0)) return alert("Enter the amount for each event, or choose Monthly salary.");
+    const t = apType(), picks = readInstrumentPicker(root, t === "social" ? "apRoles" : t === "support" ? "apSupport" : "apInstruments");
+    if (t === "support" && !picks) return alert("Pick at least one support type (e.g. Sound Engineer).");
     btn.disabled = true;
     try {
       const r = await api("/api/team", { method: "POST", body: JSON.stringify({
-        name, instruments: readInstrumentPicker(root, soc ? "apRoles" : "apInstruments"), kind: root.querySelector("#apKind").value,
+        name, instruments: picks, kind: t === "social" ? "social" : t === "support" ? "support" : root.querySelector("#apCore").checked ? "core" : "freelance",
         baseCity: root.querySelector("#apCity").value, phone: root.querySelector("#apPhone").value, email: root.querySelector("#apEmail").value,
         localFee: soc ? null : root.querySelector("#apLocalFee")?.value || null, outstationFee: soc ? null : root.querySelector("#apOutFee")?.value || null,
         notes: root.querySelector("#apNotes")?.value,
@@ -6189,11 +6213,11 @@ function openEditMemberModal(member, linkedUser, startTab) {
           ` : ""}
           </div>
           <div data-pf-pane="general">
-          <label>${member.kind === "social" ? "Role (tick all that apply)" : "Instruments / role (tick all that apply \u2014 used by the filters)"}</label>
-          ${instrumentPickerHtml("emInstruments", member.instruments || member.specialty || member.role, member.kind === "social" ? { base: SOCIAL_ROLES, placeholder: "Select roles\u2026" } : {})}
+          <label>${member.kind === "social" ? "Role (tick all that apply)" : member.kind === "support" ? "Support type (tick all that apply)" : "Instruments / role (tick all that apply \u2014 used by the filters)"}</label>
+          ${instrumentPickerHtml("emInstruments", member.instruments || member.specialty || member.role, member.kind === "social" ? { base: [...EMPLOYEE_ROLES, ...SOCIAL_ROLES], placeholder: "Select roles\u2026" } : member.kind === "support" ? { base: supportTypeList(), placeholder: "Select support types\u2026" } : {})}
           ${(() => { const cur = String(member.instruments || member.specialty || member.role || "").toLowerCase(); const r = String(member.role || ""); return r && !cur.includes(r.toLowerCase()) ? `<label>Title (optional, e.g. Manager)</label><input id="emRole" value="${r.replace(/"/g, "&quot;")}" />` : ""; })()}
           <div class="row-2">
-            <div><label>Type</label><select id="emKind"><option value="core" ${!["freelance", "social"].includes(member.kind) ? "selected" : ""}>Core (plays with you regularly)</option><option value="freelance" ${member.kind === "freelance" ? "selected" : ""}>Freelance (called as needed)</option><option value="social" ${member.kind === "social" ? "selected" : ""}>Social media team (monthly salary)</option></select></div>
+            <div><label>Type</label><select id="emKind"><option value="core" ${!["freelance", "social", "support"].includes(member.kind) ? "selected" : ""}>🎵 Artist · core member</option><option value="freelance" ${member.kind === "freelance" ? "selected" : ""}>🎵 Artist (called as needed)</option><option value="support" ${member.kind === "support" ? "selected" : ""}>🛠 Support team (paid per event)</option><option value="social" ${member.kind === "social" ? "selected" : ""}>💼 Employee (salary and/or per event)</option></select></div>
             <div><label>Base city</label><input id="emBaseCity" value="${member.base_city || ""}" placeholder="e.g. Siliguri" /></div>
           </div>
           ${CURRENT_USER?.accessLevel === "admin" ? `<label>Notes (private)</label><input id="emNotes" value="${String(member.notes || "").replace(/"/g, "&quot;")}" placeholder="Fee expectation, how you know them\u2026" />` : ""}
@@ -6214,7 +6238,7 @@ function openEditMemberModal(member, linkedUser, startTab) {
           </div>
           ${pfFees ? `<div data-pf-pane="fees" hidden><div id="emFees"><p class="muted small">Loading…</p></div></div>` : ""}
           <div data-pf-pane="account" hidden>
-          ${!linkedUser ? `<div id="emNoLoginBox" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">${member.kind === "freelance" ? "No login needed \u2014 they confirm events through the WhatsApp link." : "No login for this person."}</div><button type="button" class="btn-ghost" id="emShowLogin" style="margin-top:6px;">Give this person a login</button></div>` : ""}
+          ${!linkedUser ? `<div id="emNoLoginBox" class="card" style="margin-top:12px; padding:10px 12px;"><div class="muted small">${member.kind === "freelance" || member.kind === "support" ? "No login needed \u2014 they confirm events through the WhatsApp link." : "No login for this person."}</div><button type="button" class="btn-ghost" id="emShowLogin" style="margin-top:6px;">Give this person a login</button></div>` : ""}
           <div id="emLoginBlock" style="display:${linkedUser ? "block" : "none"};">
           ${linkedUser && CURRENT_USER?.accessLevel === "admin" && linkedUser.id !== CURRENT_USER?.id ? `<label class="check-row" style="margin:4px 0 10px;"><input type="checkbox" id="emNoLogin" /> No login needed \u2014 remove this person's login (they confirm events via the WhatsApp link)</label>` : ""}
           <div class="row-2">
@@ -7840,7 +7864,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                       <label class="tp-row-who">
                         <input type="checkbox" class="assign-team-checkbox" data-team-id="${m.id}" ${(a || m.id === autoCheckTeamId) ? "checked" : ""} />
                         <span class="tp-row-name">
-                          <b>${m.name}</b>${isSocial(m) ? " " + SOCIAL_BADGE : isSupportMember(m) ? ` <span class="mono small" style="background:#E3F0EC; color:#2E6B5E; border-radius:4px; padding:0 6px;">Support</span>` : m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Freelance</span>` : ""}
+                          <b>${m.name}</b>${isSocial(m) ? " " + SOCIAL_BADGE : isSupportMember(m) ? " " + SUPPORT_BADGE : m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Artist</span>` : ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Core artist</span>`}
                           <span class="muted">${m.instruments || m.role ? ` · ${m.instruments || m.role}` : ""}${m.base_city ? ` · 📍 ${m.base_city}` : ""}</span>
                           ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : alsoGig ? `<br><span class="muted" style="font-size:12px; white-space:normal;">🕒 Also playing that day: ${String(alsoGig.label).replace(/</g, "&lt;")}${alsoGig.slot ? ` (${alsoGig.slot})` : ""}</span>` : ""}
                         </span>
@@ -7870,8 +7894,10 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 `;
               };
                 const sorted = TEAM.slice().sort((x, y) => (byTeamId[y.id] ? 1 : 0) - (byTeamId[x.id] ? 1 : 0) || (x.kind === "freelance" ? 1 : 0) - (y.kind === "freelance" ? 1 : 0) || x.name.localeCompare(y.name));
-                const arts = sorted.filter((m) => !isSupportMember(m)), sup = sorted.filter((m) => isSupportMember(m));
-                return groupHead("🎵 Artists", arts.length) + arts.map(rowHtml).join("") + (sup.length ? groupHead("🛠 Support team", sup.length, "sound, visuals, photos, social media") + sup.map(rowHtml).join("") : "");
+                const emp = sorted.filter((m) => isSocial(m)), sup = sorted.filter((m) => !isSocial(m) && isSupportMember(m)), arts = sorted.filter((m) => !isSocial(m) && !isSupportMember(m));
+                return groupHead("🎵 Artists", arts.length) + arts.map(rowHtml).join("")
+                  + (sup.length ? groupHead("🛠 Support team", sup.length, "sound, lights, photos, content") + sup.map(rowHtml).join("") : "")
+                  + (emp.length ? groupHead("💼 Employees", emp.length) + emp.map(rowHtml).join("") : "");
               })()}
             </div>
           `;
@@ -8584,22 +8610,15 @@ async function openRegistrationLinkModal() {
     const active = info.token && info.enabled;
     root.innerHTML = `
       <div class="modal-overlay" id="overlay"><div class="modal-card">
-        <div class="modal-head"><h3>🔗 Registration links</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>🔗 Registration link</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
-          <p class="muted small" style="margin-top:0;">Share this link with any artist you want to add. They fill in their own details and upload their ID. Nothing is added to your team until you approve it here in the Team tab.</p>
+          <p class="muted small" style="margin-top:0;">One link for everyone. On the form they choose what they're joining as: <b>🎵 Artist</b>, <b>🛠 Support team</b> (sound, lights, photos…) or <b>💼 Team member</b> (an employee). They fill in their own details and upload their ID. Nothing is added to your team until you approve it.</p>
           ${active ? `
             <label>Link</label>
             <input id="regLinkInput" readonly value="${linkOf(info.token)}" onclick="this.select()" />
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
               <button class="btn-primary" id="regCopyBtn">🔗 Copy link</button>
               <button class="btn-ghost" id="regWaBtn">💬 Share on WhatsApp</button>
-            </div>
-            <div class="section-label" style="margin-top:16px;">📸 Social media team</div>
-            <p class="muted small" style="margin-top:-4px;">The same form for your social media team: what they do, expected monthly salary, portfolio and ID. Approved people join as Social media team.</p>
-            <input id="regSocialInput" readonly value="${linkOf(info.token)}?team=social" onclick="this.select()" />
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
-              <button class="btn-primary" id="regSocialCopyBtn">🔗 Copy link</button>
-              <button class="btn-ghost" id="regSocialWaBtn">💬 Share on WhatsApp</button>
             </div>
             <p class="muted small" style="margin-top:14px;">${info.pending ? `${info.pending} registration(s) waiting for your review in the Team tab.` : "No registrations waiting."}</p>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
@@ -8644,22 +8663,23 @@ function openRegistrationReviewModal(reg, onDone) {
   const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card">
-      <div class="modal-head"><h3>Review registration${d.team === "social" ? " · 📸 Social media team" : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-head"><h3>Review registration</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
       <div class="modal-body">
         ${reg.duplicateOf ? `<p class="small" style="background:#FFF4E5; color:#8A5A1F; padding:8px 10px; border-radius:6px;">⚠ This phone number already belongs to <b>${esc(reg.duplicateOf.name)}</b> in your team. Reject this if it's the same person.</p>` : ""}
+        <label>Joining as</label><select id="rvTeam"><option value="artist" ${!["support", "social"].includes(d.team) ? "selected" : ""}>🎵 Artist (paid per event)</option><option value="support" ${d.team === "support" ? "selected" : ""}>🛠 Support team (paid per event)</option><option value="social" ${d.team === "social" ? "selected" : ""}>💼 Employee (salary and/or per event)</option></select>
         <label>Name</label><input id="rvName" value="${esc(d.name)}" />
         <div class="row-2"><div><label>Role</label><input id="rvRole" value="${esc(d.role)}" /></div><div><label>Base city</label><input id="rvCity" value="${esc(d.city)}" /></div></div>
         <label>Phone</label><input id="rvPhone" value="${esc(d.phone)}" />
-        <div style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;"><label style="margin-top:0; font-weight:600;">💰 ${d.team === "social" ? "Salary expectation (per month)" : "Fee expectation (per performance)"}</label><input id="rv_fee" value="${esc(d.fee)}" placeholder="Not stated — agree it when you first book them" /></div>
+        <div style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;"><label style="margin-top:0; font-weight:600;">💰 ${d.team === "social" ? "Salary expectation (per month)" : d.team === "support" ? "Fee expectation (per event)" : "Fee expectation (per performance)"}</label><input id="rv_fee" value="${esc(d.fee)}" placeholder="Not stated — agree it when you first book them" /></div>
         <div class="row-2"><div><label>Email</label><input id="rv_email" type="email" value="${esc(d.email)}" /></div><div><label>Date of birth</label><input id="rv_dob" type="date" value="${esc(d.dob)}" /></div></div>
         <div class="row-2"><div><label>Gender</label><select id="rv_gender">${["", "Male", "Female", "Other"].map((g) => `<option value="${g}"${(d.gender || "") === g ? " selected" : ""}>${g || "—"}</option>`).join("")}</select></div><div><label>Instagram</label><input id="rv_instagram" value="${esc(d.instagram)}" /></div></div>
         <div class="row-2"><div><label>Emergency contact name</label><input id="rv_emName" value="${esc(d.emName)}" /></div><div><label>Emergency contact phone</label><input id="rv_emPhone" value="${esc(d.emPhone)}" /></div></div>
-        ${d.team === "social" ? `<label>Portfolio</label><input id="rv_portfolio" value="${esc(d.portfolio)}" />` : ""}
+        ${d.team === "social" || d.team === "support" || d.portfolio ? `<label>Portfolio</label><input id="rv_portfolio" value="${esc(d.portfolio)}" />` : ""}
         <label>Notes</label><textarea id="rv_notes" rows="2">${esc(d.notes)}</textarea>
         <div style="margin-top:14px; font-weight:700;">Documents</div>
         ${reg.files.map((f) => `<div class="rv-doc" data-fid="${esc(f.id)}" style="font-size:13px; margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">📎 <span>${esc(f.label)} — <a href="${f.url}" target="_blank" rel="noopener">${esc(f.original_name)}</a></span><button type="button" class="link small" data-rv-drop="${esc(f.id)}" style="color:#A6432B;">Don't keep</button></div>`).join("")}
         <p class="muted small" style="margin-top:6px;">Every detail above can be corrected before you approve. Tap "Don't keep" on a duplicate or wrong document.</p>
-        <p class="muted small" style="margin-top:12px;">${d.team === "social" ? "Approving adds them to your Team list as Social media team, with their documents saved as travel IDs. Then set their pay under 💼 Salary & access on their card." : "Approving adds them to your Team list as Freelance, with their documents saved as travel IDs. You can change them to Core any time from their card."}</p>
+        <p class="muted small" style="margin-top:12px;">Approving adds them to your Team as the type chosen above, with their documents saved as travel IDs. Then set their pay in their Profile → Fee Structure (artists and support team) or 💼 Salary & access (employees).</p>
       </div>
       <div class="modal-foot"><button class="btn-ghost" id="rvReject" style="color:#A6432B;">Reject</button><button class="btn-primary" id="rvApprove">Approve & add to Team</button></div>
     </div></div>`;
@@ -8679,7 +8699,7 @@ function openRegistrationReviewModal(reg, onDone) {
     ["fee", "email", "dob", "gender", "instagram", "emName", "emPhone", "portfolio", "notes"].forEach((k) => { const el = root.querySelector("#rv_" + k); if (el) extra[k] = el.value; });
     try {
       await api(`/api/member-registrations/${reg.id}/approve`, { method: "POST", body: JSON.stringify({
-        name: root.querySelector("#rvName").value, role: root.querySelector("#rvRole").value,
+        team: root.querySelector("#rvTeam").value, name: root.querySelector("#rvName").value, role: root.querySelector("#rvRole").value,
         baseCity: root.querySelector("#rvCity").value, phone: root.querySelector("#rvPhone").value,
         ...extra, dropFiles: [...dropFiles],
       }) });

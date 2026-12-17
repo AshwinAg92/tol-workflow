@@ -1018,3 +1018,12 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .perf-coming-d b { font-size:17px; } .perf-coming-d span { font-size:11px; color:#8A7A6C; text-transform:uppercase; }
 .perf-coming-m { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; overflow-wrap:anywhere; }
 .perf-coming-go { color:#C1602B; font-size:18px; }
+
+/* Add a person: Artist / Support team / Employee */
+.ap-types { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin:4px 0 10px; }
+.modal-body label.ap-type { display:flex; gap:8px; align-items:flex-start; border:1px solid var(--hairline); border-radius:12px; padding:10px; cursor:pointer; background:#fff; margin:0; }
+.modal-body label.ap-type input { display:inline-block; width:auto; margin-top:3px; }
+.modal-body label.ap-type > span { display:flex; flex-direction:column; gap:2px; color:var(--ink, #2A2620); }
+.modal-body label.ap-type.on { border-color:#C1602B; background:#FFF6EC; box-shadow:0 0 0 1px #C1602B inset; }
+@media (max-width:560px) { .ap-types { grid-template-columns:1fr; } }
+.sal-models { grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); }
