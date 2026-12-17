@@ -629,6 +629,15 @@ app.get("/booking/:token.pdf", async (req, res) => {
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   res.send(row.pdf);
 });
+// 1-minute tour of the team app, linked from the login WhatsApp message. Unlisted (not on the site, not indexed).
+app.get("/team-app-tour", (req, res) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  const host = SITE;
+  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Your team app — a quick tour · Together, Out Loud</title>
+<meta property="og:title" content="Your TOL team app — a 1-minute tour"><meta property="og:description" content="How to sign in, change your password, and use Events, Money, Messages and My Profile."><meta property="og:image" content="${host}/tour/poster.jpg"><meta property="og:type" content="video.other"><meta property="og:video" content="${host}/tour/team-app-tour.mp4"><meta property="og:video:type" content="video/mp4">
+<style>body{margin:0;background:#FBF6EC;font-family:Georgia,serif;color:#2B2420;display:flex;flex-direction:column;align-items:center;padding:18px 12px;gap:12px}h1{font-size:22px;margin:4px 0 0;text-align:center}p{margin:0;color:#8A6A54;font-style:italic;text-align:center}video{width:100%;max-width:420px;max-height:80vh;border-radius:14px;box-shadow:0 8px 30px rgba(60,40,20,.18);background:#000}a{color:#C1602B;font-family:Helvetica,Arial,sans-serif;font-weight:700;text-decoration:none}</style></head>
+<body><h1>Your team app — a quick tour</h1><p>About a minute · no sound needed</p><video src="/tour/team-app-tour.mp4" poster="/tour/poster.jpg" controls playsinline preload="metadata"></video><a href="/login">Open the app →</a></body></html>`);
+});
 app.use(express.static(path.join(__dirname, "public"), { index: false }));
 // Document files are served from Postgres now — see /api/documents/:id/file below.
 

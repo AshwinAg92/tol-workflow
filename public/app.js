@@ -6048,7 +6048,11 @@ function openLoginWelcomeModal(member, username, password) {
   const root = document.getElementById("modalRoot");
   const first = String(member?.name || "").trim().split(/\s+/)[0] || "there";
   const dg = String(member?.phone || "").replace(/\D/g, ""), wa = dg.length === 10 ? "91" + dg : dg;
-  const text = tplText("login_welcome", { name: first, username, password, link: window.location.origin + "/login" });
+  const tourLink = window.location.origin + "/team-app-tour";
+  let text = tplText("login_welcome", { name: first, username, password, link: window.location.origin + "/login", tourLink });
+  // A saved older version of the message without the tour: add it after the login details.
+  if (!text.includes(tourLink)) text = text.replace(/(My Profile → Login\.?)/, "$1\n\n🎬 Watch the 1-minute tour: " + tourLink) + (text.includes(tourLink) ? "" : "");
+  if (!text.includes(tourLink)) text += "\n\n🎬 Watch the 1-minute tour: " + tourLink;
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:560px; max-width:96vw;">
@@ -16127,8 +16131,8 @@ const TEMPLATE_META = {
   login_welcome: {
     label: "Login details (welcome to the app)",
     description: "Sent on WhatsApp right after you add a login or set a new password for someone (Team Manager → 👤 Profile → Account Details, or Add login). {password} is the one you just set.",
-    placeholders: ["name", "username", "password", "link"],
-    default: "Hi {name} 🙏 Welcome to the Together, Out Loud team app!\n\n*Your login*\n🔗 {link}\n👤 Username: {username}\n🔑 Password: {password}\n\n⚠️ Please change this password as soon as you log in: 👤 My Profile → Login.\n\n*What you can do in the app*\n📅 See every event you're on: date, venue, timings and the team\n✅ Accept or decline new events\n🚆 Your travel plan and tickets\n💰 Your fees, payments and ledger, and send expense claims with bills\n💬 Chat with Team TOL and each event's group\n🚫 Tell us the dates you're not available\n👤 Keep your details, bank and ID up to date\n\nTip: open the link on your phone and choose \"Add to Home Screen\" to use it like an app.\n\nTeam TOL",
+    placeholders: ["name", "username", "password", "link", "tourLink"],
+    default: "Hi {name} 🙏 Welcome to the Together, Out Loud team app!\n\n*Your login*\n🔗 {link}\n👤 Username: {username}\n🔑 Password: {password}\n\n⚠️ Please change this password as soon as you log in: 👤 My Profile → Login.\n\n🎬 Watch the 1-minute tour: {tourLink}\n\n*What you can do in the app*\n📅 See every event you're on: date, venue, timings and the team\n✅ Accept or decline new events\n🚆 Your travel plan and tickets\n💰 Your fees, payments and ledger, and send expense claims with bills\n💬 Chat with Team TOL and each event's group\n🚫 Tell us the dates you're not available\n👤 Keep your details, bank and ID up to date\n\nTip: open the link on your phone and choose \"Add to Home Screen\" to use it like an app.\n\nTeam TOL",
   },
   profile_complete_ask: {
     label: "Ask to complete details",
