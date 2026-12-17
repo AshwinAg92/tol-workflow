@@ -6035,10 +6035,10 @@ function openAddLoginForMemberModal(member) {
         <div class="modal-head"><h3>Add login for ${member.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <div class="row-2">
-            <div><label>Username</label><input id="alUsername" placeholder="e.g. ${member.name.split(" ")[0].toLowerCase()}" /></div>
+            <div><label>Username</label><input id="alUsername" autocomplete="off" placeholder="e.g. ${member.name.split(" ")[0].toLowerCase()}" /></div>
             <div><label>Password</label>
               <div class="password-field">
-                <input id="alPassword" type="password" placeholder="Choose a password" />
+                <input id="alPassword" type="password" autocomplete="new-password" placeholder="Choose a password" />
                 <button type="button" class="password-toggle" data-toggle-for="alPassword">Show</button>
               </div>
             </div>
@@ -6225,10 +6225,10 @@ function openEditMemberModal(member, linkedUser, startTab) {
           <div id="emLoginBlock" style="display:${linkedUser ? "block" : "none"};">
           ${linkedUser && CURRENT_USER?.accessLevel === "admin" && linkedUser.id !== CURRENT_USER?.id ? `<label class="check-row" style="margin:4px 0 10px;"><input type="checkbox" id="emNoLogin" /> No login needed \u2014 remove this person's login (they confirm events via the WhatsApp link)</label>` : ""}
           <div class="row-2">
-            <div><label>Username</label><input id="emUsername" value="${linkedUser ? linkedUser.username : ""}" placeholder="${linkedUser ? "" : "Leave blank for no login"}" /></div>
+            <div><label>Username</label><input id="emUsername" autocomplete="off" value="${linkedUser ? linkedUser.username : ""}" placeholder="${linkedUser ? "" : "Leave blank for no login"}" /></div>
             <div><label>${linkedUser ? "New password (leave blank to keep unchanged)" : "Password"}</label>
               <div class="password-field">
-                <input id="emPassword" type="password" placeholder="${linkedUser ? "••••••••" : "Choose a password"}" />
+                <input id="emPassword" type="password" autocomplete="new-password" placeholder="${linkedUser ? "••••••••" : "Choose a password"}" />
                 <button type="button" class="password-toggle" data-toggle-for="emPassword">Show</button>
               </div>
             </div>
@@ -6350,8 +6350,17 @@ function openEditMemberModal(member, linkedUser, startTab) {
       TEAM = teamData;
       const removedLogin = linkedUser && root.querySelector("#emNoLogin")?.checked;
       const phoneNow = root.querySelector("#emPhone")?.value || member.phone;
-      close();
+      const tabNow = root.querySelector(".pf-tab.on")?.dataset.pf || "general";
       renderMain();
+      // Stay on this person: reopen their profile (same tab) with the saved changes.
+      const usersNow = await api("/api/users").catch(() => []);
+      const fresh = TEAM.find((x) => x.id === member.id);
+      if (fresh) {
+        openEditMemberModal(fresh, (usersNow || []).find((u) => u.team_id === member.id), tabNow);
+        const foot = root.querySelector(".modal-foot");
+        if (foot) { const ok = document.createElement("span"); ok.className = "small"; ok.style.cssText = "color:#2E7D5B; font-weight:600; margin-right:auto; align-self:center;"; ok.textContent = "✓ Saved"; foot.prepend(ok); setTimeout(() => ok.remove(), 4000); }
+      } else close();
+      // New password: the login message opens on top (← Back returns to the profile).
       if (!removedLogin && username && password) openLoginWelcomeModal({ ...member, phone: phoneNow }, username, password);
     } catch (err) {
       alert(err.message);
@@ -6379,10 +6388,10 @@ function openEditLoginModal(user) {
         <div class="modal-head"><h3>Edit login — ${user.username}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Username</label>
-          <input id="elUsername" value="${user.username}" />
+          <input id="elUsername" autocomplete="off" value="${user.username}" />
           <label>New password (leave blank to keep unchanged)</label>
           <div class="password-field">
-            <input id="elPassword" type="password" placeholder="••••••••" />
+            <input id="elPassword" type="password" autocomplete="new-password" placeholder="••••••••" />
             <button type="button" class="password-toggle" data-toggle-for="elPassword">Show</button>
           </div>
           <button type="button" class="btn-ghost" id="genPasswordBtn" style="margin-top:6px;">🎲 Generate a new password</button>
