@@ -1,0 +1,18 @@
+// "✨ What's new" — one note per new feature, shown once to the people it's for (pop-up in the CRM,
+// the artist/social app and the link page). ADD A NOTE FOR EVERY NEW FEATURE, newest LAST, with the
+// next `n`. Keep it short and in plain words; never client names or money for non-admins.
+//   for: "admin" (admin logins), "manager" (manager/staff logins), "artist" (artists & support team:
+//        app + link page), "social" (social media team: app + link page)
+// Notes older than 30 days are not popped up any more (still listed under "All updates").
+module.exports = [
+  { n: 1, date: "2026-12-17", for: ["admin"], title: "📋 Copy a quote from your laptop",
+    body: "Quotation → “📋 Copy quote & mark as quoted” copies the quote and marks the lead quoted — paste it into WhatsApp Web, email or anywhere." },
+  { n: 2, date: "2026-12-17", for: ["admin"], title: "👤 Profile stays open after Save",
+    body: "Saving a team member's profile keeps it open on the same tab. Setting a new password opens the login message (with the 1-minute app tour) ready for WhatsApp." },
+  { n: 3, date: "2026-12-17", for: ["admin", "manager"], title: "🚫 “No travel needed” is locked once travel is planned",
+    body: "If an event already has journeys or tickets, the button is greyed out. Remove the journeys in Manage travel first." },
+  { n: 4, date: "2026-12-17", for: ["artist", "social", "manager"], title: "👤 My Profile",
+    body: "Your details, travel needs, bank, ID cards and login are in one place: 👤 My Profile in the app, or the 👤 Details tab on your link page. Please keep them up to date, and change your password if you were sent one." },
+  { n: 5, date: "2026-12-17", for: ["artist", "social"], title: "🎬 A 1-minute tour of the app",
+    body: "New to the app? Watch the quick tour: togetheroutloud.in/team-app-tour", link: "/team-app-tour" },
+];

@@ -1727,6 +1727,9 @@ Warmly,
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS travel_budget INTEGER");
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS payment_chased_at TEXT"); // last time the client was reminded about the balance
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS profile_updated_at TEXT");
+  // "What's new" notes: the highest note number each login / link page has already seen.
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS whats_new_seen INTEGER");
+  await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS whats_new_seen INTEGER");
   await pool.query(`CREATE TABLE IF NOT EXISTS salary_plans (
     id TEXT PRIMARY KEY, team_id TEXT NOT NULL, model TEXT NOT NULL DEFAULT 'fixed', monthly INTEGER NOT NULL DEFAULT 0,
     per_event INTEGER NOT NULL DEFAULT 0, effective_from TEXT NOT NULL, note TEXT, created_by TEXT, created_at TEXT NOT NULL)`);

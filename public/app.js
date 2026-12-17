@@ -1906,6 +1906,7 @@ function renderNav() {
   }
   // Every login tied to a team member gets their own profile: details, travel needs, ID cards, bank and login.
   if (CURRENT_USER?.teamId) visibleNav = [...visibleNav, { id: "myprofile", label: "👤 My Profile" }];
+  visibleNav = [...visibleNav, { id: "whatsnew", label: "✨ What's new" }];
   if ((currentTab === "team" || currentTab === "musicians") && visibleNav.some((n) => n.id === "teampay")) { currentTab = "teampay"; teamPayView.tab = "team"; }
   if (!visibleNav.some((n) => n.id === currentTab)) currentTab = "dashboard";
 
@@ -18199,6 +18200,7 @@ function renderMain() {
   else if (currentTab === "myevents") renderMyEvents(main);
   else if (currentTab === "myrevenue") renderMyEvents(main, "money");
   else if (currentTab === "mycash") renderMyCash(main);
+  else if (currentTab === "whatsnew") { currentTab = "dashboard"; renderNav(); renderMain(); showWhatsNew(true); return; }
   else if (currentTab === "myprofile") { main.innerHTML = `<div style="max-width:720px;" id="myProfileBody"></div>`; drawPerformerSettings(main.querySelector("#myProfileBody")); }
   else if (currentTab === "settings") renderSettings(main);
   else if (currentTab === "travelcal") renderTravelCalendar(main);
@@ -18628,6 +18630,7 @@ async function renderPerformerApp() {
           <div class="muted small">Together, Out Loud</div>
         </div>
         <button class="btn-ghost" id="performerSettings" title="My Profile — your details, ID cards, bank and login" aria-label="My Profile" style="margin-left:auto; padding:4px 10px;">👤 My Profile</button>
+        <button class="btn-ghost" id="performerWhatsNew" title="What's new in the app" aria-label="What's new" style="padding:4px 10px;">✨</button>
         <button class="btn-ghost" id="performerRefresh" title="Refresh" style="padding:4px 10px;">🔄</button>
         <button type="button" class="logout-btn-top" id="performerLogout">⏻ Log out</button>
       </div>
@@ -18635,6 +18638,7 @@ async function renderPerformerApp() {
       <div class="performer-body" id="performerBody"><p class="muted">Loading your events…</p></div>
     </div>`;
   document.getElementById("performerLogout").addEventListener("click", (e) => { e.preventDefault(); handleLogout(); });
+  document.getElementById("performerWhatsNew").addEventListener("click", () => showWhatsNew(true));
   document.getElementById("performerRefresh").addEventListener("click", () => reloadPerformer());
   document.getElementById("performerSettings").addEventListener("click", () => { performerTab = "settings"; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); });
   CONFIG = await api("/api/config");
@@ -19808,6 +19812,7 @@ if ("serviceWorker" in navigator) {
   }
   if (CURRENT_USER.accessLevel === "performer") {
     renderPerformerApp();
+    setTimeout(() => showWhatsNew(), 1500);
     return;
   }
   const brandTag = document.getElementById("brandTag");
@@ -19853,7 +19858,39 @@ if ("serviceWorker" in navigator) {
   initBackNavigation();
   initFloatingCalendar();
   if (CURRENT_USER.accessLevel === "admin") startClientAlerts();
+  setTimeout(() => showWhatsNew(), 1500);
 })();
+
+// ---------- ✨ What's new ----------
+// New-feature notes (whats-new.js on the server), shown once per login when they open the app;
+// "All updates" lists the recent ones again. Never pops over a window that's already open.
+async function showWhatsNew(showAll = false) {
+  let d;
+  try { d = await api("/api/whats-new"); } catch { return; }
+  const list = showAll ? (d.all || []) : (d.items || []);
+  const root = document.getElementById("modalRoot");
+  if (!list.length) { if (showAll) alert("No updates yet."); return; }
+  if (!showAll && root.querySelector(".modal-overlay")) { setTimeout(() => showWhatsNew(), 20000); return; }
+  const fmt = (iso) => { try { return new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); } catch { return iso; } };
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay">
+      <div class="modal-card" style="width:540px; max-width:96vw;">
+        <div class="modal-head"><h3>✨ ${showAll ? "All updates" : "What's new"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          ${list.map((w) => `<div style="padding:10px 0; border-bottom:1px solid #EFE9DC;">
+            <div style="font-weight:700;">${escH(w.title)}</div>
+            <div style="margin-top:3px; line-height:1.5;">${escH(w.body)}</div>
+            <div class="muted small" style="margin-top:4px;">${escH(fmt(w.date))}${w.link ? ` · <a href="${escH(w.link)}" target="_blank" rel="noopener">Open</a>` : ""}</div>
+          </div>`).join("")}
+        </div>
+        <div class="modal-foot">${showAll ? "" : `<button class="btn-ghost" id="wnAll">All updates</button>`}<button class="btn-primary" id="wnOk">Got it</button></div>
+      </div>
+    </div>`;
+  const done = () => { root.innerHTML = ""; if (d.latest) api("/api/whats-new/seen", { method: "POST", body: JSON.stringify({ upTo: d.latest }) }).catch(() => {}); };
+  root.querySelector("#closeModal").addEventListener("click", done);
+  root.querySelector("#wnOk").addEventListener("click", done);
+  root.querySelector("#wnAll")?.addEventListener("click", () => { done(); showWhatsNew(true); });
+}
 
 // ---------- Floating calendar ----------
 // A small window with the Calendar or Travel Calendar that stays on top of any screen for

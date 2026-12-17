@@ -6784,6 +6784,40 @@ for (const base of ["/api/my/social-hub", "/api/public/me/:token/social-hub"]) {
   app.post(base + "/talks/:id/reply", ...auth, talkRun(talkReply, "hub"));
 }
 // Anyone on the team (My Profile in the CRM / app, and the link page): only the discussions they're in.
+// ---------- ✨ What's new: feature notes shown once to the people they're for (whats-new.js) ----------
+const WHATS_NEW = require("./whats-new");
+function whatsNewFor(aud, seen) {
+  const since = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
+  const mine = WHATS_NEW.filter((w) => (w.for || []).includes(aud));
+  return { audience: aud, items: mine.filter((w) => w.n > (Number(seen) || 0) && w.date >= since), all: mine.slice(-25).reverse(), latest: mine.length ? Math.max(...mine.map((w) => w.n)) : 0 };
+}
+async function teamAudience(teamId) {
+  const k = teamId ? (await pool.query("SELECT kind FROM team WHERE id = $1", [teamId])).rows[0]?.kind : null;
+  return k === "social" ? "social" : "artist";
+}
+app.get("/api/whats-new", requireAuth, async (req, res) => {
+  const aud = req.user.access_level === "admin" ? "admin" : req.user.access_level === "staff" ? "manager" : await teamAudience(req.user.team_id);
+  const seen = (await pool.query("SELECT whats_new_seen FROM users WHERE id = $1", [req.user.id])).rows[0]?.whats_new_seen;
+  res.json(whatsNewFor(aud, seen));
+});
+app.post("/api/whats-new/seen", requireAuth, async (req, res) => {
+  const n = Math.max(0, Number((req.body || {}).upTo) || 0);
+  await pool.query("UPDATE users SET whats_new_seen = GREATEST(COALESCE(whats_new_seen, 0), $1) WHERE id = $2", [n, req.user.id]);
+  res.json({ ok: true });
+});
+app.get("/api/public/me/:token/whats-new", async (req, res) => {
+  const t = String(req.params.token || "");
+  const m = t.length >= 16 ? (await pool.query("SELECT id, kind, whats_new_seen FROM team WHERE portal_token = $1", [t])).rows[0] : null;
+  if (!m) return res.status(404).json({ error: "Not found" });
+  res.json(whatsNewFor(m.kind === "social" ? "social" : "artist", m.whats_new_seen));
+});
+app.post("/api/public/me/:token/whats-new/seen", async (req, res) => {
+  const t = String(req.params.token || "");
+  if (t.length < 16) return res.status(404).json({ error: "Not found" });
+  const n = Math.max(0, Number((req.body || {}).upTo) || 0);
+  const r = await pool.query("UPDATE team SET whats_new_seen = GREATEST(COALESCE(whats_new_seen, 0), $1) WHERE portal_token = $2", [n, t]);
+  res.status(r.rowCount ? 200 : 404).json({ ok: !!r.rowCount });
+});
 for (const base of ["/api/my/talks", "/api/public/me/:token/talks"]) {
   const auth = base.startsWith("/api/my") ? [requireAuth] : [];
   app.get(base, ...auth, talkRun(null, "talks"));
