@@ -9005,7 +9005,9 @@ async function buildArtistPortal(p) {
   const ids = p.rows.map((r) => r.lead_id);
   const crew = ids.length ? (await pool.query(`SELECT ea.lead_id, t.name, t.role, ea.status FROM event_assignments ea JOIN team t ON t.id = ea.team_id
     WHERE ea.lead_id = ANY($1) AND ea.status <> 'declined' AND ea.team_id <> $2 ORDER BY t.name`, [ids, p.member.id])).rows : [];
-  for (const e of events) e.lineup = crew.filter((c) => c.lead_id === e.leadId).map((c) => ({ name: c.name, role: c.role || "", confirmed: c.status === "accepted" }));
+  // Prakriti always first, then Ashwin, then everyone else as before.
+  const lineRank = (n) => (/^Prakriti/.test(n) ? 0 : /^Ashwin/.test(n) ? 1 : 2);
+  for (const e of events) e.lineup = crew.filter((c) => c.lead_id === e.leadId).map((c) => ({ name: c.name, role: c.role || "", confirmed: c.status === "accepted" })).sort((x, y) => lineRank(x.name) - lineRank(y.name));
   const claimRows = await attachReceiptInfo((await pool.query(
     "SELECT * FROM expenses WHERE category = 'reimbursement' AND head NOT LIKE 'Amount owed%' AND head NOT LIKE 'Bonus%' AND team_id = $1 AND lead_id = ANY($2::text[]) ORDER BY created_at DESC",
     [p.member.id, p.rows.map((r) => r.lead_id)])).rows);
