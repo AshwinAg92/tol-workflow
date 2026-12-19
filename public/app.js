@@ -750,6 +750,7 @@ function openCancelEventModal(lead, held, settleOnly) {
             ${held > 0 ? `
             <div style="margin-top:12px; padding:10px 12px; background:#FBF3D9; border:1px solid #E8D488; border-radius:8px;">
               <div><b>💰 You are holding ${inr(held)}</b> from this client. What happens to it?</div>
+              <div id="cxContract" class="small" style="margin-top:6px; padding:6px 8px; background:#fff; border-radius:6px; border:1px solid #E8D488;"></div>
               <label style="font-weight:400; display:block; margin-top:6px;"><input type="radio" name="cxMoney" value="full" checked/> Refund all — ${inr(held)} back to client</label>
               <label style="font-weight:400; display:block; margin-top:4px;"><input type="radio" name="cxMoney" value="part"/> Keep part as cancellation fee, refund the rest</label>
               <div id="cxPartWrap" style="display:none; margin:6px 0 0 22px;"><input id="cxKeep" type="number" inputmode="numeric" min="0" max="${held}" placeholder="Amount we keep ₹" style="width:170px;"/></div>
@@ -781,7 +782,30 @@ function openCancelEventModal(lead, held, settleOnly) {
       q("#cxSummary").innerHTML = k > held || k < 0 ? `<span style="color:#A6432B;">Can't keep more than ${inr(held)}</span>` : `Keep ${inr(k)} · Refund to client <span style="color:${held - k > 0 ? "#A6432B" : "#1C7A80"};">${inr(held - k)}</span>`;
     };
     root.querySelectorAll('input[name="cxMoney"]').forEach((r) => r.addEventListener("change", sum));
-    if (held) { q("#cxKeep").addEventListener("input", sum); sum(); }
+    // As per the contract (agreement.js CANCEL): the client cancels → the full performance fee stays payable,
+    // so we keep what we hold up to the fee; we cancel → everything received goes back. Mutual has no rule.
+    const mainL = comboMain(lead) || lead, fee = Number(mainL.final_amount || mainL.quote_amount || 0);
+    const contract = () => {
+      if (!held) return;
+      const by = (root.querySelector('input[name="cxBy"]:checked') || {}).value;
+      const pick = (v) => { const r = root.querySelector(`input[name="cxMoney"][value="${v}"]`); if (r) r.checked = true; };
+      let txt;
+      if (by === "client") {
+        const keep = fee > 0 ? Math.min(held, fee) : held;
+        if (keep >= held) pick("all"); else { pick("part"); q("#cxKeep").value = keep; }
+        const owed = fee > held ? fee - held : 0;
+        txt = `📜 <b>As per the contract</b>, when the client cancels the full performance fee${fee ? ` (${inr(fee)})` : ""} stays payable — so you keep ${inr(keep)}${held > keep ? ` and refund ${inr(held - keep)} (more than the fee was paid)` : ", no refund"}.${owed ? ` The client still owes the balance of ${inr(owed)}.` : ""}`;
+      } else if (by === "us") {
+        pick("full");
+        txt = `📜 <b>As per the contract</b>, when we cancel we refund everything received — ${inr(held)}.`;
+      } else {
+        txt = `📜 The contract has no rule for a mutual cancellation — choose below.`;
+      }
+      q("#cxContract").innerHTML = txt + (by === "client" || by === "us" ? ` <span class="muted">You can change it below.</span>` : "");
+      sum();
+    };
+    root.querySelectorAll('input[name="cxBy"]').forEach((r) => r.addEventListener("change", contract));
+    if (held) { q("#cxKeep").addEventListener("input", sum); contract(); sum(); }
     q("#cxGo").addEventListener("click", () => {
       const k = held ? keepAmt() : null;
       if (held && (k > held || k < 0 || !Number.isFinite(k))) { q("#cxErr").textContent = `Enter an amount between 0 and ${inr(held)}`; return; }
@@ -794,6 +818,64 @@ function openCancelEventModal(lead, held, settleOnly) {
         retained: k, notes: held ? q("#cxNotes").value.trim() : "",
       });
     });
+  });
+}
+
+// Tell everyone on the line-up that the event is cancelled: in their app (notice + push + email, and the
+// event chat), on WhatsApp one by one, or copied for a WhatsApp group. Place only — never the client's name.
+async function openTellTeamCancelModal(lead, onDone) {
+  let info;
+  try { info = await api(`/api/leads/${lead.id}/tell-team`); } catch (e) { alert(e.message); return; }
+  const root = document.getElementById("modalRoot");
+  if (!info.people.length) { if (onDone) onDone(); return; }
+  const text = tplText("team_cancel_notice", { experience: packageName(lead.event_type), place: [lead.venue, lead.city].filter(Boolean).join(", ") || "your event", date: fmtDate(lead.date) });
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay">
+      <div class="modal-card" style="width:500px; max-width:96vw;">
+        <div class="modal-head"><h3>📣 Tell the team — cancelled</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          ${info.toldAt ? `<p class="small" style="margin-top:0; color:#1C7A80;">✓ Sent in the app on ${fmtDate(info.toldAt.slice(0, 10))}. You can send it again.</p>` : ""}
+          <label style="margin-top:0;">Message <span class="muted small">(edit it if you like — the wording is in Settings → Message templates)</span></label>
+          <textarea id="ttText" rows="9">${escH(text)}</textarea>
+          <div class="section-label" style="margin-top:12px;">Who gets it (${info.people.length})</div>
+          ${info.people.map((m) => `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid #F0E6D6;">
+              <label style="margin:0; font-weight:400; display:flex; gap:8px; align-items:center;"><input type="checkbox" data-tt="${m.teamId}" checked style="width:auto;" /> ${escH(m.name)}</label>
+              ${m.phone ? `<button class="btn-ghost" data-tt-wa="${m.teamId}" style="font-size:12px; padding:4px 8px;">💬 WhatsApp</button>` : `<span class="muted small">no phone</span>`}
+            </div>`).join("")}
+          <div id="ttMsg" class="small" style="margin-top:8px;"></div>
+        </div>
+        <div class="modal-foot" style="flex-wrap:wrap; gap:8px;">
+          <button class="btn-ghost" id="ttLater">Later</button>
+          <button class="btn-ghost" id="ttCopy">📋 Copy for a WhatsApp group</button>
+          <button class="btn-primary" id="ttSend">📣 Send in the app</button>
+        </div>
+      </div>
+    </div>`;
+  const q = (x) => root.querySelector(x);
+  const close = () => { root.innerHTML = ""; if (onDone) onDone(); };
+  q("#closeModal").addEventListener("click", close);
+  q("#ttLater").addEventListener("click", close);
+  q("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  root.querySelectorAll("[data-tt-wa]").forEach((b) => b.addEventListener("click", () => {
+    const m = info.people.find((p) => p.teamId === b.dataset.ttWa);
+    goWhatsApp(`https://wa.me/${String(m.phone).replace(/\D/g, "")}?text=${encodeURIComponent(q("#ttText").value)}`);
+  }));
+  q("#ttCopy").addEventListener("click", () => {
+    const ta = q("#ttText"); ta.select();
+    let ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+    if (!ok && navigator.clipboard) navigator.clipboard.writeText(ta.value).catch(() => {});
+    q("#ttMsg").innerHTML = `<span style="color:#1C7A80;">📋 Copied — paste it into the team's WhatsApp group.</span>`;
+  });
+  q("#ttSend").addEventListener("click", async (e) => {
+    const btn = e.currentTarget, teamIds = [...root.querySelectorAll("[data-tt]:checked")].map((c) => c.dataset.tt);
+    if (!teamIds.length) { q("#ttMsg").innerHTML = `<span style="color:#A6432B;">Tick at least one person.</span>`; return; }
+    btn.disabled = true;
+    try {
+      const r = await api(`/api/leads/${lead.id}/tell-team`, { method: "POST", body: JSON.stringify({ body: q("#ttText").value, teamIds }) });
+      q("#ttMsg").innerHTML = `<span style="color:#1C7A80;">✓ Sent to ${r.told} ${r.told === 1 ? "person" : "people"} — in their app, by notification and email, and in the event chat.</span>`;
+      btn.textContent = "✓ Sent";
+    } catch (err) { q("#ttMsg").innerHTML = `<span style="color:#A6432B;">${escH(err.message)}</span>`; btn.disabled = false; }
   });
 }
 
@@ -2321,6 +2403,7 @@ async function openLeadDetailModal(lead) {
               <div class="muted small" style="font-weight:600; text-transform:uppercase; letter-spacing:0.03em; margin-bottom:6px; color:#A6432B;">❌ Cancellation</div>
               <div>${lead.cancelled_at ? `Cancelled on <b>${fmtDate(lead.cancelled_at.slice(0, 10))}</b>` : "Cancelled"}${lead.cancelled_by ? ` by <b>${lead.cancelled_by === "client" ? "the client" : lead.cancelled_by === "us" ? "us" : "mutual / other"}</b>` : ""}</div>
               ${lead.cancellation_reason ? `<div class="small" style="margin-top:2px;">Reason: ${escH(lead.cancellation_reason)}</div>` : ""}
+              ${canAssignTeam() ? `<div style="margin-top:8px;"><button class="btn-ghost" id="cxTeamBtn">${lead.team_told_cancel_at ? "📣 Team told ✓ — send again" : "📣 Tell the team"}</button></div>` : ""}
               ${hasLeadsAccess() && (lead.phone || lead.email) ? `<div style="margin-top:8px;"><button class="btn-ghost" id="cxMsgBtn">${lead.cancel_msg_sent_at ? "📩 Cancellation sent ✓ — send again" : "📩 Send cancellation confirmation"}</button></div>` : ""}
               ${hasAccountsAccess() ? `<div id="cxMoneyBlock" style="margin-top:10px;"><p class="muted small">Loading money trail…</p></div>` : ""}
             </div>` : ""}
@@ -2355,6 +2438,7 @@ async function openLeadDetailModal(lead) {
     renderMain();
   });
 
+  root.querySelector("#cxTeamBtn")?.addEventListener("click", () => openTellTeamCancelModal(lead, async () => { await refreshLeads(); openLeadDetailModal(LEADS.find((x) => x.id === lead.id) || lead); }));
   root.querySelector("#cxMsgBtn")?.addEventListener("click", () => openCancellationMessageModal(lead, async () => { await refreshLeads(); openLeadDetailModal(LEADS.find((x) => x.id === lead.id) || lead); }));
   if (hasLeadsAccess()) api(`/api/leads/${lead.id}/history`).then((hist) => {
     const box = root.querySelector("#leadDetailHistory");
@@ -3249,6 +3333,8 @@ async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {
     await refreshLeads();
   } catch (err) { alert(err.message); }
   done();
+  // A cancelled event with a line-up: offer the message to the team straight away.
+  if (newStage === "Cancelled" && ["Confirmed", "Tentative"].includes(lead.stage) && canAssignTeam()) openTellTeamCancelModal(lead);
 }
 
 // ---------- Quotation ----------
@@ -8812,7 +8898,7 @@ function openRegistrationReviewModal(reg, onDone) {
         <label>Base city</label><input id="rvCity" value="${esc(d.city)}" />
         <label>Phone</label><input id="rvPhone" value="${esc(d.phone)}" />
         <div style="margin-top:12px; background:#FFF6DD; border:1px solid #F0D9A8; border-radius:8px; padding:8px 12px;"><label id="rvFeeLbl" style="margin-top:0; font-weight:600;"></label><input id="rv_fee" value="${esc(d.fee)}" placeholder="Not stated" />
-          ${hasAccountsAccess() ? `<div id="rvPayFee"><div class="row-2"><div><label>Agreed fee per event, local (₹)</label><input id="rvLocalFee" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div><div><label>Agreed fee per event, outstation (₹)</label><input id="rvOutFee" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div></div></div>
+          ${hasAccountsAccess() ? `<div id="rvPayFee"><div class="row-2"><div><label>Agreed fee per event, local (₹)</label><input id="rvLocalFee" type="number" min="0" inputmode="numeric" placeholder="Optional" value="${esc(d.feeLocal || "")}" /></div><div><label>Agreed fee per event, outstation (₹)</label><input id="rvOutFee" type="number" min="0" inputmode="numeric" placeholder="Optional" value="${esc(d.feeOut || "")}" /></div></div></div>
           <div id="rvPaySal" hidden>
             <div class="sal-models" style="margin-top:8px;">
               <label class="sal-model"><input type="radio" name="rvSalModel" value="fixed" checked /><span><b>Monthly salary</b><span class="muted small">A fixed amount every month</span></span></label>
@@ -16165,6 +16251,12 @@ function openEditLeadModal(leadId) {
 
 // ---------- Settings — self-service message wording, admin only ----------
 const TEMPLATE_META = {
+  team_cancel_notice: {
+    label: "Event cancelled — tell the team",
+    description: "Opens after you cancel an event that has a line-up (and from 📣 Tell the team on a cancelled event). Goes to everyone on the line-up in their app (with a notification and email) or on WhatsApp. Never uses the client's name.",
+    placeholders: ["experience", "place", "date"],
+    default: "Hi team 🙏\n\nThe {experience} in {place} on {date} has been *cancelled*. It's no longer happening, so that date is free.\n\nIf you've booked any travel for it yourself, please tell us right away so we can sort it out.\n\nSorry for the change, and thank you 🙏\n— Team TOL",
+  },
   login_welcome: {
     label: "Login details (welcome to the app)",
     description: "Sent on WhatsApp right after you add a login or set a new password for someone (Team Manager → 👤 Profile → Account Details, or Add login). {password} is the one you just set.",

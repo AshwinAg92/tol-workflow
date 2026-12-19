@@ -5545,6 +5545,39 @@ app.post("/api/leads/:id/cancel-settlement", requireAuth, requireSection("accoun
   res.json({ held, retained, refund });
 });
 
+// ---------- Tell the team an event is cancelled ----------
+// Everyone on the line-up (not the founders, not anyone who declined). The message goes to their app
+// notices (which also push and email) and into the event's group chat. Place only — never the client's name.
+async function tellTeamList(leadId) {
+  const founders = new Set((await pool.query("SELECT team_id FROM users WHERE access_level = 'admin' AND team_id IS NOT NULL")).rows.map((r) => r.team_id));
+  return (await pool.query(`SELECT DISTINCT ON (t.id) t.id AS "teamId", t.name, t.phone FROM event_assignments a JOIN team t ON t.id = a.team_id
+    WHERE a.lead_id = $1 AND a.status <> 'declined' ORDER BY t.id`, [leadId])).rows.filter((m) => !founders.has(m.teamId)).sort((a, b) => a.name.localeCompare(b.name));
+}
+app.get("/api/leads/:id/tell-team", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  if (!(await leadInManagerScope(req.user, req.params.id))) return scopeDeny(res);
+  const lead = (await pool.query("SELECT team_told_cancel_at FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Not found" });
+  res.json({ people: await tellTeamList(req.params.id), toldAt: lead.team_told_cancel_at || null });
+});
+app.post("/api/leads/:id/tell-team", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  if (!(await leadInManagerScope(req.user, req.params.id))) return scopeDeny(res);
+  const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Not found" });
+  const body = String(req.body.body || "").trim().slice(0, 3000);
+  if (!body) return res.status(400).json({ error: "The message is empty." });
+  const want = Array.isArray(req.body.teamIds) ? new Set(req.body.teamIds.map(String)) : null;
+  const people = (await tellTeamList(lead.id)).filter((m) => !want || want.has(m.teamId));
+  if (!people.length) return res.status(400).json({ error: "Nobody picked to tell." });
+  const now = new Date().toISOString();
+  for (const m of people) await addTeamNotification(m.teamId, body, now);
+  let author = req.user.username;
+  if (req.user.team_id) author = (await pool.query("SELECT name FROM team WHERE id = $1", [req.user.team_id])).rows[0]?.name || author;
+  await pool.query("INSERT INTO event_messages (id, lead_id, author_name, body, created_at, from_admin) VALUES ($1,$2,$3,$4,$5,$6)", [uuid(), lead.id, author, body, now, req.user.access_level === "admin"]);
+  await pool.query("UPDATE leads SET team_told_cancel_at = $1 WHERE id = $2", [now, lead.id]);
+  logActivity(req, `Told the team the event is cancelled (${people.map((m) => m.name).join(", ")})`, lead.id);
+  res.json({ told: people.length, toldAt: now });
+});
+
 // Stamp that the cancellation confirmation went to the client (and put it in the lead's history).
 app.post("/api/leads/:id/cancellation-message-sent", requireAuth, async (req, res) => {
   if (!userHasSection(req.user, "leads") || isScopedManager(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
@@ -9943,7 +9976,9 @@ async function regFormPage(req, res, ok) {
 <label>Base city *</label><input name="city" required maxlength="80" list="cities" autocomplete="off" placeholder="Start typing and pick your city"><datalist id="cities">${cityList.map((c) => `<option value="${escHtml(c)}"></option>`).join("")}</datalist>
 <div class="r2"><div><label>Date of birth</label><input name="dob" type="date"></div><div><label>Gender (for ticket booking)</label><select name="gender"><option value="">—</option><option>Male</option><option>Female</option><option>Other</option></select></div></div>
 <div class="r2"><div><label>Emergency contact name</label><input name="emName" maxlength="80"></div><div><label>Emergency contact phone</label><input name="emPhone" type="tel" maxlength="20"></div></div>
-<label id="feeLbl">${TXT[pre].fee}</label><input name="fee" maxlength="120" placeholder="${TXT[pre].feePh}">
+<div id="feeTwo" style="display:${pre === "social" ? "none" : "block"}"><label style="margin-bottom:0">Your fee per event, if any (optional)</label><div class="m" style="margin:2px 0 0">In ₹. Outstation = an event outside your base city (travel and stay are arranged by us).</div>
+<div class="r2"><div><label>Local event (₹)</label><input name="feeLocal" inputmode="numeric" maxlength="12" placeholder="e.g. 5000"></div><div><label>Outstation event (₹)</label><input name="feeOut" inputmode="numeric" maxlength="12" placeholder="e.g. 8000"></div></div></div>
+<div id="feeOne" style="display:${pre === "social" ? "block" : "none"}"><label id="feeLbl">${TXT.social.fee}</label><input name="fee" maxlength="120" placeholder="${TXT.social.feePh}"></div>
 <label>Instagram (optional)</label><input name="instagram" maxlength="80" placeholder="@handle">
 <div id="pfBox" style="display:${pre === "artist" ? "none" : "block"}"><label>Portfolio / sample work link (optional)</label><input name="portfolio" maxlength="200" placeholder="Drive, Behance, YouTube…"></div>
 <label>Anything else we should know (optional)</label><textarea name="notes" rows="3" maxlength="600"></textarea>
@@ -9954,7 +9989,7 @@ ${slot(1, true, "ID card")}${slot(2, false, "Second ID (optional)")}${slot(3, fa
 <div id="done" style="display:none"><h1>Thank you!</h1><p>Your details have been received. The Together, Out Loud team will review them and get in touch.</p></div>
 </div><script>
 const f=document.getElementById('f');const TXT=${JSON.stringify(TXT)};const team=()=>(f.querySelector('input[name=team]:checked')||{}).value||'artist';
-f.querySelectorAll('input[name=team]').forEach((r)=>r.addEventListener('change',()=>{const t=team();f.querySelectorAll('.tc').forEach((l)=>l.classList.toggle('on',l.querySelector('input').checked));f.querySelectorAll('.ig').forEach((g)=>{const on=g.dataset.team===t;g.style.display=on?'grid':'none';if(!on)g.querySelectorAll('input').forEach((c)=>{c.checked=false})});document.getElementById('pickLbl').innerHTML=TXT[t].pick;document.getElementById('feeLbl').textContent=TXT[t].fee;f.fee.placeholder=TXT[t].feePh;f.otherInst.placeholder=TXT[t].other;document.getElementById('instQ').placeholder=TXT[t].search;document.getElementById('pfBox').style.display=t==='artist'?'none':'block';if(window.updSel)updSel()}));
+f.querySelectorAll('input[name=team]').forEach((r)=>r.addEventListener('change',()=>{const t=team();f.querySelectorAll('.tc').forEach((l)=>l.classList.toggle('on',l.querySelector('input').checked));f.querySelectorAll('.ig').forEach((g)=>{const on=g.dataset.team===t;g.style.display=on?'grid':'none';if(!on)g.querySelectorAll('input').forEach((c)=>{c.checked=false})});document.getElementById('pickLbl').innerHTML=TXT[t].pick;document.getElementById('feeTwo').style.display=t==='social'?'none':'block';document.getElementById('feeOne').style.display=t==='social'?'block':'none';f.otherInst.placeholder=TXT[t].other;document.getElementById('instQ').placeholder=TXT[t].search;document.getElementById('pfBox').style.display=t==='artist'?'none':'block';if(window.updSel)updSel()}));
 const iq=document.getElementById('instQ');iq.addEventListener('input',()=>{const q=iq.value.trim().toLowerCase();let n=0;document.querySelectorAll('.ig[data-team="'+team()+'"] [data-q]').forEach((l)=>{const on=!q||l.dataset.q.includes(q);l.style.display=on?'flex':'none';if(on)n++});document.getElementById('instNone').style.display=n?'none':'block'});iq.addEventListener('keydown',(e)=>{if(e.key==='Enter')e.preventDefault()});const instSel=document.getElementById('instSel');window.updSel=()=>{const v=[...f.querySelectorAll('input[name=inst]:checked')].map(x=>x.value);instSel.textContent=v.length?v.join(', '):'Choose from the list';instSel.style.color=v.length?'#2B2420':'#7A6A5A'};f.addEventListener('change',(e)=>{if(e.target.name==='inst'){const v=[...f.querySelectorAll('input[name=inst]:checked')].map(x=>x.value);instSel.textContent=v.length?v.join(', '):'Choose from the list';instSel.style.color=v.length?'#2B2420':'#7A6A5A'}});f.addEventListener('submit',async(e)=>{e.preventDefault();const b=document.getElementById('go'),er=document.getElementById('err');er.textContent='';
 for(const n of [1,2,3]){const fl=f['file'+n].files[0];if(fl&&fl.size>8*1024*1024){er.textContent='Each file must be under 8 MB.';return}}
 if(!f.querySelector('.ig[data-team="'+team()+'"] input[name=inst]:checked')&&!f.otherInst.value.trim()){er.textContent=TXT[team()].need;return}
@@ -10120,6 +10155,15 @@ function regRole(body) {
   const all = [...arr(body.inst), ...String(body.otherInst || "").split(",").map((x) => x.trim()).filter(Boolean)];
   return [...new Set(all)].join(", ").slice(0, 160);
 }
+// Artists and support team give a local and an outstation fee (whole rupees); employees give one salary line.
+function regFeePair(body) {
+  if (regTeamOf(body.team) === "social") return {};
+  const n = (v) => { const d = String(v || "").replace(/[^\d]/g, "").slice(0, 9); return d ? String(Number(d)) : ""; };
+  const feeLocal = n(body.feeLocal), feeOut = n(body.feeOut);
+  if (!feeLocal && !feeOut) return { fee: "" };
+  const r = (x) => "₹" + Number(x).toLocaleString("en-IN");
+  return { feeLocal, feeOut, fee: [feeLocal ? `Local ${r(feeLocal)}` : "", feeOut ? `Outstation ${r(feeOut)}` : ""].filter(Boolean).join(" · ") };
+}
 async function regSubmit(req, res) {
   if (req.body.website) return res.json({ ok: true }); // honeypot — bots fill hidden fields
   if (!regRateOk(String(req.headers["x-forwarded-for"] || req.ip).split(",")[0].trim())) return res.status(429).json({ error: "Too many submissions — please try again later." });
@@ -10128,6 +10172,7 @@ async function regSubmit(req, res) {
     name: t("name", 120), phone: t("phone", 20), email: t("email", 120), role: regRole(req.body), city: t("city", 80),
     dob: t("dob", 12), gender: t("gender", 12), emName: t("emName", 80), emPhone: t("emPhone", 20),
     instagram: t("instagram", 80), fee: t("fee", 120), notes: t("notes", 600),
+    ...regFeePair(req.body),
     team: regTeamOf(req.body.team), ...(regTeamOf(req.body.team) !== "artist" ? { portfolio: t("portfolio", 200) } : {}),
   };
   if (!data.name || !data.role || !data.city) return res.status(400).json({ error: "Please fill in name, role and base city." });
@@ -10196,7 +10241,7 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
   const canonInst = (v) => canon(INST_ALIAS[norm(v)] || v, knownInst);
   const instruments = [...new Set(String((b.role ?? d.role) || "").split(",").map((x) => x.trim()).filter(Boolean).map(canonInst))].join(", ");
   const regTeam = regTeamOf(b.team ?? d.team), social = regTeam === "social";
-  const details = { legalName: d.name, dob: d.dob, gender: d.gender, emergencyName: d.emName, emergencyPhone: d.emPhone, instagram: d.instagram, feeExpectation: d.fee, notes: d.notes, ...(regTeam !== "artist" && d.portfolio ? { portfolio: d.portfolio } : {}), ...(social ? { salaryExpectation: d.fee } : {}) };
+  const details = { legalName: d.name, dob: d.dob, gender: d.gender, emergencyName: d.emName, emergencyPhone: d.emPhone, instagram: d.instagram, feeExpectation: d.fee, ...(d.feeLocal ? { feeExpectationLocal: d.feeLocal } : {}), ...(d.feeOut ? { feeExpectationOutstation: d.feeOut } : {}), notes: d.notes, ...(regTeam !== "artist" && d.portfolio ? { portfolio: d.portfolio } : {}), ...(social ? { salaryExpectation: d.fee } : {}) };
   const notes = [d.fee ? `${social ? "Salary expectation" : "Fee expectation"}: ${d.fee}` : "", d.instagram ? `Instagram: ${d.instagram}` : "", regTeam !== "artist" && d.portfolio ? `Portfolio: ${d.portfolio}` : "", d.notes || ""].filter(Boolean).join(" \u00b7 ");
   const feeOk = !social && canSeeMoney(req.user);
   const lf = feeOk ? cleanFee(b.localFee) : null, of = feeOk ? cleanFee(b.outstationFee) : null;

@@ -17,4 +17,10 @@ module.exports = [
     body: "New to the app? Watch the quick tour: togetheroutloud.in/team-app-tour", link: "/team-app-tour" },
   { n: 6, date: "2026-12-17", for: ["admin"], title: "✏️ Edit blocked dates",
     body: "Blocked dates now have an ✏️ Edit button — change the dates or the reason without removing and adding again." },
+  { n: 7, date: "2026-12-19", for: ["admin", "manager"], title: "📣 Tell the team when an event is cancelled",
+    body: "Cancelling an event with a line-up now opens a message for the whole team — send it in their app (with a notification and email), on WhatsApp one by one, or copy it for the team's WhatsApp group. It's also under 📣 Tell the team on any cancelled event." },
+  { n: 8, date: "2026-12-19", for: ["admin"], title: "📜 Refunds follow the contract",
+    body: "When you cancel an event that has taken money, the refund is filled in as per the contract: client cancels → you keep the fee (and see any balance still owed); we cancel → full refund. You can still change it before saving." },
+  { n: 9, date: "2026-12-19", for: ["admin"], title: "💰 Local and outstation fees on registration",
+    body: "Artists and support team joining through the registration link now give a local and an outstation fee. Review registration fills them in as the agreed fees — change them before approving if needed." },
 ];
