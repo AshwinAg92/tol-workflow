@@ -5002,7 +5002,7 @@ app.get("/api/team", requireAuth, async (req, res) => {
   const showMoney = canSeeMoney(req.user);
   if (showMoney) await syncAllFees();
   const feeRows = showMoney ? (await pool.query("SELECT team_id, local_fee, outstation_fee, effective_from, created_at FROM team_fee_history ORDER BY effective_from DESC, created_at DESC")).rows : [];
-  const salaryRows = showMoney ? (await pool.query("SELECT id, team_id, model, monthly, per_event, effective_from, note FROM salary_plans ORDER BY effective_from DESC, created_at DESC")).rows : [];
+  const salaryRows = showMoney ? (await pool.query("SELECT id, team_id, model, monthly, per_event, per_event_out, effective_from, note FROM salary_plans ORDER BY effective_from DESC, created_at DESC")).rows : [];
   const team = (await pool.query("SELECT * FROM team")).rows.map(({ local_fee, outstation_fee, reg_details, notes, legacy_musician_id, portal_token, bank, ...m }) => ({
     ...m,
     ...(req.user.access_level === "admin" ? { reg_details, notes } : {}),
@@ -6287,6 +6287,12 @@ const TEAM_PAY_MODES = ["UPI", "Cash", "Bank transfer"];
 // an amount for each event they come to, kept as that event's fee). Each month's salary is one 'salary' expense,
 // owed once the month is over and paid in Team Manager like anything else. Changing a plan updates unpaid months only.
 const salaryPlansAll = async (teamId) => (await pool.query("SELECT * FROM salary_plans WHERE ($1::text IS NULL OR team_id = $1) ORDER BY effective_from DESC, created_at DESC", [teamId || null])).rows;
+// A per-event salary amount for one event: the outstation amount when the event isn't in their base city.
+const salPerEventFor = (plan, member, city) => {
+  if (!plan) return null;
+  const local = member && member.base_city && city && member.base_city.trim().toLowerCase() === String(city).trim().toLowerCase();
+  return !local && plan.per_event_out ? plan.per_event_out : plan.per_event;
+};
 const salaryPlanOn = (plans, teamId, day) => plans.find((p) => p.team_id === teamId && p.effective_from <= String(day || "9999-12-31")) || null;
 const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const nextMonth = (ym) => { let [y, m] = ym.split("-").map(Number); m++; if (m > 12) { m = 1; y++; } return `${y}-${String(m).padStart(2, "0")}`; };
@@ -6944,13 +6950,15 @@ app.post("/api/team/:id/salary", requireAuth, requireSection("accounts"), requir
   const from = /^\d{4}-\d{2}$/.test(fromRaw) ? fromRaw + "-01" : fromRaw;
   if (!isDayString(from)) return res.status(400).json({ error: "Pick the date this applies from (their joining date for the first one)." });
   if (!Number.isFinite(monthly) || monthly < 0 || monthly > 10000000) return res.status(400).json({ error: "Enter the monthly salary." });
-  if (model === "fixed_event" && (!Number.isFinite(perEvent) || perEvent <= 0)) return res.status(400).json({ error: "Enter the amount for each event." });
+  if (model === "fixed_event" && (!Number.isFinite(perEvent) || perEvent <= 0)) return res.status(400).json({ error: "Enter the amount for a local event." });
+  const outRaw = String(req.body.perEventOut ?? "").replace(/[^\d]/g, "");
+  const perEventOut = model === "fixed_event" && outRaw ? Math.round(Number(outRaw)) : null;
   const note = cleanText(req.body.note, 200) || null;
   await pool.query("DELETE FROM salary_plans WHERE team_id = $1 AND LEFT(effective_from, 7) = $2", [m.id, from.slice(0, 7)]);
-  await pool.query("INSERT INTO salary_plans (id, team_id, model, monthly, per_event, effective_from, note, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [uuid(), m.id, model, monthly, perEvent, from, note, await actorName(req.user), new Date().toISOString()]);
+  await pool.query("INSERT INTO salary_plans (id, team_id, model, monthly, per_event, per_event_out, effective_from, note, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$10,$6,$7,$8,$9)",
+    [uuid(), m.id, model, monthly, perEvent, from, note, await actorName(req.user), new Date().toISOString(), perEventOut]);
   await syncSalaries(m.id);
-  logActivity(req, `Salary plan for ${m.name} from ${from}: ₹${monthly.toLocaleString("en-IN")} a month${model === "fixed_event" ? ` + ₹${perEvent.toLocaleString("en-IN")} per event` : ""}`, null);
+  logActivity(req, `Salary plan for ${m.name} from ${from}: ₹${monthly.toLocaleString("en-IN")} a month${model === "fixed_event" ? ` + ₹${perEvent.toLocaleString("en-IN")} per local event${perEventOut ? `, ₹${perEventOut.toLocaleString("en-IN")} outstation` : ""}` : ""}`, null);
   res.status(201).json({ ok: true });
 });
 app.post("/api/team/:id/pay-day", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
@@ -7077,7 +7085,7 @@ app.get("/api/team-pay", requireAuth, requireSection("accounts"), requireAdmin, 
   const plans = await salaryPlansAll();
   const needsFee = missing.filter((r) => !founders.has(r.team_id) && !(byId[r.team_id]?.kind === "social" && (salaryPlanOn(plans, r.team_id, r.date) || {}).model !== "fixed_event")).map((r) => ({
     leadId: r.lead_id, teamId: r.team_id, artist: byId[r.team_id]?.name || "Unknown", leadName: r.lead_name, place: placeOf(r),
-    date: r.date, eventType: r.event_type, shows: showsFor(r.event_type), suggested: byId[r.team_id]?.kind === "social" ? ((salaryPlanOn(plans, r.team_id, r.date) || {}).per_event || null) : suggestedFee(r.team_id, r.date, r.city, r.event_type),
+    date: r.date, eventType: r.event_type, shows: showsFor(r.event_type), suggested: byId[r.team_id]?.kind === "social" ? (salPerEventFor(salaryPlanOn(plans, r.team_id, r.date), byId[r.team_id], r.city) || null) : suggestedFee(r.team_id, r.date, r.city, r.event_type),
   }));
   res.json({ today, modes: TEAM_PAY_MODES, founders: [...founders], artists: Object.values(artists).sort((x, y) => y.owedNow - x.owedNow || y.upcoming - x.upcoming || x.name.localeCompare(y.name)), needsFee, pendingApprovals });
 });

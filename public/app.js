@@ -5552,7 +5552,12 @@ const SOCIAL_BADGE = `<span class="mono small" style="background:#FCE4EE; color:
 const isSocial = (m) => !!m && m.kind === "social";
 // The plan in force on a date (latest revision that has started), from what /api/team sends admins.
 const salaryPlanOnClient = (m, day) => (m && m.salary_plans || []).find((p) => p.effective_from <= (day || "9999-12-31")) || null;
-const salaryPlanText = (p) => !p ? "No salary plan yet" : `${inr(p.monthly)} a month${p.model === "fixed_event" ? ` + ${inr(p.per_event)} per event` : ""}`;
+const salaryPlanText = (p) => {
+  if (!p) return "No salary plan yet";
+  const out = Number(p.per_event_out) && Number(p.per_event_out) !== Number(p.per_event) ? Number(p.per_event_out) : 0;
+  const ev = p.model === "fixed_event" ? (out ? `${inr(p.per_event)} per local event, ${inr(out)} outstation` : `${inr(p.per_event)} per event`) : "";
+  return [Number(p.monthly) ? `${inr(p.monthly)} a month` : "", ev].filter(Boolean).join(" + ") || `${inr(p.monthly)} a month`;
+};
 async function openSalaryModal(member, onChange) {
   const root = document.getElementById("modalRoot");
   let data;
@@ -5586,8 +5591,8 @@ async function openSalaryModal(member, onChange) {
           </div>
           <div class="row-2">
             <div id="salMonthlyBox"><label>Monthly salary (₹)</label><input id="salMonthly" type="number" min="0" inputmode="numeric" value="${cur ? cur.monthly : ""}" placeholder="e.g. 20000" /></div>
-            <div id="salPerEventBox"><label>Per event (₹)</label><input id="salPerEvent" type="number" min="0" inputmode="numeric" value="${cur && cur.per_event ? cur.per_event : ""}" placeholder="e.g. 1500" /></div>
-          </div>
+            </div>
+          <div id="salPerEventBox"><div class="row-2" style="gap:8px;"><div><label>Per event, local (₹)</label><input id="salPerEvent" type="number" min="0" inputmode="numeric" value="${cur && cur.per_event ? cur.per_event : ""}" placeholder="In their city" /></div><div><label>Per event, outstation (₹)</label><input id="salPerEventOut" type="number" min="0" inputmode="numeric" value="${cur && cur.per_event_out ? cur.per_event_out : ""}" placeholder="Blank = same" /></div></div></div>
           <div class="row-2">
             <div><label>${data.plans.length ? "Applies from" : "Joining date"}</label><input id="salFrom" type="date" value="${data.plans.length ? data.today : (data.plans[0] || {}).effective_from || data.today}" /></div>
             <div><label>Note (optional)</label><input id="salNote" maxlength="200" placeholder="e.g. Joining salary" /></div>
@@ -5617,12 +5622,12 @@ async function openSalaryModal(member, onChange) {
     root.querySelector("#cancelModal").addEventListener("click", close);
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
     const msg = root.querySelector("#salMsg");
-    const syncModel = () => { const v = root.querySelector('input[name="salModel"]:checked').value; root.querySelector("#salPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible"; root.querySelector("#salMonthlyBox").style.visibility = v === "per_event" ? "hidden" : "visible"; };
+    const syncModel = () => { const v = root.querySelector('input[name="salModel"]:checked').value; root.querySelector("#salPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible"; root.querySelector("#salMonthlyBox").style.display = v === "per_event" ? "none" : ""; };
     root.querySelectorAll('input[name="salModel"]').forEach((r) => r.addEventListener("change", syncModel)); syncModel();
     root.querySelector("#salSave").addEventListener("click", async (e) => {
       const btn = e.currentTarget; btn.disabled = true;
       try {
-        await api(`/api/team/${member.id}/salary`, { method: "POST", body: JSON.stringify({ model: root.querySelector('input[name="salModel"]:checked').value === "fixed" ? "fixed" : "fixed_event", monthly: root.querySelector('input[name="salModel"]:checked').value === "per_event" ? 0 : root.querySelector("#salMonthly").value, perEvent: root.querySelector("#salPerEvent").value, from: root.querySelector("#salFrom").value, note: root.querySelector("#salNote").value }) });
+        await api(`/api/team/${member.id}/salary`, { method: "POST", body: JSON.stringify({ model: root.querySelector('input[name="salModel"]:checked').value === "fixed" ? "fixed" : "fixed_event", monthly: root.querySelector('input[name="salModel"]:checked').value === "per_event" ? 0 : root.querySelector("#salMonthly").value, perEvent: root.querySelector("#salPerEvent").value, perEventOut: root.querySelector("#salPerEventOut").value, from: root.querySelector("#salFrom").value, note: root.querySelector("#salNote").value }) });
         await load(); draw();
       } catch (err) { alert(err.message); btn.disabled = false; }
     });
@@ -5972,8 +5977,8 @@ function openAddPersonModal(onCreated, defaults = {}) {
           </div>
           <div class="row-2">
             <div id="apSalMonthlyBox"><label>Monthly salary (₹)</label><input id="apSalMonthly" type="number" min="0" inputmode="numeric" placeholder="e.g. 20000" /></div>
-            <div id="apSalPerEventBox" style="visibility:hidden;"><label>Per event (₹)</label><input id="apSalPerEvent" type="number" min="0" inputmode="numeric" placeholder="e.g. 1500" /></div>
           </div>
+          <div id="apSalPerEventBox" style="visibility:hidden;"><div class="row-2" style="gap:8px;"><div><label>Per event, local (₹)</label><input id="apSalPerEvent" type="number" min="0" inputmode="numeric"  placeholder="In their city" /></div><div><label>Per event, outstation (₹)</label><input id="apSalPerEventOut" type="number" min="0" inputmode="numeric"  placeholder="Blank = same" /></div></div></div>
           <label>Joining date</label><input id="apSalFrom" type="date" value="${todayYmd()}" />
           <p class="muted small" style="margin:4px 0 0;">The first month is paid for the days from this date (e.g. joining on 11 Nov pays 20 of 30 days).</p>
           <p class="muted small" style="margin:6px 0 0;">You can change it later under 💼 Salary & access on their card.</p>
@@ -6012,7 +6017,7 @@ function openAddPersonModal(onCreated, defaults = {}) {
   root.querySelectorAll('input[name="apSalModel"]').forEach((r) => r.addEventListener("change", () => {
     const v = root.querySelector('input[name="apSalModel"]:checked').value;
     root.querySelector("#apSalPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible";
-    root.querySelector("#apSalMonthlyBox").style.visibility = v === "per_event" ? "hidden" : "visible";
+    root.querySelector("#apSalMonthlyBox").style.display = v === "per_event" ? "none" : "";
   }));
   root.querySelector("#apName").addEventListener("input", (e) => { const u = root.querySelector("#apUsername"); if (u && !u.dataset.touched) u.value = e.target.value.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9._-]/g, ""); });
   root.querySelector("#apUsername")?.addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
@@ -6044,7 +6049,7 @@ function openAddPersonModal(onCreated, defaults = {}) {
         notes: root.querySelector("#apNotes")?.value,
       }) });
       const problems = [];
-      if (soc && salMonthly !== "") await api(`/api/team/${r.id}/salary`, { method: "POST", body: JSON.stringify({ model: salModel, monthly: salMonthly, perEvent: salPerEvent, from: root.querySelector("#apSalFrom").value }) }).catch((e) => problems.push("Salary: " + e.message));
+      if (soc && salMonthly !== "") await api(`/api/team/${r.id}/salary`, { method: "POST", body: JSON.stringify({ model: salModel, monthly: salMonthly, perEvent: salPerEvent, perEventOut: root.querySelector("#apSalPerEventOut")?.value || "", from: root.querySelector("#apSalFrom").value }) }).catch((e) => problems.push("Salary: " + e.message));
       if (makeLogin) await api("/api/users", { method: "POST", body: JSON.stringify({ existingTeamId: r.id, username, password, accessLevel: "performer", isPerformer: false }) }).catch((e) => problems.push("Login: " + e.message + " — add it from their card."));
       if (isAdmin) { const failed = await uploadPickedIds("ap", r.id); if (failed) problems.push(`${failed} ID file(s) didn't upload \u2014 you can add them from the person's card.`); }
       if (problems.length) alert(`${name} was added, but:\n\n${problems.join("\n")}`);
@@ -8020,7 +8025,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 const isLocalEvent = m.base_city && lead.city && m.base_city.trim().toLowerCase() === lead.city.trim().toLowerCase();
                 const rateOnDate = feeRateOn(m, lead.date); // the rate that applies on the event's date (revisions respected)
                 const shows = artistShows(lead.event_type), salPlan = isSocial(m) ? salaryPlanOnClient(m, lead.date) : null;
-                const oneShow = isSocial(m) ? (salPlan && salPlan.model === "fixed_event" ? salPlan.per_event : null) : isLocalEvent ? rateOnDate.local : rateOnDate.out;
+                const oneShow = isSocial(m) ? (salPlan && salPlan.model === "fixed_event" ? (!isLocalEvent && salPlan.per_event_out ? salPlan.per_event_out : salPlan.per_event) : null) : isLocalEvent ? rateOnDate.local : rateOnDate.out;
                 const suggestedFee = isSocial(m) ? oneShow : oneShow ? Number(oneShow) * shows : oneShow;
                 // The fee stays out of sight: it opens with ✏️ Fee, or by itself for someone just ticked.
                 const isFounder = ((teamPayData && teamPayData.founders) || []).includes(m.id);
@@ -8905,7 +8910,7 @@ function openRegistrationReviewModal(reg, onDone) {
               <label class="sal-model"><input type="radio" name="rvSalModel" value="fixed_event" /><span><b>Monthly + per event</b><span class="muted small">Plus an amount per event</span></span></label>
               <label class="sal-model"><input type="radio" name="rvSalModel" value="per_event" /><span><b>Per event only</b><span class="muted small">No monthly salary</span></span></label>
             </div>
-            <div class="row-2"><div id="rvSalMonthlyBox"><label>Monthly salary (₹)</label><input id="rvSalMonthly" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div><div id="rvSalPerEventBox" style="visibility:hidden;"><label>Per event (₹)</label><input id="rvSalPerEvent" type="number" min="0" inputmode="numeric" /></div></div>
+            <div class="row-2"><div id="rvSalMonthlyBox"><label>Monthly salary (₹)</label><input id="rvSalMonthly" type="number" min="0" inputmode="numeric" placeholder="Optional" /></div></div><div id="rvSalPerEventBox" style="visibility:hidden;"><div class="row-2" style="gap:8px;"><div><label>Per event, local (₹)</label><input id="rvSalPerEvent" type="number" min="0" inputmode="numeric"  placeholder="In their city" /></div><div><label>Per event, outstation (₹)</label><input id="rvSalPerEventOut" type="number" min="0" inputmode="numeric"  placeholder="Blank = same" /></div></div></div>
             <label>Joining date</label><input id="rvSalFrom" type="date" value="${todayYmd()}" />
           </div>
           <p class="muted small" style="margin:4px 0 0;">Leave the agreed amounts blank to set them later in their Profile.</p>` : ""}</div>
@@ -8942,7 +8947,7 @@ function openRegistrationReviewModal(reg, onDone) {
   root.querySelectorAll('input[name="rvSalModel"]').forEach((r) => r.addEventListener("change", () => {
     const v = root.querySelector('input[name="rvSalModel"]:checked').value;
     root.querySelector("#rvSalPerEventBox").style.visibility = v === "fixed" ? "hidden" : "visible";
-    root.querySelector("#rvSalMonthlyBox").style.visibility = v === "per_event" ? "hidden" : "visible";
+    root.querySelector("#rvSalMonthlyBox").style.display = v === "per_event" ? "none" : "";
   }));
   drawCategory();
   const dropFiles = new Set();
@@ -8968,7 +8973,7 @@ function openRegistrationReviewModal(reg, onDone) {
         baseCity: root.querySelector("#rvCity").value, phone: root.querySelector("#rvPhone").value,
         ...extra, dropFiles: [...dropFiles],
       }) });
-      if (wantSalary && done.teamId) await api(`/api/team/${done.teamId}/salary`, { method: "POST", body: JSON.stringify({ model: salPick === "fixed" ? "fixed" : "fixed_event", monthly: salMonthly, perEvent: salPerEvent, from: root.querySelector("#rvSalFrom").value }) })
+      if (wantSalary && done.teamId) await api(`/api/team/${done.teamId}/salary`, { method: "POST", body: JSON.stringify({ model: salPick === "fixed" ? "fixed" : "fixed_event", monthly: salMonthly, perEvent: salPerEvent, perEventOut: root.querySelector("#rvSalPerEventOut")?.value || "", from: root.querySelector("#rvSalFrom").value }) })
         .catch((e) => alert(`Added to the team, but the salary wasn't saved: ${e.message}. Set it under 💼 Salary & access on their card.`));
       close(); await onDone();
     } catch (err) { alert(err.message); btn.disabled = false; }

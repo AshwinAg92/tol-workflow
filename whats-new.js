@@ -23,4 +23,6 @@ module.exports = [
     body: "When you cancel an event that has taken money, the refund is filled in as per the contract: client cancels → you keep the fee (and see any balance still owed); we cancel → full refund. You can still change it before saving." },
   { n: 9, date: "2026-12-19", for: ["admin"], title: "💰 Local and outstation fees on registration",
     body: "Artists and support team joining through the registration link now give a local and an outstation fee. Review registration fills them in as the agreed fees — change them before approving if needed." },
+  { n: 10, date: "2026-12-19", for: ["admin"], title: "💼 Employees: local and outstation per-event pay",
+    body: "“Per event only” and “Monthly + per event” now take a local and an outstation amount (Review registration, Add a person, 💼 Salary & access). Leave outstation blank to pay the same. The right one is suggested as their fee when you put them on an event." },
 ];
