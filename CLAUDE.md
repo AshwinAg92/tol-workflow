@@ -41,6 +41,7 @@ Live at https://www.togetheroutloud.in · repo `AshwinAg92/tol-workflow` (branch
 - Cancellation money follows the contract (agreement.js CANCEL): client cancels → keep what's held up to the performance fee (balance still owed is shown); we cancel → refund all; mutual → admin decides. Pre-filled in the cancel window, still editable.
 - Registration (/join): artists and support give a local and an outstation fee (`feeLocal`/`feeOut`, `regFeePair`); Review registration pre-fills the agreed fees from them. Employees give one salary line.
 - Lead form: email optional, WhatsApp separate from phone, confirmed dates blocked with a graceful alternative.
+- WhatsApp links in app.js: open them with `goWhatsApp(url)` or a plain wa.me `<a>`; `waFixUrl` adds 91 to bare 10-digit numbers for both. Any `window.open` of a wa.me link must go through `waFixUrl`.
 - Every message the CRM prepares (WhatsApp, share sheet) uses an editable template: add it to `TEMPLATE_META` (label, description naming the button, placeholders, default) and build the text with `tplText(key, vars)`. Never hard-code fixed wording. Long messages assembled from data (travel plan, pre-event confirmation, requirements, contact lists) are edited in their own window before sending.
 
 ## Domain notes

@@ -208,7 +208,7 @@ function openReleaseDateModal(lead) {
   root.querySelectorAll(".rel-wa").forEach((b) => b.addEventListener("click", () => {
     const o = others.find((x) => x.id === b.dataset.id); if (!o) return;
     const dg = (o.whatsapp_number || o.phone || "").replace(/\D/g, "");
-    if (dg) window.open(`https://wa.me/${dg}?text=${encodeURIComponent(msgFor(o))}`, "_blank");
+    if (dg) window.open(waFixUrl(`https://wa.me/${dg}?text=${encodeURIComponent(msgFor(o))}`), "_blank");
   }));
   root.querySelector("#relMoveBtn").addEventListener("click", async () => {
     const ids = [...root.querySelectorAll(".rel-cb:checked")].map((c) => c.dataset.id);
@@ -1164,9 +1164,24 @@ function pdfWarmClosing(doc, pageWidth, text, y) {
   doc.text("instagram.com/togetheroutloudclub  ·  togetheroutloud.in", pageWidth / 2, y, { align: "center" });
 }
 
+// WhatsApp needs the country code. A bare 10-digit Indian mobile (or one typed with a leading 0) gets 91 here, for
+// every WhatsApp link in the CRM. A number saved with a + (e.g. +65…) already has its code and is left alone.
+function waFixUrl(url) {
+  return String(url).replace(/^(https:\/\/wa\.me\/)0?([6-9]\d{9})(?=$|[?#])/, (all, base, d) => {
+    const hasCode = [...(LEADS || []), ...(TEAM || [])].some((p) => [p.whatsapp_number, p.phone].some((v) => /^\s*\+/.test(v || "") && String(v).replace(/\D/g, "") === d));
+    return hasCode ? all : `${base}91${d}`;
+  });
+}
+// Plain <a href="https://wa.me/…"> buttons: corrected as they're clicked.
+["click", "auxclick"].forEach((ev) => document.addEventListener(ev, (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="https://wa.me/"]');
+  if (a) { const fixed = waFixUrl(a.href); if (fixed !== a.href) a.href = fixed; }
+}, true));
+
 // Open a WhatsApp chat with pre-filled text. On phones, go straight to the WhatsApp app (the wa.me web page
 // can show emoji as ◆?); if the app doesn't take over within a few seconds, fall back to the normal wa.me link.
 function goWhatsApp(url) {
+  url = waFixUrl(url);
   const isPhone = /iPhone|iPad|Android/i.test(navigator.userAgent || "");
   const m = /^https:\/\/wa\.me\/(\d*)\?text=(.*)$/s.exec(String(url));
   if (!isPhone || !m) { window.location.href = url; return; }
