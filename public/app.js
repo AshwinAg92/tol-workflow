@@ -7136,7 +7136,8 @@ function openTempArtistDirectoryModal(directory, onBack) {
 // placed directly. The open tab is remembered while the window reopens itself after each save.
 let teamWindowState = { leadId: null, tab: "team" };
 // Team members list: stays open, with its search text, while picking people for one event.
-let teamListMemo = { leadId: null, open: false, search: "" };
+// groups = which "Add people" drop-downs are open ("artist" / "support" / "employee"); inst = the instrument picked under Artists.
+let teamListMemo = { leadId: null, groups: null, inst: "", search: "" };
 const TEAM_WINDOW_TABS = [["details", "Overview"], ["team", "Team"], ["travel", "Travel"], ["money", "Money"], ["files", "Messages"]];
 
 const isBookedEvent = (l) => l.stage === "Confirmed" || l.stage === "Completed";
@@ -7950,16 +7951,12 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           <label>Venue</label>
           <input id="venueInput" placeholder="e.g. Radhika Function Hall, MG Road" value="${lead.venue || ""}" style="margin-bottom:14px;" />
           ${(() => {
-            const assignedCount = TEAM.filter((m) => byTeamId[m.id]).length;
-            // Collapsed by default once the lineup is already set (nothing new
-            // to decide on reopen) — expanded for a fresh event with nobody
-            // assigned yet, or right after adding someone, since those are
-            // exactly the moments you need the full list in view.
-            if (teamListMemo.leadId !== leadId) teamListMemo = { leadId, open: false, search: "" };
-            const startExpanded = assignedCount === 0 || !!autoCheckTeamId || teamListMemo.open;
-            // Who is actually playing: anyone who declined is left out (they're still in the Team members list below).
-            const contentTeam = TEAM.filter((m) => isSocial(m) && byTeamId[m.id] && byTeamId[m.id].status !== "declined");
-            const lineupTeam = TEAM.filter((m) => !isSocial(m) && byTeamId[m.id] && byTeamId[m.id].status !== "declined").map((m) => ({ id: m.id, name: m.name, role: m.role, phone: m.phone, status: byTeamId[m.id].status, token: byTeamId[m.id].confirm_token, note: byTeamId[m.id].note, guest: false }));
+            // One list of everyone on the event, then a drop-down per type to add more. Artists starts open only
+            // while nobody but the founders is picked — that's when the full list is needed.
+            if (teamListMemo.leadId !== leadId) teamListMemo = { leadId, groups: null, inst: "", search: "" };
+            const founderIds = (teamPayData && teamPayData.founders) || [];
+            const groupsOpen = teamListMemo.groups || (TEAM.some((m) => byTeamId[m.id] && !founderIds.includes(m.id) && !/^(Prakriti|Ashwin)\b/.test(m.name)) ? [] : ["artist"]);
+            teamListMemo.groups = groupsOpen;
             // A quick WhatsApp nudge for anyone who hasn't answered yet: their own accept/decline link, the place only (never the client).
             const remindUrl = (x) => {
               let d = String(x.phone || "").replace(/\D/g, "");
@@ -7969,33 +7966,11 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
               const msg = tplText("lineup_reminder", { firstName: String(x.name).split(" ")[0], experience: packageName(lead.event_type), date: fmtDate(lead.date), cityClause: where, link: `${window.location.origin}/confirm.html?token=${x.token}` });
               return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;
             };
-            const lineupGuests = [];
-            const lineupAll = [...lineupTeam, ...lineupGuests];
-            const chip = { accepted: ["#E3F4E5", "#1E6B2B", "Accepted"], declined: ["#FBE3DE", "#A6432B", "Declined"], pending: ["#FFF4E5", "#8A5A1F", "Awaiting"], cancel_requested: ["#FFF4E5", "#8A5A1F", "Cancel requested"] };
-            const lineupCard = `
-            <div class="card" style="margin:16px 0 8px; padding:12px 14px; border-color:#B5541C;">
-              <div style="font-weight:700;">\ud83c\udfa4 Lineup for this event \u2014 ${lineupAll.length} ${lineupAll.length === 1 ? "person" : "people"}${lineupGuests.length ? ` <span class="muted small" style="font-weight:400;">(${lineupTeam.length} team + ${lineupGuests.length} guest)</span>` : ""}</div>
-              ${lineupAll.length === 0 ? `<div class="muted small">Nobody added yet.</div>` : lineupAll.map((x) => { const c = chip[x.status] || chip.pending; return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; padding:4px 0; border-top:1px solid #F1E9DA;">
-                <span><b>${String(x.name).replace(/</g, "&lt;")}</b>${x.role ? ` <span class="muted small">\u00b7 ${String(x.role).replace(/</g, "&lt;")}</span>` : ""}${x.guest ? ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Guest</span>` : ""}${x.note ? `<br><span class="small" style="color:#5E4E42;">📝 “${escH(x.note)}” <a href="#" class="lineup-note-chat" data-team-id="${escH(x.id)}" style="color:var(--peacock);">Reply</a></span>` : ""}</span>
-                <span style="display:flex; gap:6px; align-items:center; flex-shrink:0;">${x.status === "pending" && remindUrl(x) ? `<button type="button" class="btn-ghost lineup-remind" data-url="${escH(remindUrl(x))}" title="Send ${escH(String(x.name).split(" ")[0])} a WhatsApp reminder to accept" style="padding:2px 9px; font-size:12px; min-height:0;">🔔 Remind</button>` : ""}<span class="small" style="background:${c[0]}; color:${c[1]}; border-radius:10px; padding:1px 9px; white-space:nowrap;">${c[2]}</span></span></div>`; }).join("")}
-              ${contentTeam.length ? `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:13px; padding:6px 0 0; margin-top:4px; border-top:1px dashed #E8D5BC;"><span>📸 <b>Social media:</b> ${contentTeam.map((m) => `${escH(m.name)}${byTeamId[m.id].status === "accepted" ? " ✓" : " <span class='muted small'>(awaiting)</span>"}`).join(", ")}</span></div>` : ""}
-            </div>`;
             const travelCard = assignments.length || travelLegsAll.some((l) => l.lead_id === leadId) ? `
             <div class="card" style="margin:8px 0; padding:12px 14px;">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;"><div style="font-weight:700;">\u2708 Travel plan for this event</div><button class="btn-ghost" id="assignOpenTravelBtn" style="font-size:12px; padding:3px 10px;">Manage travel</button></div>
               ${eventTravelHtml(lead, travelLegsAll, travelCtx.assignments || assignments.map((a) => ({ lead_id: leadId, team_id: a.team_id, status: a.status })))}
             </div>` : "";
-            return lineupCard + travelCard + `
-            <div data-toggle-team-list style="cursor:pointer; display:flex; align-items:center; gap:8px; background:#FBEFD9; border-radius:8px; padding:10px 14px; margin:16px 0 8px; font-weight:700; font-size:14.5px; color:#2A2620;">
-              <span data-team-list-caret style="font-size:12px;">${startExpanded ? "▾" : "▸"}</span>
-              <span>Team members</span>
-              <span class="muted" style="font-weight:600; font-size:13px;">(${assignedCount} of ${TEAM.length} assigned${tempArtists.length ? ` \u00b7 guests listed below` : ""})</span>
-            </div>
-            <div id="teamMembersList" style="display:${startExpanded ? "block" : "none"};">
-              <input id="teamPickSearch" type="search" placeholder="🔍 Search everyone — name, instrument, city…" style="margin-bottom:8px;" autocomplete="off" value="${String(teamListMemo.search || "").replace(/"/g, "&quot;")}" />
-              ${(() => {
-                // Musicians first ("Artists"), then everyone else (sound, LED, photographers, social media) under "Support team".
-                const groupHead = (label, n, note) => `<div class="tp-group-head" style="margin:12px 0 4px; font-weight:700; font-size:13px; color:#5E4B3A; letter-spacing:.02em;">${label} <span class="muted" style="font-weight:500;">(${n})${note ? " · " + note : ""}</span></div>`;
                 const rowHtml = (m) => {
                 const a = byTeamId[m.id];
                 const existingFee = feeExpenseByTeamId[m.id];
@@ -8037,13 +8012,13 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 const feeOpen = teamListMemo.leadId === leadId && teamListMemo.feeOpen === m.id;
                 const feeLocked = !!(existingFee && (existingFee.paid || Number(existingFee.paid_amount) > 0));
                 return `
-                  <div class="team-pick-row tp-row${a ? " on" : ""}" data-search="${String([m.name, m.role, m.instruments, m.base_city, m.phone].filter(Boolean).join(" ")).toLowerCase().replace(/"/g, "")}">
+                  <div class="team-pick-row tp-row${a ? " on" : ""}${a && a.status === "declined" ? " off" : ""}" data-inst="${escH(instOf(m).join("|"))}" data-search="${String([m.name, m.role, m.instruments, m.base_city, m.phone].filter(Boolean).join(" ")).toLowerCase().replace(/"/g, "")}">
                     <div class="tp-row-main">
                       <label class="tp-row-who">
                         <input type="checkbox" class="assign-team-checkbox" data-team-id="${m.id}" ${(a || m.id === autoCheckTeamId) ? "checked" : ""} />
                         <span class="tp-row-name">
-                          <b>${m.name}</b>${isSocial(m) ? " " + SOCIAL_BADGE : isSupportMember(m) ? " " + SUPPORT_BADGE : m.kind === "freelance" ? ` <span class="mono small" style="background:#EDE7F6; color:#5E4B8B; border-radius:4px; padding:0 6px;">Artist</span>` : ` <span class="mono small" style="background:#E4F1F1; color:#1C7A80; border-radius:4px; padding:0 6px;">Core artist</span>`}
-                          <span class="muted">${m.instruments || m.role ? ` · ${m.instruments || m.role}` : ""}${m.base_city ? ` · 📍 ${m.base_city}` : ""}</span>
+                          <b>${escH(m.name)}</b>${!isSocial(m) && !isSupportMember(m) && m.kind !== "freelance" ? ` <span class="tp-core">Core</span>` : ""}${a && a.status === "cancel_requested" ? ` <span class="tp-pill" style="background:#FFF4E5; color:#8A5A1F;">Asked to cancel</span>` : ""}
+                          <span class="tp-row-sub">${escH([m.instruments || m.role, m.base_city].filter(Boolean).join(" · "))}</span>
                           ${clash ? `<br><span class="clash-note" style="color:#A6432B; font-size:12px; font-weight:600; white-space:normal;">⛔ Already committed that day: ${String(clash.label).replace(/</g, "&lt;")} (${clash.kind})</span>` : alsoGig ? `<br><span class="muted" style="font-size:12px; white-space:normal;">🕒 Also playing that day: ${String(alsoGig.label).replace(/</g, "&lt;")}${alsoGig.slot ? ` (${alsoGig.slot})` : ""}</span>` : ""}
                         </span>
                       </label>
@@ -8053,11 +8028,12 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                           <option value="accepted" ${a.status === "accepted" ? "selected" : ""}>Accepted</option>
                           <option value="declined" ${a.status === "declined" ? "selected" : ""}>Declined</option>
                         </select>
+                        ${a.status === "pending" && remindUrl({ name: m.name, phone: m.phone, token: a.confirm_token }) ? `<button type="button" class="btn-ghost tp-ic lineup-remind" data-url="${escH(remindUrl({ name: m.name, phone: m.phone, token: a.confirm_token }))}" title="Send ${escH(m.name.split(" ")[0])} a WhatsApp reminder to accept">🔔 Remind</button>` : ""}
                         ${waDigits ? (isManager
                           ? `<button class="btn-ghost tp-ic manager-wa-btn" data-team-id="${m.id}" title="WhatsApp ${m.name}">💬</button>`
                           : `<a class="btn-ghost tp-ic" href="https://wa.me/${waDigits}?text=${encodeURIComponent(waMsgFinal)}" title="WhatsApp ${m.name}">💬</a>`) : ""}
                         <button class="btn-ghost tp-ic copy-confirm-link-btn" data-confirm-link="${confirmLink}" title="Copy ${m.name.split(" ")[0]}'s link">🔗</button>
-                        ${isAdmin && !isFounder ? `<button class="btn-ghost tp-ic tp-fee-toggle" data-team-id="${m.id}" title="Fee for this event">✏️ Fee</button>` : ""}
+                        ${isAdmin && !isFounder ? `<button class="btn-ghost tp-ic tp-fee-toggle" data-team-id="${m.id}" title="Fee for this event">✏️ ${existingFee ? inr(existingFee.amount) : "Fee"}</button>` : ""}
                       </span>` : ""}
                     </div>
                     ${a && waDigits && isManager ? `<label class="tp-row-extra small"><input type="checkbox" class="include-client-contact-checkbox" data-team-id="${m.id}" /> Include client contact in the WhatsApp</label>` : ""}
@@ -8067,21 +8043,44 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                       ${feeLocked ? `<span class="muted small">Already paid — change it in Team Manager.</span>` : a ? `<button class="btn-primary tp-fee-save" data-team-id="${m.id}">Save</button>${!existingFee ? `<span class="muted small">${isSocial(m) ? (salPlan && salPlan.model === "fixed_event" ? `Not set yet · per-event amount ${inr(salPlan.per_event)}` : "On a fixed salary — no fee needed") : `Not set yet${suggestedFee ? ` · usual rate ${shows > 1 ? `${inr(oneShow)} × ${shows} shows (combo)` : inr(suggestedFee)}` : ""}`}</span>` : ""}` : ""}
                     </div>` : ""}
                     ${!isAdmin && CURRENT_USER?.teamId === m.id && existingFee ? `<div class="muted small tp-row-extra">Your fee: ${inr(existingFee.amount)}${existingFee.paid ? " · Paid" : " · Pending"}</div>` : ""}
-                    ${a && a.note ? `<div class="muted small tp-row-extra">📝 ${a.note}</div>` : ""}
+                    ${a && a.note ? `<div class="small tp-row-extra"><span>📝 “${escH(a.note)}” <a href="#" class="lineup-note-chat" data-team-id="${escH(m.id)}" style="color:var(--peacock);">Reply</a></span></div>` : ""}
                   </div>
                 `;
               };
-                const sorted = TEAM.slice().sort((x, y) => (byTeamId[y.id] ? 1 : 0) - (byTeamId[x.id] ? 1 : 0) || (x.kind === "freelance" ? 1 : 0) - (y.kind === "freelance" ? 1 : 0) || x.name.localeCompare(y.name));
-                const emp = sorted.filter((m) => isSocial(m)), sup = sorted.filter((m) => !isSocial(m) && isSupportMember(m)), arts = sorted.filter((m) => !isSocial(m) && !isSupportMember(m));
-                return groupHead("🎵 Artists", arts.length) + arts.map(rowHtml).join("")
-                  + (sup.length ? groupHead("🛠 Support team", sup.length, "sound, lights, photos, content") + sup.map(rowHtml).join("") : "")
-                  + (emp.length ? groupHead("💼 Employees", emp.length) + emp.map(rowHtml).join("") : "");
-              })()}
-            </div>
-          `;
+            const typeOf = (m) => (isSocial(m) ? "employee" : isSupportMember(m) ? "support" : "artist");
+            const TYPES = [["artist", "🎵", "Artists"], ["support", "🛠", "Support team"], ["employee", "💼", "Employees"]];
+            const instOf = (m) => String(m.instruments || m.role || "Other").split(/[,&/]+| and /).map((x) => x.trim()).filter(Boolean);
+            // Line-up order: Prakriti, Ashwin, then accepted, waiting, declined last.
+            const lineRank = (m) => (/^Prakriti/.test(m.name) ? 0 : /^Ashwin/.test(m.name) ? 1 : ({ accepted: 2, cancel_requested: 3, pending: 4, declined: 5 }[byTeamId[m.id].status] ?? 4));
+            const on = TEAM.filter((m) => byTeamId[m.id]).sort((x, y) => lineRank(x) - lineRank(y) || x.name.localeCompare(y.name));
+            const nOf = (st) => on.filter((m) => byTeamId[m.id].status === st).length;
+            const pill = (n, txt, bg, fg) => (n ? `<span class="tp-pill" style="background:${bg}; color:${fg};">${n} ${txt}</span>` : "");
+            const onTypes = TYPES.map(([k, ic, label]) => [k, ic, label, on.filter((m) => typeOf(m) === k)]).filter((t) => t[3].length);
+            const lineupCard = `
+            <div class="card tp-lineup">
+              <div class="tp-lineup-head"><b>🎤 Lineup for this event</b><span class="tp-pills">${pill(nOf("accepted"), "accepted", "#E3F4E5", "#1E6B2B")}${pill(nOf("pending"), "awaiting", "#FFF4E5", "#8A5A1F")}${pill(nOf("cancel_requested"), "asked to cancel", "#FFF4E5", "#8A5A1F")}${pill(nOf("declined"), "declined", "#FBE3DE", "#A6432B")}</span></div>
+              ${!on.length ? `<div class="muted small">Nobody added yet. Pick people below.</div>` : onTypes.map(([, ic, label, list]) => (onTypes.length > 1 ? `<div class="tp-sub">${ic} ${label} (${list.length})</div>` : "") + list.map(rowHtml).join("")).join("")}
+              ${on.length ? `<p class="muted small" style="margin:8px 0 0;">Set the response yourself if someone told you directly. To take someone off, untick them and Save.</p>` : ""}
+            </div>`;
+            const addable = (k) => TEAM.filter((m) => !byTeamId[m.id] && typeOf(m) === k).sort((x, y) => (x.kind === "freelance" ? 1 : 0) - (y.kind === "freelance" ? 1 : 0) || x.name.localeCompare(y.name));
+            const addCard = `
+            <div class="card tp-add" id="tpAddPeople">
+              <div style="font-weight:700; margin-bottom:8px;">➕ Add people</div>
+              <input id="teamPickSearch" type="search" placeholder="🔍 Search name, instrument, city…" autocomplete="off" value="${escH(teamListMemo.search || "")}" />
+              ${TYPES.map(([k, ic, label]) => {
+                const list = addable(k);
+                if (!list.length) return "";
+                const count = {};
+                if (k === "artist") list.forEach((m) => instOf(m).forEach((i) => { count[i] = (count[i] || 0) + 1; }));
+                const insts = Object.keys(count).sort((a, b) => count[b] - count[a] || a.localeCompare(b));
+                if (k === "artist" && !insts.includes(teamListMemo.inst)) teamListMemo.inst = "";
+                const chips = insts.length > 1 && list.length > 6 ? `<div class="tp-chips">${["", ...insts].map((i) => `<button type="button" class="tp-chip${teamListMemo.inst === i ? " on" : ""}" data-inst="${escH(i)}">${i ? `${escH(i)} ${count[i]}` : "All"}</button>`).join("")}</div>` : "";
+                return `<details class="tp-group" data-group="${k}" ${groupsOpen.includes(k) ? "open" : ""}><summary><span>${ic} ${label}</span><span class="tp-group-n">${list.length}</span></summary>${chips}${list.map(rowHtml).join("")}</details>`;
+              }).join("")}
+              <div id="tpNoMatch" class="muted small" hidden style="padding:8px 2px;">Nobody to add matches that.</div>
+            </div>`;
+            return lineupCard + addCard + travelCard;
           })()}
-          <p class="muted small" style="margin-top:4px;">Not every artist uses their own login — use the status dropdown to record their response yourself.</p>
-          ${isAdmin ? `<p class="muted small" style="margin-top:2px;">Tap ✏️ Fee next to an artist to set or change their fee for this event. Payments are in Team Manager.</p>` : ""}
           <button class="btn-ghost full" id="addMemberInlineBtn" style="margin-top:10px;">+ Add a new person to the team list</button>
 
           ${isAdmin ? `
@@ -8288,17 +8287,10 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   root.querySelector("#addMemberInlineBtn").addEventListener("click", () => {
     openAddPersonModal(async () => { TEAM = await api("/api/team"); openAssignTeamModal(leadId); });
   });
-  const teamListToggle = root.querySelector("[data-toggle-team-list]");
-  if (teamListToggle) {
-    teamListToggle.addEventListener("click", () => {
-      const list = root.querySelector("#teamMembersList");
-      const caret = root.querySelector("[data-team-list-caret]");
-      const expanded = list.style.display !== "none";
-      list.style.display = expanded ? "none" : "block";
-      caret.textContent = expanded ? "▸" : "▾";
-      teamListMemo.open = !expanded;
-    });
-  }
+  root.querySelectorAll(".tp-group").forEach((d) => d.addEventListener("toggle", () => {
+    if (teamListMemo.search) return; // opened by the search, not by hand
+    teamListMemo.groups = [...root.querySelectorAll(".tp-group[open]")].map((x) => x.dataset.group);
+  }));
   fillEventReconcile(root, leadId);
   const addOtherExpenseBtn = root.querySelector("#addOtherExpenseBtn");
   if (addOtherExpenseBtn) {
@@ -8489,18 +8481,30 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   });
   const pickSearch = root.querySelector("#teamPickSearch");
   if (pickSearch) {
+    const add = root.querySelector("#tpAddPeople");
     const filterPicks = () => {
       const q = pickSearch.value.trim().toLowerCase();
-      teamListMemo.search = pickSearch.value;
-      root.querySelectorAll(".team-pick-row").forEach((r) => { r.style.display = !q || r.dataset.search.includes(q) ? "" : "none"; });
-      root.querySelectorAll(".tp-group-head").forEach((h) => {
-        let n = h.nextElementSibling, any = false;
-        while (n && !n.classList.contains("tp-group-head")) { if (n.classList.contains("team-pick-row") && n.style.display !== "none") any = true; n = n.nextElementSibling; }
-        h.style.display = any ? "" : "none";
+      teamListMemo.search = q ? pickSearch.value : "";
+      let any = false;
+      add.querySelectorAll(".tp-group").forEach((g) => {
+        let n = 0;
+        g.querySelectorAll(".team-pick-row").forEach((r) => {
+          const ok = q ? r.dataset.search.includes(q) : !(g.dataset.group === "artist" && teamListMemo.inst) || r.dataset.inst.split("|").includes(teamListMemo.inst);
+          r.style.display = ok ? "" : "none"; if (ok) n++;
+        });
+        const chips = g.querySelector(".tp-chips"); if (chips) chips.hidden = !!q;
+        g.hidden = !n; if (n) any = true;
+        g.open = q ? n > 0 : (teamListMemo.groups || []).includes(g.dataset.group);
       });
+      add.querySelector("#tpNoMatch").hidden = any || !q;
     };
     pickSearch.addEventListener("input", filterPicks);
-    if (pickSearch.value) filterPicks();
+    add.querySelectorAll(".tp-chip").forEach((c) => c.addEventListener("click", () => {
+      teamListMemo.inst = c.dataset.inst;
+      add.querySelectorAll(".tp-chip").forEach((x) => x.classList.toggle("on", x === c));
+      filterPicks();
+    }));
+    if (pickSearch.value || teamListMemo.inst) filterPicks();
   }
 
   // Cap staffing at the committed band size (+1, for a manager/coordinator
@@ -8511,7 +8515,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     root.querySelectorAll('input.assign-team-checkbox[data-team-id]').forEach((cb) => {
       if (isCrewNotBand(cb.dataset.teamId)) return;
       cb.addEventListener("change", () => {
-        const totalSelected = [...root.querySelectorAll('input.assign-team-checkbox[data-team-id]:checked')].filter((x) => !isCrewNotBand(x.dataset.teamId)).length + tempArtists.length;
+        const totalSelected = [...root.querySelectorAll('input.assign-team-checkbox[data-team-id]:checked')].filter((x) => !isCrewNotBand(x.dataset.teamId) && byTeamId[x.dataset.teamId]?.status !== "declined").length + tempArtists.length;
         if (cb.checked && totalSelected > maxArtists) {
           cb.checked = false;
           alert(`This is a ${lead.pcs}-piece band — you've already got ${maxArtists} musicians lined up (band + 1 for a manager/coordinator). Support crew don't count. Uncheck someone else first, or update the band size via Edit if it's actually changed.`);
@@ -8542,7 +8546,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       if (existing && !v) await api(`/api/expenses/${existing.id}`, { method: "DELETE" });
       else if (existing && v !== Number(existing.amount)) await api(`/api/expenses/${existing.id}`, { method: "PATCH", body: JSON.stringify({ amount: v }) });
       else if (!existing && v) await api("/api/expenses", { method: "POST", body: JSON.stringify({ head: `Artist fee — ${TEAM.find((m) => m.id === teamId)?.name || ""}`, amount: v, leadId, teamId, paid: false }) });
-      teamListMemo = { ...teamListMemo, leadId, open: true, feeOpen: null };
+      teamListMemo = { ...teamListMemo, leadId, feeOpen: null };
       await openAssignTeamModal(leadId);
     } catch (err) { b.disabled = false; alert(err.message); }
   }));
@@ -8575,7 +8579,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             await api("/api/expenses", { method: "POST", body: JSON.stringify({ head: `Artist fee \u2014 ${member?.name || ""}`, amount: v, leadId, teamId, paid: false }) });
           }
         }
-        teamListMemo = { ...teamListMemo, leadId, open: true, feeOpen: isAdmin ? teamId : null }; // their fee opens, to check or change
+        teamListMemo = { ...teamListMemo, leadId, feeOpen: isAdmin ? teamId : null }; // their fee opens, to check or change
         await refreshLeads();
         await openAssignTeamModal(leadId);
         await offerTravelFor(leadId, [teamId]);

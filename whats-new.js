@@ -27,4 +27,6 @@ module.exports = [
     body: "“Per event only” and “Monthly + per event” now take a local and an outstation amount (Review registration, Add a person, 💼 Salary & access). Leave outstation blank to pay the same. The right one is suggested as their fee when you put them on an event." },
   { n: 11, date: "2026-12-20", for: ["admin", "manager"], title: "🛠 Add support crew to any event",
     body: "Support crew and employees no longer count towards the band size, so you can add a videographer or sound engineer even when the band is full. The client's quote doesn't change." },
+  { n: 12, date: "2026-12-20", for: ["admin", "manager"], title: "🎤 Tidier Team tab in events",
+    body: "Everyone on the event is now in one Lineup list, with how many have accepted. Below it, “Add people” has a drop-down each for Artists, Support team and Employees; filter artists by instrument or search. Someone who declined no longer takes up a place in the band." },
 ];
