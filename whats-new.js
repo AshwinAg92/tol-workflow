@@ -29,4 +29,6 @@ module.exports = [
     body: "Support crew and employees no longer count towards the band size, so you can add a videographer or sound engineer even when the band is full. The client's quote doesn't change." },
   { n: 12, date: "2026-12-20", for: ["admin", "manager"], title: "🎤 Tidier Team tab in events",
     body: "Everyone on the event is now in one Lineup list, with how many have accepted. Below it, “Add people” has a drop-down each for Artists, Support team and Employees; filter artists by instrument or search. Someone who declined no longer takes up a place in the band." },
+  { n: 13, date: "2026-12-20", for: ["admin", "manager"], title: "🌍 Country codes on phone numbers",
+    body: "Every phone box now has a country picker in front, set to India +91. Pick another country or type + and the code, and WhatsApp opens the right number. Numbers already saved are unchanged." },
 ];

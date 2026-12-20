@@ -207,7 +207,7 @@ function openReleaseDateModal(lead) {
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
   root.querySelectorAll(".rel-wa").forEach((b) => b.addEventListener("click", () => {
     const o = others.find((x) => x.id === b.dataset.id); if (!o) return;
-    const dg = (o.whatsapp_number || o.phone || "").replace(/\D/g, "");
+    const dg = phoneDigits(o.whatsapp_number || o.phone || "");
     if (dg) window.open(waFixUrl(`https://wa.me/${dg}?text=${encodeURIComponent(msgFor(o))}`), "_blank");
   }));
   root.querySelector("#relMoveBtn").addEventListener("click", async () => {
@@ -859,7 +859,7 @@ async function openTellTeamCancelModal(lead, onDone) {
   q("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
   root.querySelectorAll("[data-tt-wa]").forEach((b) => b.addEventListener("click", () => {
     const m = info.people.find((p) => p.teamId === b.dataset.ttWa);
-    goWhatsApp(`https://wa.me/${String(m.phone).replace(/\D/g, "")}?text=${encodeURIComponent(q("#ttText").value)}`);
+    goWhatsApp(`https://wa.me/${phoneDigits(m.phone)}?text=${encodeURIComponent(q("#ttText").value)}`);
   }));
   q("#ttCopy").addEventListener("click", () => {
     const ta = q("#ttText"); ta.select();
@@ -958,7 +958,7 @@ function openContactMenu(anchorEl, phone) {
   if (existing) existing.remove();
   if (!phone) return;
   const cleanPhone = phone.replace(/\s+/g, "");
-  const waDigits = phone.replace(/\D/g, "");
+  const waDigits = phoneDigits(phone);
 
   const menu = document.createElement("div");
   menu.id = "contactMenuPopover";
@@ -1168,7 +1168,7 @@ function pdfWarmClosing(doc, pageWidth, text, y) {
 // every WhatsApp link in the CRM. A number saved with a + (e.g. +65…) already has its code and is left alone.
 function waFixUrl(url) {
   return String(url).replace(/^(https:\/\/wa\.me\/)0?([6-9]\d{9})(?=$|[?#])/, (all, base, d) => {
-    const hasCode = [...(LEADS || []), ...(TEAM || [])].some((p) => [p.whatsapp_number, p.phone].some((v) => /^\s*\+/.test(v || "") && String(v).replace(/\D/g, "") === d));
+    const hasCode = PhoneCC.hasOwnCode(d) || [...(LEADS || []), ...(TEAM || [])].some((p) => [p.whatsapp_number, p.phone].some((v) => /^\s*\+/.test(v || "") && String(v).replace(/\D/g, "") === d));
     return hasCode ? all : `${base}91${d}`;
   });
 }
@@ -2335,7 +2335,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
       renderStep();
     });
     root.querySelector("#bulkWaOpenBtn").addEventListener("click", async () => {
-      const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+      const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
       if (digitsOnly) goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(msg)}`);
       try {
         await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
@@ -3025,7 +3025,7 @@ async function renderLeadsLog(main, skipRefresh) {
         experience: packageName(other.event_type),
         date: fmtDate(other.date),
       });
-      const digitsOnly = (other.whatsapp_number || other.phone || "").replace(/\D/g, "");
+      const digitsOnly = phoneDigits(other.whatsapp_number || other.phone || "");
       if (!digitsOnly) return;
       goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(msg)}`);
     });
@@ -3054,7 +3054,7 @@ async function renderLeadsLog(main, skipRefresh) {
         experience: packageName(lead.event_type),
         dateClause: lead.date ? ` on ${fmtDate(lead.date)}` : "",
       });
-      const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+      const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
       if (digitsOnly) goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(msg)}`);
       try {
         const updated = await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
@@ -3581,7 +3581,7 @@ Warmly,
 // and send again without retyping everything from scratch.
 function openQuoteViewModal(q) {
   const root = document.getElementById("modalRoot");
-  const digits = (q.lead_phone || "").replace(/\D/g, "");
+  const digits = phoneDigits(q.lead_phone || "");
   let editing = false;
 
   function draw() {
@@ -4023,7 +4023,7 @@ async function renderQuotation(main) {
       let cardLink = null;
       try { cardLink = await publishQuoteCard(result.lead, quoteFormFields()); } catch (e) { cardLink = null; }
       if (cardLink && result.whatsapp.link) {
-        const dg = (result.lead.whatsapp_number || result.lead.phone || "").replace(/\D/g, "");
+        const dg = phoneDigits(result.lead.whatsapp_number || result.lead.phone || "");
         if (dg) result.whatsapp.link = `https://wa.me/${dg}?text=${encodeURIComponent(withCardLinkAtEnd(body, cardLink))}`;
       }
       if (cardLink && result.mailto.link && result.lead.email) {
@@ -5783,8 +5783,7 @@ async function openArtistLinkModal(member) {
       try { await navigator.clipboard.writeText(url); root.querySelector("#alMsg").textContent = "Link copied."; } catch { root.querySelector("#alUrl").select(); root.querySelector("#alMsg").textContent = "Press Ctrl+C to copy."; }
     });
     root.querySelector("#alWa").addEventListener("click", () => {
-      const dg = String(info.phone || "").replace(/\D/g, "");
-      const num = dg.length === 10 ? "91" + dg : dg;
+      const num = phoneDigits(info.phone);
       window.open(num ? `https://wa.me/${num}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
     });
     root.querySelector("#alReset").addEventListener("click", async () => {
@@ -5904,7 +5903,7 @@ async function openTeamMemberEventsModal(member) {
   root.querySelector("#cancelModal").addEventListener("click", close);
   if (showWhatsApp) {
     root.querySelector("#whatsappEventsBtn").addEventListener("click", () => {
-      const digits = (member.phone || "").replace(/\D/g, "");
+      const digits = phoneDigits(member.phone || "");
       goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(buildWhatsAppMessage())}`);
     });
   }
@@ -6140,7 +6139,7 @@ function openAddMemberModal(onCreated) {
   root.querySelector("#nmUsername").addEventListener("input", () => { usernameTouched = true; });
   root.querySelector("#nmPassword").addEventListener("input", () => { passwordTouched = true; });
   root.querySelector("#nmPhone").addEventListener("input", (e) => {
-    const digits = e.target.value.replace(/\D/g, "");
+    const digits = PhoneCC.split(e.target.value)?.rest || ""; // without the country code, as before
     if (!usernameTouched) root.querySelector("#nmUsername").value = digits;
     if (!passwordTouched) root.querySelector("#nmPassword").value = digits;
   });
@@ -6193,7 +6192,7 @@ function openAddMemberModal(onCreated) {
 function openLoginWelcomeModal(member, username, password) {
   const root = document.getElementById("modalRoot");
   const first = String(member?.name || "").trim().split(/\s+/)[0] || "there";
-  const dg = String(member?.phone || "").replace(/\D/g, ""), wa = dg.length === 10 ? "91" + dg : dg;
+  const wa = phoneDigits(member?.phone);
   const tourLink = window.location.origin + "/team-app-tour";
   let text = tplText("login_welcome", { name: first, username, password, link: window.location.origin + "/login", tourLink });
   // A saved older version of the message without the tour: add it after the login details.
@@ -6648,7 +6647,7 @@ function openEditLoginModal(user) {
 async function openLeadDocumentsModal(lead) {
   const root = document.getElementById("modalRoot");
   const docs = await api("/api/documents");
-  const waPhone = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const waPhone = phoneDigits(lead.whatsapp_number || lead.phone || "");
 
   function docRow(d) {
     const fullUrl = window.location.origin + d.url;
@@ -6996,7 +6995,7 @@ async function openLeadPaymentsModal(leadId) {
         shareLedgerBtn.disabled = true;
         shareLedgerBtn.textContent = "Preparing PDF…";
         try {
-          const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+          const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
           const msg = `Hi ${leadFirstName(lead) || "there"}, sharing your payment ledger with Together, Out Loud. Please find the PDF attached.`;
           const result = await downloadLedgerPDF(lead, feePayments, reimbursements, { text: msg, digitsOnly });
           if (result.method === "share") {
@@ -7115,7 +7114,7 @@ function openTempArtistDirectoryModal(directory, onBack) {
           <div class="modal-body">
             <input type="text" id="taDirSearch" placeholder="🔍 Search by name, phone, city…" value="${query}" style="margin-bottom:12px;" />
             ${filtered.length === 0 ? `<p class="muted small">No matches.</p>` : filtered.map((t) => {
-              const waDigits = (t.phone || "").replace(/\D/g, "");
+              const waDigits = phoneDigits(t.phone || "");
               return `
               <div class="card" style="margin-bottom:10px;">
                 <div style="font-weight:600;">${t.name}${t.description ? ` <span class="muted small" style="font-weight:400;">— ${t.description}</span>` : ""}</div>
@@ -7229,7 +7228,7 @@ function sendBalanceReminder(lead, balance) {
     firstName: leadFirstName(lead) || "there", balance: inr(balance), occasion: occasionPhrase(lead), eventDate: fmtDate(lead.date),
     dueClause: overdue ? `was due on ${fmtDate(due)}` : `is due by ${fmtDate(due)}`, dueDate: fmtDate(due),
   });
-  goWhatsApp(`https://wa.me/${(lead.whatsapp_number || lead.phone).replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
+  goWhatsApp(`https://wa.me/${phoneDigits(lead.whatsapp_number || lead.phone)}?text=${encodeURIComponent(text)}`);
 }
 
 // The Overview, Money and Messages & files tabs of the Event window. What a login can't use is
@@ -7397,7 +7396,7 @@ function wireEventHub(root, lead) {
     noteBox.addEventListener("input", () => { if (noteStatus) noteStatus.textContent = ""; clearTimeout(t); t = setTimeout(save, 800); });
     noteBox.addEventListener("blur", () => { if (t) { clearTimeout(t); t = null; save(); } });
   }
-  const phone = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const phone = phoneDigits(lead.whatsapp_number || lead.phone || "");
   on("wa", () => goWhatsApp(`https://wa.me/${phone}?text=`));
   on("detail", open(() => openLeadDetailModal(lead)));
   on("dayfull", async () => {
@@ -7507,7 +7506,7 @@ function cnLinksWire(box, list, save, onSaved) {
 // Shared by the office and the content person. ctx = { directory, driveAsk, place, date, sender }.
 const CN_ROLES = ["Photographer", "Videographer", "Drone", "Editor", "Venue contact"];
 const CN_SIDES = [["ours", "Our photographer (TOL)"], ["client", "Client's photographers"]];
-const cnWa = (p) => { const dg = String(p || "").replace(/\D/g, ""); return dg.length === 10 ? "91" + dg : dg; };
+const cnWa = (p) => phoneDigits(p);
 function cnDriveAskHref(p, ctx) {
   const msg = fillTemplate(ctx.driveAsk || "", { name: String(p.name || "").split(" ")[0] || "there", sender: String(ctx.sender || "").split(" ")[0] || "Team TOL", place: ctx.place || "", date: ctx.date ? fmtDate(ctx.date) : "" });
   return `https://wa.me/${cnWa(p.phone)}?text=${encodeURIComponent(msg)}`;
@@ -7974,9 +7973,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             teamListMemo.groups = groupsOpen;
             // A quick WhatsApp nudge for anyone who hasn't answered yet: their own accept/decline link, the place only (never the client).
             const remindUrl = (x) => {
-              let d = String(x.phone || "").replace(/\D/g, "");
+              const d = phoneDigits(x.phone);
               if (!d || !x.token) return "";
-              if (d.length === 10) d = "91" + d;
               const where = lead.city ? ` in ${lead.city}` : "";
               const msg = tplText("lineup_reminder", { firstName: String(x.name).split(" ")[0], experience: packageName(lead.event_type), date: fmtDate(lead.date), cityClause: where, link: `${window.location.origin}/confirm.html?token=${x.token}` });
               return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`;
@@ -7989,7 +7987,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
                 const rowHtml = (m) => {
                 const a = byTeamId[m.id];
                 const existingFee = feeExpenseByTeamId[m.id];
-                const waDigits = (m.phone || "").replace(/\D/g, "");
+                const waDigits = phoneDigits(m.phone || "");
                 // Only the manager needs the full logistics (venue, timings, band
                 // size) so they can plan the other artists — everyone else just
                 // needs to know when and where they're playing.
@@ -8207,8 +8205,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   root.querySelector("#openChatBtn").addEventListener("click", () => openEventChat(leadId, lead.name));
   // --- On-site contacts: call / WhatsApp / send rider ---
   const waNumber = (raw) => {
-    const d = (raw || "").replace(/\D/g, "");
-    return d.length === 10 ? `91${d}` : d; // bare 10-digit number → assume India
+    return phoneDigits(raw);
   };
   const eventWhere = () => lead.venue || lead.city || "";
   const rowInfo = (btn) => {
@@ -8468,7 +8465,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     btn.addEventListener("click", () => {
       const m = TEAM.find((x) => x.id === btn.dataset.teamId);
       if (!m) return;
-      const waDigits = (m.phone || "").replace(/\D/g, "");
+      const waDigits = phoneDigits(m.phone || "");
       if (!waDigits) return;
       let waMsg = tplText("manager_confirmation", { managerName: m.name, clientName: lead.name, experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: lead.venue ? ` at ${lead.venue}` : lead.city ? ` in ${lead.city}` : "", eventTimeClause: lead.event_time ? ` Event time: ${lead.event_time}.` : "", soundcheckClause: lead.soundcheck_time ? ` Sound check: ${lead.soundcheck_time}.` : "", pcsClause: lead.pcs ? ` Band size for this event: ${lead.pcs} pcs.` : "" }) + drumLineFor(m, lead);
       const includeContact = root.querySelector(`.include-client-contact-checkbox[data-team-id="${m.id}"]`)?.checked;
@@ -8808,7 +8805,7 @@ async function openCompleteDetailsModal() {
   const label = Object.fromEntries(data.fields.map((x) => [x.k, x.label]));
   let show = "missing", kindF = "";
   const typeOf = (p) => (p.kind === "social" ? "💼 Employee" : p.kind === "support" ? "🛠 Support" : "🎵 Artist");
-  const waNum = (p) => { const dgt = String(p.phone || "").replace(/\D/g, ""); return dgt.length === 10 ? "91" + dgt : dgt; };
+  const waNum = (p) => phoneDigits(p.phone);
   function draw() {
     const list = data.people.filter((p) => (show === "missing" ? p.missing.length : true) && (!kindF || (kindF === "artist" ? !["social", "support"].includes(p.kind) : p.kind === kindF)));
     const incomplete = data.people.filter((p) => p.missing.length).length;
@@ -9127,8 +9124,8 @@ async function openClientPageModal(leadId) {
     root.querySelector("#cpOff")?.addEventListener("click", () => { if (confirm("Turn the client's page off? The link stops working (you can make a new one later).")) act(() => api(`/api/leads/${leadId}/client-page/revoke`, { method: "POST" })); });
     root.querySelector("#cpCopy")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText(url()); root.querySelector("#cpCopy").textContent = "Copied ✓"; } catch { root.querySelector("#cpUrl").select(); } });
     root.querySelector("#cpWa")?.addEventListener("click", () => {
-      const d = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
-      goWhatsApp(`https://wa.me/${d.length === 10 ? "91" + d : d}?text=${encodeURIComponent(waText())}`);
+      const d = phoneDigits(lead.whatsapp_number || lead.phone || "");
+      goWhatsApp(`https://wa.me/${d}?text=${encodeURIComponent(waText())}`);
     });
     root.querySelector("#cpSend").addEventListener("click", () => {
       const body = draft.trim(); if (!body) return;
@@ -9245,7 +9242,7 @@ async function openTravelShareModal(leadId) {
       "Together, Out Loud",
     ].join("\n");
   };
-  const normPhone = (raw) => { const d = (raw || "").replace(/\D/g, ""); return d.length === 10 ? `91${d}` : d; };
+  const normPhone = (raw) => phoneDigits(raw);
 
   function render() {
     const people = data.team;
@@ -10296,7 +10293,7 @@ async function openTravelPlanModal(leadId) {
     const markSent = async (r) => { try { await api(`/api/leads/${leadId}/travel-send/${r.teamId}/mark`, { method: "POST" }); sendRows = await api(`/api/leads/${leadId}/travel-send`); renderModal(); } catch { /* the message was still opened */ } };
     root.querySelectorAll("[data-send-wa]").forEach((b) => b.addEventListener("click", async () => {
       const r = (sendRows || []).find((x) => x.teamId === b.dataset.sendWa); if (!r) return;
-      const digits = String(r.phone || "").replace(/\D/g, ""); const num = digits.length === 10 ? "91" + digits : digits;
+      const num = phoneDigits(r.phone);
       await markSent(r);
       goWhatsApp(`https://wa.me/${num}?text=${encodeURIComponent(planText(r))}`);
     }));
@@ -12013,7 +12010,7 @@ async function openWrapUpModal(leadId) {
     try {
       const link = await feedbackLinkFor({ id: w.leadId });
       const text = tplText("feedback_nudge", { firstName: w.firstName || "there", occasion: w.occasion, link });
-      goWhatsApp(`https://wa.me/${w.phone.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
+      goWhatsApp(`https://wa.me/${phoneDigits(w.phone)}?text=${encodeURIComponent(text)}`);
     } catch (err) { alert(err.message); }
     e.currentTarget.disabled = false;
   });
@@ -12210,8 +12207,8 @@ async function ledgerPdf(name, d, opts = {}) {
   return doc;
 }
 async function openArtistLedger(teamId, opts = {}) {
-  const m = TEAM.find((x) => x.id === teamId), d = String((m && (m.phone || m.whatsapp)) || "").replace(/\D/g, "");
-  const sendTo = m ? { first: String(m.name).split(" ")[0], digits: d.length === 10 ? "91" + d : d } : null;
+  const m = TEAM.find((x) => x.id === teamId), d = phoneDigits(m && (m.phone || m.whatsapp));
+  const sendTo = m ? { first: String(m.name).split(" ")[0], digits: d } : null;
   try { openLedgerModal(await api(`/api/team-pay/ledger/${encodeURIComponent(teamId)}`), { sendTo, ...opts }); } catch (err) { alert(err.message); }
 }
 // ---------- Team Manager → Chat ----------
@@ -12323,14 +12320,14 @@ async function drawTeamChat(box, { chats, onUnread } = {}) {
       return;
     }
     const lead = t.type === "event" ? LEADS.find((l) => l.id === t.key) : null;
-    const phone = String(t.phone || "").replace(/\D/g, "");
+    const phone = phoneDigits(t.phone || "");
     mainEl.innerHTML = `
       <header class="tc-head">
         <button type="button" class="tc-back" id="tcBack" aria-label="Back to chats">‹</button>
         ${tcAvatar(t.title, t.type === "event")}
         <span class="tc-head-main"><b>${escH(t.title)}</b><span class="muted small">${t.type === "event" ? `Event group chat · ${escH(t.sub || "")}` : escH(t.sub || "Direct message")}</span></span>
         <span class="tc-head-acts">
-          ${phone ? `<a class="tc-act" href="https://wa.me/${phone.length === 10 ? "91" + phone : phone}" target="_blank" rel="noopener" title="WhatsApp">🟢 <span>WhatsApp</span></a>` : ""}
+          ${phone ? `<a class="tc-act" href="https://wa.me/${phone}" target="_blank" rel="noopener" title="WhatsApp">🟢 <span>WhatsApp</span></a>` : ""}
           ${t.type === "dm" ? `<button type="button" class="tc-act" id="tcLedger" title="Ledger">📒 <span>Ledger</span></button>` : ""}
           ${lead ? `<button type="button" class="tc-act" id="tcOpenEvent" title="Open event">📂 <span>Event</span></button>` : ""}
         </span>
@@ -12462,7 +12459,7 @@ function teamPayEntryHtml(e, { name = false } = {}) {
     <div class="muted small">${lines}${e.note ? `${lines ? " · " : ""}📝 ${escH(e.note)}` : ""}</div>
     <div class="tp-entry-btns">
       ${can ? `<button class="btn-ghost" data-pe="edit">Edit</button>` : ""}
-      ${p && (e.a.phone || "").replace(/\D/g, "") ? `<button class="btn-ghost" data-pe="wa">💬 Send summary</button>` : ""}
+      ${p && phoneDigits(e.a.phone || "") ? `<button class="btn-ghost" data-pe="wa">💬 Send summary</button>` : ""}
       ${can ? `<button class="btn-ghost" data-pe="undo" style="color:var(--danger);">${p ? "Undo" : "Mark unpaid"}</button>` : ""}
     </div>
     <div data-pe-box></div>
@@ -12472,7 +12469,7 @@ function teamPaySummary(a, lines, p, stillOwed) {
   const first = a.name.split(" ")[0], list = lines.map(({ i, amount }) => `• ${teamPayItemLabel(i).title}: ${inr(amount)}${amount < i.amount ? ` (part of ${inr(i.amount)})` : ""}`);
   const text = tplText("artist_paid", { firstName: first, amount: inr(p.amount), mode: p.mode, date: fmtDate(p.paidOn), refClause: p.reference ? ` (ref ${p.reference})` : "",
     details: `${list.length ? `\n\nThis covers:\n${list.join("\n")}` : ""}${p.extra > 0 ? `\n\nAdvance, adjusted against your next dues: ${inr(p.extra)}` : ""}${stillOwed > 0 ? `\n\nBalance still to come for this: ${inr(stillOwed)}` : ""}` });
-  goWhatsApp(`https://wa.me/${(a.phone || "").replace(/\D/g, "")}?text=${encodeURIComponent(text)}`);
+  goWhatsApp(`https://wa.me/${phoneDigits(a.phone || "")}?text=${encodeURIComponent(text)}`);
 }
 function wireTeamPayEntries(box, entries, data, after) {
   box.querySelectorAll(".tp-entry").forEach((row) => {
@@ -12688,12 +12685,12 @@ function openAdvanceModal(data, artistId) {
     btn.disabled = true; btn.textContent = "Saving…";
     try {
       const r = await api("/api/team-pay/payouts", { method: "POST", body: JSON.stringify({ teamId, expenseIds: [], amount, allowExtra: true, paidOn: day, mode, reference: $("#avRef").value, note: $("#avNoteIn").value }) });
-      const digits = ((TEAM.find((m) => m.id === teamId) || {}).phone || "").replace(/\D/g, ""), first = name.split(" ")[0];
+      const digits = phoneDigits((TEAM.find((m) => m.id === teamId) || {}).phone), first = name.split(" ")[0];
       root.querySelector(".modal-body").innerHTML = `<div class="tp-done"><div class="today-clear-icon" aria-hidden="true">✅</div><b>Paid ${inr(amount)} to ${escH(name)}</b>
         <p class="small" style="margin:4px 0;">${r.advance > 0 ? `<b>${inr(r.advance)}</b> is held as an advance and comes off their next dues.` : "It all went against what was already due."}${amount - r.advance > 0 && r.advance > 0 ? ` ${inr(amount - r.advance)} cleared what was due.` : ""}</p>
         <p class="muted small">${escH(mode)} · ${fmtDate(day)}. ${escH(first)} can see it in their app.</p>
         ${digits ? `<button class="btn-primary" id="avWa">💬 Send ${escH(first)} a message</button>` : ""}<button class="btn-ghost" id="avDone" style="margin-top:8px;">Done</button></div>`;
-      root.querySelector("#avWa")?.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(tplText("artist_advance", { firstName: first, amount: inr(amount), mode, date: fmtDate(day) }))}`));
+      root.querySelector("#avWa")?.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(tplText("artist_advance", { firstName: first, amount: inr(amount), mode, date: fmtDate(day) }))}`));
       root.querySelector("#avDone").addEventListener("click", close);
     } catch (err) { btn.disabled = false; draw(); alert(err.message); }
   });
@@ -13049,7 +13046,7 @@ function openArtistPayModal(artist, data, opts = {}) {
   const selected = new Set(opts.onlyLeadId ? artist.items.filter((i) => !i.paid && i.leadId === opts.onlyLeadId).map((i) => i.id) : dueItems.map((i) => i.id));
   const byId = Object.fromEntries(artist.items.map((i) => [i.id, i]));
   const firstName = artist.name.split(" ")[0];
-  const digits = (artist.phone || "").replace(/\D/g, "");
+  const digits = phoneDigits(artist.phone || "");
   const leftOf = (i) => (i.left ?? i.amount);
   const itemRow = (i) => {
     const { title, sub } = teamPayItemLabel(i);
@@ -13794,7 +13791,7 @@ async function renderB2bContacts(main) {
     }
     listEl.innerHTML = "";
     contacts.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((c) => {
-      const digitsOnly = (c.phone || "").replace(/\D/g, "");
+      const digitsOnly = phoneDigits(c.phone || "");
       const conversionPct = c.lead_count > 0 ? Math.round((c.confirmed_count / c.lead_count) * 100) : null;
       const daysSinceEnquiry = c.last_enquiry_at ? Math.floor((Date.now() - new Date(c.last_enquiry_at).getTime()) / msPerDay) : null;
       const isQuiet = c.lead_count > 0 && daysSinceEnquiry !== null && daysSinceEnquiry >= 90;
@@ -13836,7 +13833,7 @@ async function renderB2bContacts(main) {
     listEl.querySelectorAll(".send-rate-card-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const c = contacts.find((x) => x.id === btn.dataset.contactId);
-        const digitsOnly = (c.phone || "").replace(/\D/g, "");
+        const digitsOnly = phoneDigits(c.phone || "");
         btn.disabled = true;
         const original = btn.textContent;
         btn.textContent = "Preparing…";
@@ -14265,7 +14262,7 @@ async function renderDocuments(main) {
 
   function renderRow(d, lead, showPicker) {
     const fullUrl = window.location.origin + d.url;
-    const waPhone = lead ? (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "") : "";
+    const waPhone = lead ? phoneDigits(lead.whatsapp_number || lead.phone || "") : "";
     const waText = encodeURIComponent(fillTemplate(MESSAGE_TEMPLATES.document_share || TEMPLATE_META.document_share.default, { label: d.notes || "document", link: fullUrl }));
     const clientsWithPhone = eventLeads.filter((l) => l.phone);
     return `
@@ -14333,7 +14330,7 @@ async function renderDocuments(main) {
       const lead = eventLeads.find((l) => l.id === sel.value);
       if (!doc || !lead || !(lead.whatsapp_number || lead.phone)) return;
       const fullUrl = window.location.origin + doc.url;
-      const waPhone = (lead.whatsapp_number || lead.phone).replace(/\D/g, "");
+      const waPhone = phoneDigits(lead.whatsapp_number || lead.phone);
       const waText = encodeURIComponent(fillTemplate(MESSAGE_TEMPLATES.document_share || TEMPLATE_META.document_share.default, { label: doc.notes || "document", link: fullUrl }));
       goWhatsApp(`https://wa.me/${waPhone}?text=${waText}`);
       sel.value = "";
@@ -14349,7 +14346,7 @@ async function renderDocuments(main) {
   main.querySelector("#rcSendBtn")?.addEventListener("click", async () => {
     const name = main.querySelector("#rcName").value.trim();
     const phone = main.querySelector("#rcPhone").value.trim();
-    const digitsOnly = phone.replace(/\D/g, "");
+    const digitsOnly = phoneDigits(phone);
     const status = main.querySelector("#rcStatus");
     if (!name) return alert("Enter a name first.");
     if (!digitsOnly) return alert("Enter a WhatsApp number first.");
@@ -14571,7 +14568,7 @@ function openBankDetailsModal(lead) {
   const m = "final_amount" in lead ? eventMoney(lead) : null;
   const dueLine = m && m.balance > 0 ? `\n\nBalance due: ${inr(m.balance)}${lead.balance_due_date ? ` (by ${fmtDate(lead.balance_due_date)})` : ""}.` : "";
   const message = tplText("bank_details_message", { firstName: first, date: fmtDate(lead.date), bankDetails: bank, dueLine });
-  const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:520px; max-width:96vw;">
@@ -14621,7 +14618,7 @@ async function openTentativeConfirmInfoModal(lead) {
     const at = bank ? message.indexOf(bank) : -1;
     message = at > 0 ? message.slice(0, at) + `${tentativeTermsBlock(lead)}\n\n` + message.slice(at) : `${message}\n\n${tentativeTermsBlock(lead)}`;
   }
-  const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
   const waLink = digitsOnly ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}` : null;
   const mailLink = lead.email ? `mailto:${lead.email}?subject=${encodeURIComponent("Next steps to confirm your event — Together, Out Loud")}&body=${encodeURIComponent(message)}` : null;
   const hasBankQr = MESSAGE_TEMPLATES.bank_qr_document_id && MESSAGE_TEMPLATES.bank_qr_document_id !== "none";
@@ -14794,7 +14791,7 @@ async function openPrepModal(lead) {
     $("#ppNote").textContent = "Saving…";
     saving = setTimeout(() => saveTech().then(() => { if ($("#ppNote")) $("#ppNote").textContent = "Saved ✓"; }, () => { if ($("#ppNote")) $("#ppNote").textContent = "Couldn't save the tech manager. It is still in this message."; }), 700);
   }));
-  const digits = (main.whatsapp_number || main.phone || "").replace(/\D/g, "");
+  const digits = phoneDigits(main.whatsapp_number || main.phone || "");
   $("#ppCopy").disabled = false;
   $("#ppCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(ta.value); $("#ppCopy").textContent = "Copied ✓"; } catch { ta.select(); } });
   const btn = $("#ppSend");
@@ -14804,7 +14801,7 @@ async function openPrepModal(lead) {
     if (saving) await saveTech().catch(() => {});
     try { const r = await api(`/api/leads/${main.id}/prep-sent`, { method: "POST", body: "{}" }); const l = LEADS.find((x) => x.id === main.id); if (l) l.prep_sent = r.prep_sent; } catch (err) { /* the message still goes */ }
     btn.disabled = false;
-    goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(ta.value)}`);
+    goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(ta.value)}`);
   });
 }
 async function openRequirementsModal(lead) {
@@ -14821,10 +14818,10 @@ async function openRequirementsModal(lead) {
   const ta = root.querySelector("#rqText");
   if (!ta) return;
   ta.value = requirementsText(lead, food, page && page.token ? `${window.location.origin}/event/${page.token}` : "", travel);
-  const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
   const btn = root.querySelector("#rqSend");
   btn.disabled = !digits;
-  btn.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits.length === 10 ? "91" + digits : digits}?text=${encodeURIComponent(ta.value)}`));
+  btn.addEventListener("click", () => goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(ta.value)}`));
 }
 
 // ---------- Booking-confirmation PDF (the link in the short confirmation message) ----------
@@ -15181,7 +15178,7 @@ async function openConfirmationMessageModal(lead) {
   return message;
   };
   const firstDraft = buildMessage(PDF_PENDING);
-  const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
   const waLink = !!digitsOnly, mailLink = !!lead.email;
   const hasBankQr = MESSAGE_TEMPLATES.bank_qr_document_id && MESSAGE_TEMPLATES.bank_qr_document_id !== "none";
 
@@ -15595,7 +15592,7 @@ async function openTechRiderModal(lead) {
   q("#trCopy").addEventListener("click", async () => { if (await save()) { try { await navigator.clipboard.writeText(link()); } catch {} q("#trCopy").textContent = "Copied ✓"; setTimeout(() => (q("#trCopy").textContent = "🔗 Copy link"), 1500); } });
   q("#trSend").addEventListener("click", async () => {
     if (!(await save())) return;
-    const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+    const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
     const tpl = MESSAGE_TEMPLATES.tech_rider_message || TEMPLATE_META.tech_rider_message.default;
     const msg = fillTemplate(tpl, { firstName: leadFirstName(lead) || "there", experience: packageName(lead.event_type), date: fmtDate(lead.date), link: link() });
     goWhatsApp(digits ? `https://wa.me/${digits}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`);
@@ -15631,7 +15628,7 @@ function buildCancellationMessage(lead) {
 async function openCancellationMessageModal(lead, onDone) {
   const root = document.getElementById("modalRoot");
   const message = buildCancellationMessage(lead);
-  const digits = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
   const unsettled = hasAccountsAccess() && (lead.received || 0) - (lead.refund_paid || 0) > 0 && !lead.cancel_settled_at;
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
@@ -15663,7 +15660,7 @@ async function openCancellationMessageModal(lead, onDone) {
 async function openThankYouMessageModal(lead) {
   const root = document.getElementById("modalRoot");
   const { message, hasFeedbackLink } = await buildThankYouMessage(lead);
-  const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
   const waLink = digitsOnly ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}` : null;
   const mailLink = lead.email ? `mailto:${lead.email}?subject=${encodeURIComponent("Thank you — Together, Out Loud")}&body=${encodeURIComponent(message)}` : null;
 
@@ -15794,7 +15791,7 @@ function openBulkThankYouModal(leadIds, main) {
       renderStep();
     });
     root.querySelector("#bulkThanksOpenBtn").addEventListener("click", async () => {
-      const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+      const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
       await markThankedBeforeLeaving(lead);
       goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}`);
       sentCount++;
@@ -17863,7 +17860,7 @@ async function renderSettings(main) {
       [tn, tp].forEach((i) => i.addEventListener("input", () => { tst.textContent = "Not saved yet"; }));
       ts.addEventListener("click", async () => {
         const digits = tp.value.replace(/\D/g, "");
-        if (tp.value.trim() && (digits.length < 10 || digits.length > 13)) { tst.textContent = "Please check the number: it should have at least 10 digits."; tp.focus(); return; }
+        if (tp.value.trim() && (digits.length < 10 || digits.length > 15)) { tst.textContent = "Please check the number: it should have at least 10 digits."; tp.focus(); return; }
         ts.disabled = true; tst.textContent = "Saving…";
         try {
           const t = await api("/api/tech-manager", { method: "PUT", body: JSON.stringify({ name: tn.value, phone: tp.value }) });
@@ -19377,7 +19374,7 @@ function openPerformerEvent(leadId) {
             ${e.date <= todayYmd() || e.content.steps.some((s) => s.done) ? `<div class="section-label">✅ Content checklist</div><div class="card perf-detail">${cnChecklistHtml(e.content, perfEsc, (s) => `data-cn-step="${s.key}" data-done="${s.done ? 0 : 1}"`, fmtDate)}</div>` : ""}` : ""}
 
           ${e.contacts.length ? `<div class="section-label">On-site contacts</div><div class="card perf-detail">${e.contacts.map((c) => {
-            const dg = String(c.phone || "").replace(/\D/g, ""), wa = dg.length === 10 ? "91" + dg : dg;
+            const wa = phoneDigits(c.phone);
             return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;"><span><b>${perfEsc(c.name || c.role)}</b>${c.name ? ` <span class="muted small">${perfEsc(c.role)}</span>` : ""}${c.address ? `<br><span class="muted small">${perfEsc(c.address)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">Maps</a></span>` : ""}</span>${dg ? `<span style="display:flex; gap:6px;"><a class="btn-ghost" href="tel:${perfEsc(c.phone)}" style="font-size:12px; padding:3px 9px;">📞 Call</a><a class="btn-ghost" href="https://wa.me/${wa}" target="_blank" rel="noopener" style="font-size:12px; padding:3px 9px;">💬</a></span>` : ""}</div>`;
           }).join("")}</div>` : ""}
 

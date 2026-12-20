@@ -5,7 +5,7 @@
 // changes shape), one for API GET responses (changes constantly).
 const SHELL_CACHE = "tol-shell-v3";
 const API_CACHE = "tol-api-v1";
-const SHELL_URLS = ["/login", "/app.js", "/styles.css", "/manifest.json", "/logo.png", "/logo-icon.png"];
+const SHELL_URLS = ["/login", "/phone.js", "/app.js", "/styles.css", "/manifest.json", "/logo.png", "/logo-icon.png"];
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

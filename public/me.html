@@ -118,6 +118,7 @@
     <div class="subhead">My events</div>
     <div id="app"><div class="loading">Loading…</div></div>
   </div>
+  <script src="/phone.js"></script>
   <script src="/save-feedback.js"></script>
   <script src="/social-hub.js"></script>
   <script>
@@ -264,7 +265,7 @@
       try { cnPage = await cnSend(id, "GET"); cnPage.extra = cnPage.content.shots.filter((x) => !cnPage.shotOptions.includes(x)); cnMsg = ""; render(); window.scrollTo(0, 0); }
       catch (err) { alert(err.message); }
     }
-    const waNum = (p) => { const dg = String(p || "").replace(/\D/g, ""); return dg.length === 10 ? "91" + dg : dg; };
+    const waNum = (p) => phoneDigits(p);
     function cnPageHtml() {
       const d = cnPage, c = d.content, shots = new Set(c.shots);
       const askHref = (p) => `https://wa.me/${waNum(p.phone)}?text=${encodeURIComponent(String(d.driveAsk || "").replace(/\{(\w+)\}/g, (_, k) => ({ name: String(p.name || "").split(" ")[0] || "there", sender: String(data.name || "").split(" ")[0], place: d.place, date: fmtDate(d.date) })[k] ?? ""))}`;

@@ -376,7 +376,7 @@ async function logActivity(req, message, leadId) {
 async function upsertB2bContact({ name, phone, company, city, instagram }) {
   if (!phone) return;
   try {
-    const { rows } = await pool.query("SELECT id FROM b2b_contacts WHERE phone = $1 LIMIT 1", [phone]);
+    const { rows } = await pool.query("SELECT id FROM b2b_contacts WHERE phone = $1 OR ($2 <> '' AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $2) ORDER BY (phone = $1) DESC LIMIT 1", [phone, phoneKey(phone)]);
     if (rows[0]) {
       await pool.query(
         `UPDATE b2b_contacts SET name = $1, company = COALESCE($2, company), city = COALESCE($3, city), instagram = COALESCE($4, instagram) WHERE id = $5`,
@@ -451,7 +451,7 @@ app.use("/api", (req, res, next) => {
 // app.js and index.html change on every deploy but have no cache-busting
 // filename (no hash in the URL), so browsers were caching stale copies for
 // days — this forces a fresh fetch every time, ending that recurring issue.
-app.use(["/app.js", "/save-feedback.js", "/agreement.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
+app.use(["/app.js", "/phone.js", "/save-feedback.js", "/agreement.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
   // "no-cache" = always ask the server, but reply 304 (no body) when unchanged — still never stale, far less to download.
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   next();
@@ -1089,6 +1089,11 @@ app.patch("/api/team/:id", requireAuth, requireCapability("manage_team"), async 
 
 // Remove a team member entirely — also removes any login tied to them.
 function normPersonName(n) { return String(n || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+// Digits for a wa.me link (same rule as public/phone.js): a + number has its code; a bare 10-digit one is Indian.
+function waDigits(raw) {
+  const t = String(raw || "").trim().replace(/^00(?=\d)/, "+"), d = t.replace(/\D/g, "");
+  return t[0] === "+" ? d : d.length === 10 ? "91" + d : d.length === 11 && d[0] === "0" ? "91" + d.slice(1) : d;
+}
 function phoneKey(ph) { const d = String(ph || "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; }
 
 // Possible duplicate people (same name or same phone) — admin only.
@@ -1474,7 +1479,7 @@ app.get("/api/b2b-contacts/:id/history", requireAuth, requireSection("b2b"), asy
   const contact = (await pool.query("SELECT * FROM b2b_contacts WHERE id = $1", [req.params.id])).rows[0];
   if (!contact) return res.status(404).json({ error: "Contact not found" });
   if (!contact.phone) return res.json({ leads: [], quotes: [] });
-  const leads = (await pool.query("SELECT * FROM leads WHERE phone = $1 ORDER BY date DESC", [contact.phone])).rows;
+  const leads = (await pool.query("SELECT * FROM leads WHERE phone = $1 OR ($2 <> '' AND right(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = $2) ORDER BY date DESC", [contact.phone, phoneKey(contact.phone)])).rows;
   const leadIds = leads.map((l) => l.id);
   const quotes = leadIds.length
     ? (await pool.query("SELECT * FROM quotes WHERE lead_id = ANY($1::text[]) ORDER BY created_at DESC", [leadIds])).rows
@@ -2859,7 +2864,7 @@ app.put("/api/site-content/:key", requireAuth, requireAdmin, async (req, res) =>
   let { value } = req.body;
   if (key === "contact") {
     // Keep digits only (a leading + is dropped); a bare 10-digit Indian number gets the 91 prefix.
-    const clean = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length === 10 ? "91" + d : d; };
+    const clean = (v) => waDigits(v);
     const phone = clean(value && value.phone), whatsapp = clean(value && value.whatsapp);
     for (const [label, n] of [["Phone", phone], ["WhatsApp", whatsapp]]) {
       if (n && (n.length < 10 || n.length > 15)) return res.status(400).json({ error: `${label} number doesn't look right — enter 10 digits, or the full number with country code.` });
@@ -3275,7 +3280,7 @@ app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quota
   `, [uuid(), lead.id, finalSubject, body, numericAmount, quoteEventType, new Date().toISOString()]);
 
   // WhatsApp click-to-chat needs just digits (country code + number, no + or spaces).
-  const digitsOnly = (lead.whatsapp_number || lead.phone || "").replace(/\D/g, "");
+  const digitsOnly = waDigits(lead.whatsapp_number || lead.phone);
   const whatsapp = digitsOnly
     ? { link: `https://wa.me/${digitsOnly}?text=${encodeURIComponent(body)}` }
     : { link: null, reason: "No phone number on file for this lead" };
@@ -8256,6 +8261,7 @@ app.get("/event/:token", async (req, res) => {
     <section class="tp" data-tab="messages">
     ${clientHubHtml(req.params.token, parts ? parts.hubLegs : [], { base: "/event/" + encodeURIComponent(req.params.token), title: "Chat &amp; documents", intro: "Write to us here — we reply on this page. You can also upload anything useful: tickets, itinerary, venue layout, song list.", labelHint: "What is this? e.g. Venue layout, song list" })}
 </section>
+<script src="/phone.js"></script>
 <script>
 (function(){
   // Tabs: one panel at a time; the tab is kept in the address (#money…) so a reload or a shared link opens it.
@@ -10017,7 +10023,7 @@ ${slot(1, true, "ID card")}${slot(2, false, "Second ID (optional)")}${slot(3, fa
 <label style="display:flex;gap:10px;align-items:flex-start;margin-top:18px"><input type="checkbox" name="consent" required style="width:auto;margin-top:3px"> <span>I agree to share these details and documents with Together, Out Loud for event bookings and travel.</span></label>
 <div id="err"></div><button id="go" type="submit">Submit registration</button></form>
 <div id="done" style="display:none"><h1>Thank you!</h1><p>Your details have been received. The Together, Out Loud team will review them and get in touch.</p></div>
-</div><script>
+</div><script src="/phone.js"></script><script>
 const f=document.getElementById('f');const TXT=${JSON.stringify(TXT)};const team=()=>(f.querySelector('input[name=team]:checked')||{}).value||'artist';
 f.querySelectorAll('input[name=team]').forEach((r)=>r.addEventListener('change',()=>{const t=team();f.querySelectorAll('.tc').forEach((l)=>l.classList.toggle('on',l.querySelector('input').checked));f.querySelectorAll('.ig').forEach((g)=>{const on=g.dataset.team===t;g.style.display=on?'grid':'none';if(!on)g.querySelectorAll('input').forEach((c)=>{c.checked=false})});document.getElementById('pickLbl').innerHTML=TXT[t].pick;document.getElementById('feeTwo').style.display=t==='social'?'none':'block';document.getElementById('feeOne').style.display=t==='social'?'block':'none';f.otherInst.placeholder=TXT[t].other;document.getElementById('instQ').placeholder=TXT[t].search;document.getElementById('pfBox').style.display=t==='artist'?'none':'block';if(window.updSel)updSel()}));
 const iq=document.getElementById('instQ');iq.addEventListener('input',()=>{const q=iq.value.trim().toLowerCase();let n=0;document.querySelectorAll('.ig[data-team="'+team()+'"] [data-q]').forEach((l)=>{const on=!q||l.dataset.q.includes(q);l.style.display=on?'flex':'none';if(on)n++});document.getElementById('instNone').style.display=n?'none':'block'});iq.addEventListener('keydown',(e)=>{if(e.key==='Enter')e.preventDefault()});const instSel=document.getElementById('instSel');window.updSel=()=>{const v=[...f.querySelectorAll('input[name=inst]:checked')].map(x=>x.value);instSel.textContent=v.length?v.join(', '):'Choose from the list';instSel.style.color=v.length?'#2B2420':'#7A6A5A'};f.addEventListener('change',(e)=>{if(e.target.name==='inst'){const v=[...f.querySelectorAll('input[name=inst]:checked')].map(x=>x.value);instSel.textContent=v.length?v.join(', '):'Choose from the list';instSel.style.color=v.length?'#2B2420':'#7A6A5A'}});f.addEventListener('submit',async(e)=>{e.preventDefault();const b=document.getElementById('go'),er=document.getElementById('err');er.textContent='';
@@ -10115,7 +10121,7 @@ ${f("bank", `<h3>Bank details (for your payments)</h3><p class="m" style="margin
 <label style="display:flex;gap:10px;align-items:flex-start;margin-top:18px"><input type="checkbox" name="consent" style="width:auto;margin-top:3px"> <span>I agree to share these details with Together, Out Loud for event bookings, travel and payments.</span></label>
 <div id="err"></div><button id="go" type="submit">Save my details</button></form>
 <div id="done" style="display:none"><h1>Thank you, ${first}!</h1><p>Your details are saved. You can update them any time in your app under 👤 My Profile.</p></div>
-</div><script>
+</div><script src="/phone.js"></script><script>
 const f=document.getElementById('f');
 f.addEventListener('submit',async(e)=>{e.preventDefault();const er=document.getElementById('err'),b=document.getElementById('go');er.textContent='';
 for(const el of f.querySelectorAll('[required]')){if(!String(el.type==='file'?(el.files.length?'x':''):el.value).trim()){const lb=(el.previousElementSibling&&el.previousElementSibling.tagName==='LABEL')?el.previousElementSibling:el.parentElement.querySelector('label');er.textContent='Please fill in: '+(lb?lb.textContent:el.name).replace(' *','');el.focus();return}}
