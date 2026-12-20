@@ -31,4 +31,8 @@ module.exports = [
     body: "Everyone on the event is now in one Lineup list, with how many have accepted. Below it, “Add people” has a drop-down each for Artists, Support team and Employees; filter artists by instrument or search. Someone who declined no longer takes up a place in the band." },
   { n: 13, date: "2026-12-20", for: ["admin", "manager"], title: "🌍 Country codes on phone numbers",
     body: "Every phone box now has a country picker in front, set to India +91. Pick another country or type + and the code, and WhatsApp opens the right number. Numbers already saved are unchanged." },
+  { n: 14, date: "2026-12-20", for: ["admin"], title: "🧭 Quicker buttons in travel",
+    body: "The travel plan window now has “Send IDs & travel details to client”. Travel Desk and the travel plan window also have “Open event”, which takes you straight to the event window." },
+  { n: 15, date: "2026-12-20", for: ["manager"], title: "🧭 Open the event from travel",
+    body: "Travel Desk and the travel plan window now have “Open event”, which takes you straight to the event window." },
 ];

@@ -10105,6 +10105,8 @@ async function openTravelPlanModal(leadId) {
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:${legs.length > 0 ? "6px" : "0"};">
                 <button class="btn-ghost" id="addLegBtn">+ Add travel</button>
                 ${legs.some((l) => !l.linked_from_other) ? `<button class="btn-primary" id="sendPlanBtn">📲 Send plan to artists</button>` : ""}
+                ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" id="planToClientBtn">🪪 Send IDs & travel details to client</button>` : ""}
+                ${canAssignTeam() ? `<button class="btn-ghost" id="planOpenEventBtn">📋 Open event</button>` : ""}
               </div>
             ` : "")}
             ${sendRows ? `<div class="card" id="sendPlanPanel" style="margin-top:12px; background:#F4F8F6; border-color:#1C7A80;">
@@ -10282,6 +10284,8 @@ async function openTravelPlanModal(leadId) {
       try { await api(`/api/travel-penalties/${b.dataset.pen}`, { method: "PATCH", body: JSON.stringify({ action: act }) }); await loadCheckins(); renderModal(); }
       catch (err) { alert(err.message); b.disabled = false; }
     }));
+    root.querySelector("#planToClientBtn")?.addEventListener("click", () => openTravelShareModal(leadId));
+    root.querySelector("#planOpenEventBtn")?.addEventListener("click", () => openEvent(leadId, "details"));
     const sendBtn = root.querySelector("#sendPlanBtn");
     if (sendBtn) sendBtn.addEventListener("click", async () => {
       sendBtn.disabled = true;
@@ -10647,6 +10651,7 @@ async function renderTravelDesk(main) {
           <div class="muted small">${e.combo ? `🔗 ${e.dates.map((d) => fmtDate(d)).join(" + ")}` : fmtDate(e.date)}${e.city ? " · " + escH(e.city) : ""} · ${e.daysLeft <= 0 ? "today" : e.daysLeft + " day" + (e.daysLeft > 1 ? "s" : "") + " left"}${e.urgent ? ` <b style="color:#C0462B;">· act now</b>` : ""}</div></div>
         <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
           ${e.noTravel ? `<button class="btn-ghost" data-desk-notravel="${e.leadId}" data-val="0" style="font-size:12px; padding:5px 10px;">Undo</button>` : (!e.legs ? `<button class="btn-ghost" data-desk-notravel="${e.leadId}" data-val="1" style="font-size:12px; padding:5px 10px;">No travel needed</button>` : "")}
+          <button class="btn-ghost" data-desk-event="${e.leadId}" style="font-size:12px; padding:5px 10px;">📋 Open event</button>
           <button class="btn-ghost" data-desk-team="${e.leadId}" style="font-size:12px; padding:5px 10px;">👥 Team</button>
           <button class="${e.done ? "btn-ghost" : "btn-primary"}" ${e.crew === 0 && !e.noTravel ? "data-desk-team" : "data-desk-open"}="${e.leadId}" style="font-size:13px; padding:6px 12px;">${escH(e.next)} →</button>
         </div>
@@ -10678,8 +10683,8 @@ async function renderTravelDesk(main) {
     try { await api(`/api/leads/${b.dataset.deskNotravel}/no-travel`, { method: "POST", body: JSON.stringify({ value: b.dataset.val === "1" }) }); await renderTravelDesk(main); } catch (err) { alert(err.message); b.disabled = false; }
   }));
   // Assign the team from here; when that window closes, the Desk refreshes with the new crew.
-  main.querySelectorAll("[data-desk-team]").forEach((b) => b.addEventListener("click", async () => {
-    await openAssignTeamModal(b.dataset.deskTeam);
+  main.querySelectorAll("[data-desk-team], [data-desk-event]").forEach((b) => b.addEventListener("click", async () => {
+    await openEvent(b.dataset.deskEvent || b.dataset.deskTeam, b.dataset.deskEvent ? "details" : "team");
     const mr = document.getElementById("modalRoot");
     const obs = new MutationObserver(() => { if (!mr.querySelector(".modal-overlay")) { obs.disconnect(); if (currentTab === "traveldesk") renderTravelDesk(main); } });
     obs.observe(mr, { childList: true, subtree: true });
