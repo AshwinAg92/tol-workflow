@@ -7143,7 +7143,12 @@ const isBookedEvent = (l) => l.stage === "Confirmed" || l.stage === "Completed";
 // How many people a booking needs. Band size not filled in yet: assume the usual 5-piece band,
 // so two people saying yes never reads as a full team. (Same rule as the server's "Team complete".)
 const DEFAULT_BAND_PCS = 5;
-const teamNeeded = (l) => Number(l && l.pcs) || (l && l.event_type === "pheras" ? 0 : DEFAULT_BAND_PCS);
+// Support crew and employees on the event (`crew`, else the lead's team_crew) come on top of the band.
+const teamNeeded = (l, crew) => {
+  const band = Number(l && l.pcs) || (l && l.event_type === "pheras" ? 0 : DEFAULT_BAND_PCS);
+  return band ? band + (crew ?? Number((l && l.team_crew) || 0)) : 0;
+};
+const isCrewNotBand = (teamId) => { const m = TEAM.find((t) => t.id === teamId); return !!m && (isSocial(m) || isSupportMember(m)); };
 
 // The one way into a booked event: everything about it in one window, in tabs. A lead that isn't
 // booked yet — or a login that can't plan teams — gets the lead's Details window instead.
@@ -7900,7 +7905,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
               const yes = assignments.filter((a) => a.status === "accepted").length;
               const waiting = assignments.filter((a) => a.status === "pending").length;
               const out = assignments.filter((a) => a.status === "declined" || a.status === "cancel_requested").length;
-              const need = teamNeeded(lead);
+              const need = teamNeeded(lead, crew.filter((a) => isCrewNotBand(a.team_id)).length);
               const teamTxt = !assignments.length ? notSet
                 : `<b>${yes}${need ? ` of ${need}` : ""} confirmed</b>${waiting ? ` · ${waiting} waiting` : ""}${out ? ` · <span style="color:#A6432B;">${out} declined</span>` : ""}${need && crew.length < need ? ` · <span style="color:#A6432B;">${need - crew.length} still to pick</span>` : ""}`;
               // Read-only here on purpose: band size is set when the event is confirmed and changed only via Edit event.
@@ -8500,15 +8505,16 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
 
   // Cap staffing at the committed band size (+1, for a manager/coordinator
   // who isn't playing) — cheaper to catch an over-staffed lineup here than
-  // to discover it on the event day.
+  // to discover it on the event day. Musicians only: support crew and employees can always be added.
   if (lead.pcs && Number(lead.pcs) > 0) {
     const maxArtists = Number(lead.pcs) + 1;
     root.querySelectorAll('input.assign-team-checkbox[data-team-id]').forEach((cb) => {
+      if (isCrewNotBand(cb.dataset.teamId)) return;
       cb.addEventListener("change", () => {
-        const totalSelected = root.querySelectorAll('input.assign-team-checkbox[data-team-id]:checked').length + tempArtists.length;
+        const totalSelected = [...root.querySelectorAll('input.assign-team-checkbox[data-team-id]:checked')].filter((x) => !isCrewNotBand(x.dataset.teamId)).length + tempArtists.length;
         if (cb.checked && totalSelected > maxArtists) {
           cb.checked = false;
-          alert(`This is a ${lead.pcs}-piece band — you've already got ${maxArtists} people lined up (band + 1 for a manager/coordinator). Uncheck someone else first, or update the band size via Edit if it's actually changed.`);
+          alert(`This is a ${lead.pcs}-piece band — you've already got ${maxArtists} musicians lined up (band + 1 for a manager/coordinator). Support crew don't count. Uncheck someone else first, or update the band size via Edit if it's actually changed.`);
         }
       });
     });

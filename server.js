@@ -1292,6 +1292,7 @@ app.get("/api/leads", requireAuth, async (req, res) => {
   // judge when a follow-up is actually due instead of guessing.
   const lastQuotedByLead = {};
   lastQuoted.forEach((q) => (lastQuotedByLead[q.lead_id] = { last_quoted_at: q.last_quoted_at, quote_count: Number(q.quote_count) }));
+  const crewByLead = await crewCountByLead();
   const teamByLead = {};
   teamCounts.forEach((t) => (teamByLead[t.lead_id] = { total: Number(t.total), accepted: Number(t.accepted), declined: Number(t.declined) }));
   const travelByLead = {};
@@ -1328,6 +1329,7 @@ app.get("/api/leads", requireAuth, async (req, res) => {
     team_total: teamByLead[l.id]?.total || 0,
     team_accepted: teamByLead[l.id]?.accepted || 0,
     team_declined: teamByLead[l.id]?.declined || 0,
+    team_crew: crewByLead[l.id] || 0,
     received: receivedByLead[l.id] || 0,
     reimbursement_due: dueReimbursementByLead[l.id] || 0,
     refund_due: refundDueByLead[l.id] || 0,
@@ -1359,7 +1361,7 @@ app.get("/api/leads", requireAuth, async (req, res) => {
     if (isScopedManager(req.user)) visible = visible.filter((l) => ["Confirmed", "Completed"].includes(l.stage));
   }
   const withCounts = userHasSection(req.user, "assign_team")
-    ? (l) => ({ ...restrictedLeadView(l), team_total: l.team_total, team_accepted: l.team_accepted, team_declined: l.team_declined, travel_total: l.travel_total, travel_booked: l.travel_booked, travel_done: l.travel_done })
+    ? (l) => ({ ...restrictedLeadView(l), team_total: l.team_total, team_accepted: l.team_accepted, team_declined: l.team_declined, team_crew: l.team_crew, travel_total: l.travel_total, travel_booked: l.travel_booked, travel_done: l.travel_done })
     : restrictedLeadView;
   res.json(visible.map(withCounts));
 });
@@ -3392,6 +3394,25 @@ app.post("/api/leads/:id/assignments", requireAuth, requireCapability("assign_te
 // accepted (nobody pending, declined or asking to cancel). If the line-up later stops being
 // complete (someone added/declines), the flag resets so the alert fires again when it is.
 const DEFAULT_BAND_PCS = 5;
+// Support crew and employees on each event (not declined). They come on top of the band size: an event needs
+// all its musicians plus whoever else was added. Same rule as isSupportMember / isSocial in the CRM.
+async function crewCountByLead(leadId) {
+  let roles = ["Sound Engineer", "LED Operator", "Photographer", "Videographer"];
+  try {
+    const saved = JSON.parse((await pool.query("SELECT template FROM message_templates WHERE key = 'support_roles'")).rows[0]?.template || "");
+    if (Array.isArray(saved)) roles = saved.filter((r) => r && r.name).map((r) => r.name);
+  } catch (e) { /* default roles */ }
+  const known = new Set(roles.map((r) => String(r).toLowerCase()));
+  const rows = (await pool.query(`SELECT a.lead_id, t.kind, t.instruments, t.role FROM event_assignments a JOIN team t ON t.id = a.team_id
+    WHERE a.status <> 'declined' AND ($1::text IS NULL OR a.lead_id = $1)`, [leadId || null])).rows;
+  const out = {};
+  for (const t of rows) {
+    const crew = t.kind === "support" || t.kind === "social"
+      || [t.instruments, t.role].filter(Boolean).join(",").split(/[,&/]+/).some((x) => known.has(x.trim().toLowerCase()));
+    if (crew) out[t.lead_id] = (out[t.lead_id] || 0) + 1;
+  }
+  return out;
+}
 async function checkTeamComplete(leadId) {
   try {
     const lead = (await pool.query("SELECT id, name, date, city, stage, pcs, event_type, team_complete_notified FROM leads WHERE id = $1", [leadId])).rows[0];
@@ -3403,7 +3424,8 @@ async function checkTeamComplete(leadId) {
     // Everyone assigned must have accepted AND the line-up must actually be full: a 4-piece booking
     // with only 3 chosen is not "complete" yet, however many of those 3 have said yes.
     // Band size not filled in yet: assume the usual 5-piece band, so two founders saying yes is never "complete".
-    const needed = Number(lead.pcs) || (lead.event_type === "pheras" ? 0 : DEFAULT_BAND_PCS);
+    const band = Number(lead.pcs) || (lead.event_type === "pheras" ? 0 : DEFAULT_BAND_PCS);
+    const needed = band ? band + ((await crewCountByLead(leadId))[leadId] || 0) : 0; // support crew come on top of the band
     // Never "complete" while the band size is unknown (e.g. pheras with no size set).
     const complete = lead.stage === "Confirmed" && needed > 0 && as.length > 0 && as.length >= needed && as.every((a) => a.status === "accepted");
     if (!complete) {
