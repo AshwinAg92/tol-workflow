@@ -2157,6 +2157,7 @@ function initGlobalSearch() {
 function closeMobileSidebar() {
   document.getElementById("sidebar")?.classList.remove("sidebar-open");
   document.getElementById("sidebarOverlay")?.classList.remove("active");
+  document.documentElement.classList.remove("menu-open");
 }
 function initMobileNav() {
   const menuBtn = document.getElementById("mobileMenuBtn");
@@ -2165,6 +2166,7 @@ function initMobileNav() {
   menuBtn?.addEventListener("click", () => {
     sidebar.classList.add("sidebar-open");
     overlay.classList.add("active");
+    document.documentElement.classList.add("menu-open");
   });
   overlay?.addEventListener("click", closeMobileSidebar);
   document.getElementById("mobileLogoutBtn")?.addEventListener("click", handleLogout);

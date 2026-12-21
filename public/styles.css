@@ -413,8 +413,14 @@ select.stage-select { width:auto; padding:4px 6px; font-size:12px; border-radius
     position:fixed; top:0; left:0; bottom:0; z-index:50; width:230px;
     transform:translateX(-100%); transition:transform 0.22s ease;
     overflow-y:auto; -webkit-overflow-scrolling:touch;
+    height:100vh; height:100dvh; /* the phone's real screen height, so the last items can be reached */
+    overscroll-behavior:contain; touch-action:pan-y; /* a finger drag scrolls the menu, never the page behind */
+    padding-bottom:calc(20px + env(safe-area-inset-bottom, 0px));
   }
   .sidebar.sidebar-open { transform:translateX(0); }
+  /* While the menu is open the page behind stays still (iPhone otherwise scrolls it instead of the menu). */
+  html.menu-open, html.menu-open body { overflow:hidden; overscroll-behavior:none; }
+  .sidebar .nav-grip { touch-action:none; }
   .sidebar-overlay.active {
     display:block; position:fixed; inset:0; background:rgba(30,22,15,0.45); z-index:40;
   }
