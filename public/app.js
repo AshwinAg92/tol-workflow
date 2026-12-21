@@ -13662,7 +13662,7 @@ async function renderDashboard(main) {
       const byDate = {};
       LEADS.filter((l) => l.stage === "Confirmed" && l.date && l.date >= todayYmd()).forEach((l) => { (byDate[l.date] = byDate[l.date] || []).push(l); });
       const clashes = Object.entries(byDate).filter(([, ls]) => new Set(ls.map((l) => (l.name || "").trim().toLowerCase())).size > 1);
-      const base = `✓ Google Calendar is up to date — ${r.created} added, ${r.updated} refreshed${r.failed ? `, ${r.failed} skipped (no date or error)` : ""}.`;
+      const base = `✓ Google Calendar is up to date — ${r.created} added, ${r.updated} refreshed${r.removed ? `, ${r.removed} cancelled or duplicate entr${r.removed > 1 ? "ies" : "y"} removed` : ""}${r.failed ? `, ${r.failed} skipped (no date or error)` : ""}.`;
       if (clashes.length) {
         show(`${base}<br><b>⚠ Double-booked upcoming dates:</b> ${clashes.map(([d, ls]) => `${fmtDate(d)} — ${ls.map((l) => l.name).join(" & ")}`).join("; ")}`, "#FFF4E5", "#8A5A1F");
       } else {
@@ -17106,7 +17106,7 @@ function wireGoogleCalendarSettings(main) {
             await new Promise((r) => setTimeout(r, 1500));
             result = await api("/api/google-calendar/backfill/status");
           }
-          note.textContent = `Done — ${result.created} added, ${result.updated} already synced, ${result.failed} skipped (out of ${result.total}).`;
+          note.textContent = `Done — ${result.created} added, ${result.updated} already synced, ${result.removed || 0} cancelled or duplicate removed, ${result.failed} skipped (out of ${result.total}).`;
         } catch (err) {
           note.textContent = "Couldn't sync — try again.";
         } finally {

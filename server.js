@@ -2245,11 +2245,35 @@ async function getGoogleAnalyticsAuth() {
 // so anything already sitting in those stages needs this to catch up.
 // Runs in the background (it can take well over the 20s request timeout when
 // there are many events) — the page polls /backfill/status for progress.
-let gcalBackfill = { running: false, total: 0, done: 0, created: 0, updated: 0, failed: 0, finishedAt: null };
+let gcalBackfill = { running: false, total: 0, done: 0, created: 0, updated: 0, failed: 0, removed: 0, finishedAt: null };
+// Google events the CRM made (description starts "Client: ", or tagged with the lead) that belong to no booked event:
+// left over from a cancelled or deleted event, or a duplicate. Removing them puts them in Google Calendar's Bin.
+async function removeStrayGoogleEvents() {
+  const token = await getGoogleAccessToken().catch(() => null);
+  if (!token) return 0;
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const booked = (await pool.query("SELECT id, google_event_id FROM leads WHERE stage IN ('Confirmed', 'Completed')")).rows;
+  const keep = new Set(booked.flatMap((l) => [l.google_event_id, gcalEventId(l.id)].filter(Boolean)));
+  const since = new Date(Date.now() - 400 * 86400000).toISOString();
+  let page = "", removed = 0;
+  do {
+    const r = await fetch(`${GCAL_EVENTS}?maxResults=2500&timeMin=${encodeURIComponent(since)}${page ? "&pageToken=" + encodeURIComponent(page) : ""}`, { headers });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`Listing failed: ${j.error?.message || r.status}`);
+    for (const ev of j.items || []) {
+      const ours = (ev.extendedProperties?.private?.tolLead) || (/^Client: /.test(ev.description || "") && / — /.test(ev.summary || "") && ev.start?.date);
+      if (!ours || keep.has(ev.id)) continue;
+      const d = await fetch(`${GCAL_EVENTS}/${encodeURIComponent(ev.id)}`, { method: "DELETE", headers });
+      if (d.ok || d.status === 410) removed++;
+    }
+    page = j.nextPageToken || "";
+  } while (page);
+  return removed;
+}
 app.post("/api/google-calendar/backfill", requireAuth, requireAdmin, async (req, res) => {
   if (gcalBackfill.running) return res.json({ started: false, ...gcalBackfill });
   const leads = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed') ORDER BY date ASC")).rows;
-  gcalBackfill = { running: true, total: leads.length, done: 0, created: 0, updated: 0, failed: 0, finishedAt: null };
+  gcalBackfill = { running: true, total: leads.length, done: 0, created: 0, updated: 0, failed: 0, removed: 0, finishedAt: null };
   res.json({ started: true, ...gcalBackfill });
   (async () => {
     const queue = leads.slice();
@@ -2269,6 +2293,7 @@ app.post("/api/google-calendar/backfill", requireAuth, requireAdmin, async (req,
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    try { gcalBackfill.removed = await removeStrayGoogleEvents(); } catch (err) { console.error("Google Calendar clean-up failed:", err.message); }
     gcalBackfill.running = false;
     gcalBackfill.finishedAt = new Date().toISOString();
   })().catch((err) => { console.error("Google Calendar backfill crashed:", err.message); gcalBackfill.running = false; });
@@ -2304,7 +2329,32 @@ async function getGoogleAccessToken() {
 // creates it, updates it on further edits, and removes it if the lead moves
 // away from those stages (e.g. cancelled). All-day event on the event date,
 // since leads don't reliably have a specific start time.
-async function syncLeadToGoogleCalendar(lead) {
+// Saves of one lead can arrive close together; run them one after another so they can't each create an event.
+const gcalQueue = new Map();
+function syncLeadToGoogleCalendar(lead) {
+  const prev = gcalQueue.get(lead.id) || Promise.resolve();
+  const next = prev.catch(() => {}).then(async () => {
+    const fresh = (await pool.query("SELECT * FROM leads WHERE id = $1", [lead.id])).rows[0];
+    return syncLeadToGoogleCalendarNow(fresh || { ...lead, stage: "Deleted" });
+  });
+  gcalQueue.set(lead.id, next);
+  next.finally(() => { if (gcalQueue.get(lead.id) === next) gcalQueue.delete(lead.id); }).catch(() => {});
+  return next;
+}
+// Each lead's Google event has a fixed id made from the lead id, so there is only ever one, and it can always be found again.
+const gcalEventId = (leadId) => "tol" + String(leadId).toLowerCase().replace(/[^0-9a-v]/g, "");
+const GCAL_EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+// Removes a lead's Google event(s). Returns false if Google refused, so the link is kept and the next sync tries again.
+async function removeLeadFromGoogle(lead, headers) {
+  let ok = true;
+  for (const id of new Set([lead.google_event_id, gcalEventId(lead.id)].filter(Boolean))) {
+    const r = await fetch(`${GCAL_EVENTS}/${encodeURIComponent(id)}`, { method: "DELETE", headers }).catch((err) => ({ ok: false, status: err.message }));
+    if (!r.ok && r.status !== 404 && r.status !== 410) { ok = false; console.error("Google Calendar delete failed for lead", lead.id, ":", r.status); }
+  }
+  if (ok && lead.google_event_id && lead.stage !== "Deleted") await pool.query("UPDATE leads SET google_event_id = NULL WHERE id = $1", [lead.id]);
+  return ok;
+}
+async function syncLeadToGoogleCalendarNow(lead) {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return;
   let accessToken;
   try {
@@ -2319,11 +2369,8 @@ async function syncLeadToGoogleCalendar(lead) {
   const headers = { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" };
 
   if (!isBooked) {
-    if (lead.google_event_id) {
-      await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${lead.google_event_id}`, { method: "DELETE", headers })
-        .catch((err) => console.error("Google Calendar delete failed:", err.message));
-      await pool.query("UPDATE leads SET google_event_id = NULL WHERE id = $1", [lead.id]);
-    }
+    // Not only when a link is saved: an event can exist under the fixed id even if the link was lost.
+    if (lead.google_event_id || lead.cancelled_at || lead.stage === "Cancelled" || lead.stage === "Deleted") await removeLeadFromGoogle(lead, headers);
     return;
   }
 
@@ -2353,6 +2400,8 @@ async function syncLeadToGoogleCalendar(lead) {
     description: descriptionLines.join("\n"),
     start: { date: lead.date },
     end: { date: nextDay.toISOString().slice(0, 10) },
+    status: "confirmed", // brings back an event Google still holds as deleted (e.g. a cancelled event that's on again)
+    extendedProperties: { private: { tolLead: String(lead.id) } },
   };
 
   try {
@@ -2369,9 +2418,9 @@ async function syncLeadToGoogleCalendar(lead) {
         return;
       }
     }
-    const createResp = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events`, {
-      method: "POST", headers, body: JSON.stringify(body),
-    });
+    const fixedId = gcalEventId(lead.id);
+    let createResp = await fetch(GCAL_EVENTS, { method: "POST", headers, body: JSON.stringify({ ...body, id: fixedId }) });
+    if (createResp.status === 409) createResp = await fetch(`${GCAL_EVENTS}/${fixedId}`, { method: "PATCH", headers, body: JSON.stringify(body) }); // already there
     const createJson = await createResp.json();
     if (!createResp.ok) throw new Error(`Create failed: ${createJson.error?.message || createResp.status}`);
     await pool.query("UPDATE leads SET google_event_id = $1 WHERE id = $2", [createJson.id, lead.id]);
@@ -3243,6 +3292,7 @@ app.delete("/api/leads/:id", requireAuth, requireAdmin, async (req, res) => {
   await pool.query("DELETE FROM activity_log WHERE lead_id = $1", [req.params.id]);
   await pool.query("DELETE FROM leads WHERE id = $1", [req.params.id]);
   await dissolveLoneCombo(lead.combo_group_id);
+  syncLeadToGoogleCalendar(lead).catch((err) => console.error("Google Calendar sync error:", err.message)); // lead is gone → its event is removed
 
   res.status(204).end();
   logActivity(req, `Deleted event/lead: ${lead.name}`);

@@ -35,4 +35,6 @@ module.exports = [
     body: "The travel plan window now has “Send IDs & travel details to client”. Travel Desk and the travel plan window also have “Open event”, which takes you straight to the event window." },
   { n: 15, date: "2026-12-20", for: ["manager"], title: "🧭 Open the event from travel",
     body: "Travel Desk and the travel plan window now have “Open event”, which takes you straight to the event window." },
+  { n: 16, date: "2026-12-21", for: ["admin"], title: "📅 Cancelled events leave Google Calendar",
+    body: "Cancelled and deleted events are now reliably removed from Google Calendar, and an event can no longer appear twice. Tap “Sync Google Calendar” on the Dashboard once to clear out any old leftovers." },
 ];
