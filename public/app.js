@@ -13285,7 +13285,7 @@ async function renderDashboard(main) {
       <div><h2>Dashboard</h2><p class="muted">The three things that matter today — click any card to see the list.</p></div>
       <div class="dash-head-actions" style="display:flex; gap:8px;">
         <button class="btn-ghost dash-head-btn" id="dashRefreshBtn" title="Refresh">🔄 <span class="btn-label">Refresh</span></button>
-        ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost dash-head-btn" id="dashGcalSyncBtn" title="Push every Confirmed/Completed event to Google Calendar">📅 <span class="btn-label">Sync Google Calendar</span></button>` : ""}
+        ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost dash-head-btn" id="dashGcalSyncBtn" title="Push every Confirmed/Completed event (and Tentative ones as soft blocks) to Google Calendar">📅 <span class="btn-label">Sync Google Calendar</span></button>` : ""}
         <button class="btn-ghost dash-head-btn" id="dashExportBtn" title="Export to Excel">⬇ <span class="btn-label">Export to Excel</span></button>
       </div>
     </div>

@@ -1909,7 +1909,7 @@ app.get("/api/admin/reels", requireAuth, requireAdmin, async (req, res) => {
   res.json({ reels: (reels || []).map((x) => { const p = posted[code(x.permalink)]; return p ? { ...x, fromEvent: p } : x; }), connected: !!process.env.WINDSOR_API_KEY });
 });
 
-// ---------- Google Calendar sync (Confirmed/Completed events) ----------
+// ---------- Google Calendar sync (Confirmed/Completed events; Tentative as a grey soft block) ----------
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
 const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || "https://www.togetheroutloud.in/api/google-calendar/callback";
@@ -2252,7 +2252,7 @@ async function removeStrayGoogleEvents() {
   const token = await getGoogleAccessToken().catch(() => null);
   if (!token) return 0;
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-  const booked = (await pool.query("SELECT id, google_event_id FROM leads WHERE stage IN ('Confirmed', 'Completed')")).rows;
+  const booked = (await pool.query("SELECT id, google_event_id FROM leads WHERE stage IN ('Confirmed', 'Completed', 'Tentative')")).rows;
   const keep = new Set(booked.flatMap((l) => [l.google_event_id, gcalEventId(l.id)].filter(Boolean)));
   const since = new Date(Date.now() - 400 * 86400000).toISOString();
   let page = "", removed = 0;
@@ -2272,7 +2272,7 @@ async function removeStrayGoogleEvents() {
 }
 app.post("/api/google-calendar/backfill", requireAuth, requireAdmin, async (req, res) => {
   if (gcalBackfill.running) return res.json({ started: false, ...gcalBackfill });
-  const leads = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed') ORDER BY date ASC")).rows;
+  const leads = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed', 'Tentative') ORDER BY date ASC")).rows;
   gcalBackfill = { running: true, total: leads.length, done: 0, created: 0, updated: 0, failed: 0, removed: 0, finishedAt: null };
   res.json({ started: true, ...gcalBackfill });
   (async () => {
@@ -2365,7 +2365,9 @@ async function syncLeadToGoogleCalendarNow(lead) {
   }
   if (!accessToken) return; // not connected — nothing to do
 
-  const isBooked = lead.stage === "Confirmed" || lead.stage === "Completed";
+  // Tentative bookings get a soft block: grey, marked Tentative, and shown as "free" so they don't block the day.
+  const isSoft = lead.stage === "Tentative";
+  const isBooked = isSoft || lead.stage === "Confirmed" || lead.stage === "Completed";
   const headers = { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" };
 
   if (!isBooked) {
@@ -2393,15 +2395,18 @@ async function syncLeadToGoogleCalendarNow(lead) {
     inclusionsText,
     lead.rate_note ? `Note: ${lead.rate_note}` : null,
     lead.notes ? `Notes: ${lead.notes}` : null,
+    isSoft ? "⏳ Tentative — soft block, not confirmed yet" : null,
   ].filter(Boolean);
   const body = {
-    summary: `${lead.city || "Unknown city"} — ${packageName(lead.event_type)}`,
+    summary: `${isSoft ? "⏳ Tentative · " : ""}${lead.city || "Unknown city"} — ${packageName(lead.event_type)}`,
     location: [lead.venue, lead.city, lead.state].filter(Boolean).join(", "),
     description: descriptionLines.join("\n"),
     start: { date: lead.date },
     end: { date: nextDay.toISOString().slice(0, 10) },
     status: "confirmed", // brings back an event Google still holds as deleted (e.g. a cancelled event that's on again)
     extendedProperties: { private: { tolLead: String(lead.id) } },
+    colorId: isSoft ? "8" : null, // 8 = grey; null puts a confirmed event back to the calendar's own colour
+    transparency: isSoft ? "transparent" : "opaque",
   };
 
   try {

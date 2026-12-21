@@ -37,4 +37,6 @@ module.exports = [
     body: "Travel Desk and the travel plan window now have “Open event”, which takes you straight to the event window." },
   { n: 16, date: "2026-12-21", for: ["admin"], title: "📅 Cancelled events leave Google Calendar",
     body: "Cancelled and deleted events are now reliably removed from Google Calendar, and an event can no longer appear twice. Tap “Sync Google Calendar” on the Dashboard once to clear out any old leftovers." },
+  { n: 17, date: "2026-12-21", for: ["admin"], title: "⏳ Tentative bookings on Google Calendar",
+    body: "Tentative bookings now show on Google Calendar as a grey “⏳ Tentative” soft block (marked free, so the day isn't blocked). When the event is confirmed it turns into the normal event; if it falls through it's removed. Tap “Sync Google Calendar” on the Dashboard once to add the tentative ones you already have." },
 ];
