@@ -504,17 +504,22 @@
     display:none; background:none; border:none; font-size:24px; color:var(--ink); cursor:pointer; padding:4px 8px;
   }
   .mobile-menu-panel{
-    display:none; flex-direction:column; gap:4px; position:fixed; top:0; right:-100%; width:min(78vw,320px); height:100vh;
-    background:var(--cream); z-index:90; padding:90px 26px 26px; box-shadow:-8px 0 24px rgba(0,0,0,0.12);
+    display:none; flex-direction:column; gap:4px; position:fixed; top:0; right:-100%; width:min(78vw,320px); height:100vh; height:100dvh;
+    background:var(--cream); z-index:110; padding:90px 26px calc(26px + env(safe-area-inset-bottom, 0px)); box-shadow:-8px 0 24px rgba(0,0,0,0.12);
     transition:right .3s ease;
+    /* more links than fit on a phone: the menu scrolls, and only the menu */
+    overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain;
   }
+  .mobile-menu-panel > a{flex-shrink:0;}
+  .mobile-menu-close{position:absolute; top:22px; right:18px; background:none; border:none; font-size:26px; line-height:1; color:var(--ink); cursor:pointer; padding:6px 10px;}
+  html.menu-open, html.menu-open body{overflow:hidden;}
   .mobile-menu-panel.open{right:0;}
   .mobile-menu-panel a{
     font-family:'Space Grotesk'; font-weight:600; font-size:16px; color:var(--ink); padding:12px 6px;
     border-bottom:1px solid var(--hairline);
   }
   .mobile-menu-overlay{
-    display:none; position:fixed; inset:0; background:rgba(43,36,32,0.4); z-index:85;
+    display:none; position:fixed; inset:0; background:rgba(43,36,32,0.4); z-index:105;
   }
   .mobile-menu-overlay.open{display:block;}
 
@@ -677,6 +682,7 @@
 </nav>
 
 <div class="mobile-menu-panel" id="mobileMenuPanel">
+  <button class="mobile-menu-close" id="mobileMenuClose" aria-label="Close menu">✕</button>
   <a href="#about">About Us</a>
   <a href="#experiences">What We Do</a>
   <a href="/musical-pheras">Musical Pheras ✦</a>
@@ -1070,15 +1076,18 @@
     mobileMenuPanel.classList.remove('open');
     mobileMenuOverlay.classList.remove('open');
     mobileMenuBtn.setAttribute('aria-expanded', 'false');
+    document.documentElement.classList.remove('menu-open');
   }
   function toggleMobileMenu() {
     const opening = !mobileMenuPanel.classList.contains('open');
     mobileMenuPanel.classList.toggle('open', opening);
     mobileMenuOverlay.classList.toggle('open', opening);
     mobileMenuBtn.setAttribute('aria-expanded', String(opening));
+    document.documentElement.classList.toggle('menu-open', opening); // the page behind stays still while the menu is open
   }
   mobileMenuBtn.addEventListener('click', toggleMobileMenu);
   mobileMenuOverlay.addEventListener('click', closeMobileMenu);
+  document.getElementById('mobileMenuClose').addEventListener('click', closeMobileMenu);
   mobileMenuPanel.querySelectorAll('a').forEach((a) => a.addEventListener('click', closeMobileMenu));
 
   // Lightbox — tapping a Gallery or Press image expands it in place (like a
