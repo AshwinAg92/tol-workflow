@@ -4640,11 +4640,14 @@ function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
   const addMove = (a, x, type) => {
     const l = x.leg;
     const from = x.from || l.from_city || "", to = x.to || l.to_city || "";
-    const key = [x.date, type, normCity(from), normCity(to), l.mode || ""].join("|");
+    // Times: the return half of a round trip keeps its own in return_ticket.
+    let rt = l.return_ticket || {}; if (typeof rt === "string") { try { rt = JSON.parse(rt); } catch { rt = {}; } }
+    const dep = x.derived ? rt.dep : l.departure_time, arr = x.derived ? rt.arr : l.arrival_time;
+    const key = [x.date, type, normCity(from), normCity(to), l.mode || "", dep || "", arr || ""].join("|");
     let g = groups.get(key);
     if (!g) {
       const forName = type === "onward" && l.lead_id !== lead.id ? (LEADS.find((e) => e.id === l.lead_id)?.name || "next event") : "";
-      g = { date: x.date, type, from, to, mode: l.mode, people: [], tickets: [], forName };
+      g = { date: x.date, type, from, to, mode: l.mode, dep, arr, people: [], tickets: [], forName };
       groups.set(key, g);
     }
     if (!g.people.some((p) => p.name === nameOf(a))) g.people.push({ name: nameOf(a), status: (l.status || "not_booked") === "not_booked" && (l.members || []).some((m) => m.teamId === a.member?.id && m.booked) ? "booked" : l.status });
@@ -4666,7 +4669,7 @@ function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
       ? statusHtml(sts[0])
       : sts.map((st) => `${statusHtml(st)}: ${esc(g.people.filter((p) => p.status === st).map((p) => p.name).join(", "))}`).join(" · ");
     return `<div style="padding:7px 0; border-bottom:1px solid var(--line, #E8E2D4);">
-      <div class="small">${legTypeBadge(g.type)}<b>${dayShort(g.date)}</b> · <b>${esc(route)}</b> · ${esc(TRAVEL_MODE_LABELS[g.mode] || "mode not set")}${g.forName ? ` · <span class="muted">for ${esc(g.forName)}</span>` : ""}</div>
+      <div class="small">${legTypeBadge(g.type)}<b>${dayShort(g.date)}</b> · <b>${esc(route)}</b> · ${esc(TRAVEL_MODE_LABELS[g.mode] || "mode not set")}${g.dep || g.arr ? ` · 🕒 ${[g.dep ? `Departs <b>${fmtTimeHM(g.dep)}</b>` : "", g.arr ? `Arrives <b>${fmtTimeHM(g.arr)}</b>` : ""].filter(Boolean).join(" · ")}` : ""}${g.forName ? ` · <span class="muted">for ${esc(g.forName)}</span>` : ""}</div>
       <div style="margin-top:3px;">👥 <b>${names}</b> <span class="muted small">(${g.people.length})</span></div>
       <div class="small" style="margin-top:2px;">${statusLine}</div>
       ${g.tickets.length ? `<div class="ev-tickets">${g.tickets.map((t) => `<a class="ev-ticket" href="${esc(t.url)}" target="_blank" rel="noopener" title="Open ticket">🎫 ${esc(t.original_name || "Ticket")}</a>`).join("")}</div>` : ""}
