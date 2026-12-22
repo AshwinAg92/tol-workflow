@@ -39,4 +39,6 @@ module.exports = [
     body: "Cancelled and deleted events are now reliably removed from Google Calendar, and an event can no longer appear twice. Tap “Sync Google Calendar” on the Dashboard once to clear out any old leftovers." },
   { n: 17, date: "2026-12-21", for: ["admin"], title: "⏳ Tentative bookings on Google Calendar",
     body: "Tentative bookings now show on Google Calendar as a grey “⏳ Tentative” soft block (marked free, so the day isn't blocked). When the event is confirmed it turns into the normal event; if it falls through it's removed. Tap “Sync Google Calendar” on the Dashboard once to add the tentative ones you already have." },
+  { n: 18, date: "2026-12-22", for: ["admin"], title: "✏️ Your own rate card, and search in B2B Contacts",
+    body: "B2B Contacts → ✏️ Edit rate card (also in Settings → Pricing & payments) lets you set the B2C and B2B price for each package and band size, add or remove rows, and change the wording on the PDF. Preview it before saving. B2B Contacts also has a search box: type a name, company or city." },
 ];

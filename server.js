@@ -10436,7 +10436,7 @@ app.get("/api/message-templates", requireAuth, async (req, res) => {
   rows.forEach((r) => (map[r.key] = r.template));
   // Pricing matrix and bank/UPI details are commercial — only for people who quote or handle money.
   if (!userHasSection(req.user, "leads") && !userHasSection(req.user, "quotation") && !canSeeMoney(req.user)) {
-    ["pricing_matrix", "bank_details", "bank_qr_document_id"].forEach((k) => delete map[k]);
+    ["pricing_matrix", "rate_card", "bank_details", "bank_qr_document_id"].forEach((k) => delete map[k]);
     // Support roles: they keep the names (for grouping the lineup) but not what the client is charged.
     if (map.support_roles) { try { map.support_roles = JSON.stringify(JSON.parse(map.support_roles).map((r) => ({ name: r.name, quote: r.quote, auto: r.auto, fee: 0 }))); } catch (e) { delete map.support_roles; } }
   }

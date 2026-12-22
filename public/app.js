@@ -1018,6 +1018,30 @@ function rateCardRows() {
 // set per package/tier.
 const B2B_DISCOUNT = 10000;
 const getB2bRate = (row) => row.b2cRate - B2B_DISCOUNT;
+// The rate card is its own list, edited in ✏️ Edit rate card (Settings → Pricing & payments, or B2B Contacts) and
+// saved as message_templates key "rate_card". Until it is saved, it is built from Pricing (B2B = B2C − ₹10,000).
+const RATE_CARD_TEXT_DEFAULT = {
+  intro: "Thank you for your interest in Together, Out Loud — here is our full rate card for your future reference, covering both our standard (B2C) and partner (B2B) pricing.",
+  conditions: ["No food, alcohol, or beverages to be consumed or served during the session.", "Session duration will be 75 to 90 minutes (does not apply to Musical Pheras, which runs for the length of the ceremony)."],
+  exclusions: ["Stage Setup", "Lights & Sound", "Travel, Accommodation (from previous city of performance — informed 2 months prior)", "Food for the Team (all meals)", "Airport/Station Transfers"],
+  terms: ["An advance payment is required to confirm and block the date — booking is confirmed only upon receipt.", "Rates on this card are indicative and subject to revision; final pricing is confirmed at the time of booking.", "Strictly no food or beverages during the session."],
+};
+function rateCardFromPricing() {
+  return rateCardRows().map((r) => ({ pkg: r.packageName, size: r.tierKey === "flat" ? "" : r.tierLabel, b2c: r.b2cRate, b2b: getB2bRate(r) }));
+}
+function rateCardData() {
+  try {
+    const v = JSON.parse(MESSAGE_TEMPLATES.rate_card || "");
+    if (v && Array.isArray(v.rows)) return { ...RATE_CARD_TEXT_DEFAULT, ...v, custom: true };
+  } catch (e) { /* not saved yet */ }
+  return { ...RATE_CARD_TEXT_DEFAULT, rows: rateCardFromPricing(), custom: false };
+}
+// What a contact was sent, to flag "rates changed since" (old format kept until the card is first saved).
+function rateCardSnapshot() {
+  const d = rateCardData();
+  if (!d.custom) return JSON.stringify(rateCardRows().map((r) => [r.packageId, r.tierKey, r.b2cRate, getB2bRate(r)]));
+  return JSON.stringify(d.rows.map((r) => [r.pkg, r.size, r.b2c, r.b2b]));
+}
 
 const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
 
@@ -1626,13 +1650,13 @@ async function downloadRateCardPDF(name, shareOptions = null) {
   y += 7;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.3);
-  const intro = doc.splitTextToSize("Thank you for your interest in Together, Out Loud — here is our full rate card for your future reference, covering both our standard (B2C) and partner (B2B) pricing.", contentW);
+  const card = rateCardData();
+  const intro = doc.splitTextToSize(card.intro || "", contentW);
   doc.text(intro, marginX, y);
   y += intro.length * 5 + 6;
 
-  const rows = rateCardRows();
   const byPackage = {};
-  rows.forEach((r) => { (byPackage[r.packageId] = byPackage[r.packageId] || []).push(r); });
+  card.rows.filter((r) => r.pkg).forEach((r) => { (byPackage[r.pkg] = byPackage[r.pkg] || []).push({ packageName: r.pkg, tierLabel: r.size || "—", b2c: r.b2c, b2b: r.b2b }); });
 
   Object.values(byPackage).forEach((packageRows) => {
     if (y > 255) { doc.addPage(); y = 20; }
@@ -1656,22 +1680,21 @@ async function downloadRateCardPDF(name, shareOptions = null) {
       doc.setTextColor(...PDF_COLORS.dark);
       doc.text(row.tierLabel, marginX + 4, y);
       doc.setFont("helvetica", "bold");
-      doc.text(inrPdf(row.b2cRate), marginX + contentW * 0.55, y);
+      doc.text(inrPdf(row.b2c === "" ? null : row.b2c), marginX + contentW * 0.55, y);
       doc.setTextColor(...PDF_COLORS.rustDark);
-      doc.text(inrPdf(getB2bRate(row)), marginX + contentW * 0.8, y);
+      doc.text(inrPdf(row.b2b === "" ? null : row.b2b), marginX + contentW * 0.8, y);
       doc.setFont("helvetica", "normal");
       y += 7;
     });
     y += 6;
   });
 
-  if (y > 240) { doc.addPage(); y = 20; }
-  y = pdfHeaderBar(doc, "Session Conditions", marginX, y, contentW, PDF_COLORS.brown);
-  y = pdfList(doc, [
-    "No food, alcohol, or beverages to be consumed or served during the session.",
-    "Session duration will be 75 to 90 minutes (does not apply to Musical Pheras, which runs for the length of the ceremony).",
-  ], marginX + 4, contentW - 4, y, { numbered: true, bulletColor: PDF_COLORS.brown, size: 9 });
-  y += 4;
+  if (card.conditions.length) {
+    if (y > 240) { doc.addPage(); y = 20; }
+    y = pdfHeaderBar(doc, "Session Conditions", marginX, y, contentW, PDF_COLORS.brown);
+    y = pdfList(doc, card.conditions, marginX + 4, contentW - 4, y, { numbered: true, bulletColor: PDF_COLORS.brown, size: 9 });
+    y += 4;
+  }
 
   if (y > 220) { doc.addPage(); y = 20; }
   const halfW = (contentW - 6) / 2;
@@ -1679,16 +1702,8 @@ async function downloadRateCardPDF(name, shareOptions = null) {
   const secTop = y;
   pdfHeaderBar(doc, "Exclusions", x1, secTop, halfW, PDF_COLORS.rustDark);
   pdfHeaderBar(doc, "Terms", x2, secTop, halfW, PDF_COLORS.rust);
-  const y1 = pdfList(doc, [
-    "Stage Setup", "Lights & Sound",
-    "Travel, Accommodation (from previous city of performance — informed 2 months prior)",
-    "Food for the Team (all meals)", "Airport/Station Transfers",
-  ], x1 + 3, halfW - 6, secTop + 13, { bulletColor: PDF_COLORS.rustDark, size: 8 });
-  const y2 = pdfList(doc, [
-    "An advance payment is required to confirm and block the date — booking is confirmed only upon receipt.",
-    "Rates on this card are indicative and subject to revision; final pricing is confirmed at the time of booking.",
-    "Strictly no food or beverages during the session.",
-  ], x2 + 3, halfW - 6, secTop + 13, { bulletColor: PDF_COLORS.rust, size: 8 });
+  const y1 = pdfList(doc, card.exclusions, x1 + 3, halfW - 6, secTop + 13, { bulletColor: PDF_COLORS.rustDark, size: 8 });
+  const y2 = pdfList(doc, card.terms, x2 + 3, halfW - 6, secTop + 13, { bulletColor: PDF_COLORS.rust, size: 8 });
   y = Math.max(y1, y2) + 8;
 
   pdfWarmClosing(doc, pageWidth, "We'd love to make your next event a truly memorable, soul-stirring experience.", y);
@@ -13776,6 +13791,86 @@ async function renderTasks(main) {
 }
 
 // ---------- Documents ----------
+// ✏️ Edit rate card — the prices (B2C and B2B per package and band size) and the wording of the rate card PDF.
+function openRateCardEditor(onSaved) {
+  const root = document.getElementById("modalRoot");
+  const start = rateCardData();
+  let rows = start.rows.map((r) => ({ ...r }));
+  const lines = (a) => (a || []).join("\n");
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay">
+      <div class="modal-card" style="width:720px; max-width:96vw;">
+        <div class="modal-head"><h3>✏️ Edit rate card</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          <p class="muted small" style="margin-top:0;">What the rate card PDF shows. Rows with the same package name are grouped together, in this order. Leave a price blank to show "—". This doesn't change the prices used in quotes (that's Pricing in Settings).</p>
+          <div class="rc-head"><span>Package</span><span>Band size</span><span>B2C ₹</span><span>B2B ₹</span><span></span></div>
+          <div id="rcRows"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <button class="btn-ghost" id="rcAddRow">+ Add a row</button>
+            <button class="btn-ghost" id="rcFromPricing" title="Replace the rows with the prices from Pricing (B2B = B2C − ₹10,000)">↺ Fill from Pricing</button>
+          </div>
+          <label style="display:block; margin-top:14px;">Opening line<textarea id="rcIntro" rows="2">${escH(start.intro)}</textarea></label>
+          <label style="display:block; margin-top:10px;">Session conditions <span class="muted small">(one per line)</span><textarea id="rcConditions" rows="3">${escH(lines(start.conditions))}</textarea></label>
+          <label style="display:block; margin-top:10px;">Exclusions <span class="muted small">(one per line)</span><textarea id="rcExclusions" rows="4">${escH(lines(start.exclusions))}</textarea></label>
+          <label style="display:block; margin-top:10px;">Terms <span class="muted small">(one per line)</span><textarea id="rcTerms" rows="3">${escH(lines(start.terms))}</textarea></label>
+          <p class="muted small" id="rcMsg" style="margin-bottom:0;"></p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn-ghost" id="rcPreview">👁 Preview PDF</button>
+          <button class="btn-ghost" id="cancelModal">Cancel</button>
+          <button class="btn-primary" id="rcSave">Save rate card</button>
+        </div>
+      </div>
+    </div>`;
+  const q = (sel) => root.querySelector(sel);
+  const close = () => (root.innerHTML = "");
+  q("#closeModal").addEventListener("click", close);
+  q("#cancelModal").addEventListener("click", close);
+  const num = (v) => { const t = String(v).replace(/[^0-9]/g, ""); return t === "" ? "" : Number(t); };
+  function readRows() {
+    q("#rcRows").querySelectorAll(".rc-row").forEach((r, i) => {
+      rows[i] = { pkg: r.querySelector("[data-k=pkg]").value.trim(), size: r.querySelector("[data-k=size]").value.trim(), b2c: num(r.querySelector("[data-k=b2c]").value), b2b: num(r.querySelector("[data-k=b2b]").value) };
+    });
+  }
+  function drawRows() {
+    q("#rcRows").innerHTML = rows.map((r, i) => `
+      <div class="rc-row" data-i="${i}">
+        <input data-k="pkg" value="${escH(r.pkg)}" placeholder="Package" />
+        <input data-k="size" value="${escH(r.size)}" placeholder="e.g. 5 pcs" />
+        <label class="rc-p"><span>B2C ₹</span><input data-k="b2c" inputmode="numeric" value="${r.b2c === "" || r.b2c == null ? "" : r.b2c}" placeholder="—" /></label>
+        <label class="rc-p"><span>B2B ₹</span><input data-k="b2b" inputmode="numeric" value="${r.b2b === "" || r.b2b == null ? "" : r.b2b}" placeholder="—" /></label>
+        <button class="icon-btn rc-del" title="Remove this row" aria-label="Remove row">✕</button>
+      </div>`).join("") || `<p class="muted small">No rows — add one.</p>`;
+    q("#rcRows").querySelectorAll(".rc-del").forEach((b) => b.addEventListener("click", () => { readRows(); rows.splice(Number(b.closest(".rc-row").dataset.i), 1); drawRows(); }));
+  }
+  drawRows();
+  q("#rcAddRow").addEventListener("click", () => { readRows(); const last = rows[rows.length - 1]; rows.push({ pkg: last ? last.pkg : "", size: "", b2c: "", b2b: "" }); drawRows(); q("#rcRows").lastElementChild?.querySelector("[data-k=size]")?.focus(); });
+  q("#rcFromPricing").addEventListener("click", () => { if (!confirm("Replace the rows with the prices from Pricing?")) return; rows = rateCardFromPricing(); drawRows(); });
+  const collect = () => {
+    readRows();
+    const split = (sel) => q(sel).value.split("\n").map((x) => x.trim()).filter(Boolean);
+    return { rows: rows.filter((r) => r.pkg || r.size || r.b2c !== "" || r.b2b !== ""), intro: q("#rcIntro").value.trim(), conditions: split("#rcConditions"), exclusions: split("#rcExclusions"), terms: split("#rcTerms") };
+  };
+  q("#rcPreview").addEventListener("click", async () => {
+    const saved = MESSAGE_TEMPLATES.rate_card;
+    MESSAGE_TEMPLATES.rate_card = JSON.stringify(collect());
+    try { await downloadRateCardPDF("Preview"); } catch (err) { alert(err.message); } finally { if (saved === undefined) delete MESSAGE_TEMPLATES.rate_card; else MESSAGE_TEMPLATES.rate_card = saved; }
+  });
+  q("#rcSave").addEventListener("click", async () => {
+    const v = collect();
+    if (v.rows.some((r) => !r.pkg)) return (q("#rcMsg").textContent = "Every row needs a package name.");
+    if (!v.rows.length) return (q("#rcMsg").textContent = "Add at least one row.");
+    const btn = q("#rcSave"); btn.disabled = true;
+    try {
+      const t = JSON.stringify(v);
+      await api("/api/message-templates/rate_card", { method: "PATCH", body: JSON.stringify({ template: t }) });
+      MESSAGE_TEMPLATES.rate_card = t;
+      close();
+      if (onSaved) onSaved();
+    } catch (err) { q("#rcMsg").textContent = err.message; btn.disabled = false; }
+  });
+}
+
 // ---------- B2B Contacts (event managers, agencies, etc.) ----------
 async function renderB2bContacts(main) {
   main.innerHTML = `<div class="view-head"><div><h2>B2B Contacts</h2></div></div><p class="muted">Loading…</p>`;
@@ -13790,7 +13885,8 @@ async function renderB2bContacts(main) {
   // Snapshot of today's rate card, to compare against what was recorded the
   // last time a contact was sent one — flags "rates changed since" so a
   // stale rate card doesn't go out unnoticed.
-  const currentRateCardSnapshot = JSON.stringify(rateCardRows().map((r) => [r.packageId, r.tierKey, r.b2cRate, getB2bRate(r)]));
+  let currentRateCardSnapshot = rateCardSnapshot();
+  let search = "";
   const msPerDay = 24 * 60 * 60 * 1000;
 
   function renderList() {
@@ -13800,7 +13896,13 @@ async function renderB2bContacts(main) {
       return;
     }
     listEl.innerHTML = "";
-    contacts.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((c) => {
+    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = contacts.slice().sort((a, b) => a.name.localeCompare(b.name))
+      .filter((c) => { const hay = [c.name, c.company, c.city, c.email, c.phone].filter(Boolean).join(" ").toLowerCase(); return words.every((w) => hay.includes(w)); });
+    const countEl = main.querySelector("#b2bSearchCount");
+    if (countEl) countEl.textContent = words.length ? `${shown.length} of ${contacts.length}` : `${contacts.length} contact${contacts.length === 1 ? "" : "s"}`;
+    if (!shown.length) listEl.innerHTML = `<p class="muted small">No contact matches “${escH(search)}”.</p>`;
+    shown.forEach((c) => {
       const digitsOnly = phoneDigits(c.phone || "");
       const conversionPct = c.lead_count > 0 ? Math.round((c.confirmed_count / c.lead_count) * 100) : null;
       const daysSinceEnquiry = c.last_enquiry_at ? Math.floor((Date.now() - new Date(c.last_enquiry_at).getTime()) / msPerDay) : null;
@@ -13848,7 +13950,7 @@ async function renderB2bContacts(main) {
         const original = btn.textContent;
         btn.textContent = "Preparing…";
         try {
-          const msg = `Hi ${c.name.split(" ")[0]}, sharing our rate card with Together, Out Loud for future reference. Please find the PDF attached.\n\n📷 instagram.com/togetheroutloudclub\n🌐 togetheroutloud.in`;
+          const msg = tplText("rate_card_send", { name: c.name.split(" ")[0] });
           await downloadRateCardPDF(c.name, { text: msg, digitsOnly });
           const today = todayYmd();
           await api(`/api/b2b-contacts/${c.id}`, {
@@ -13897,11 +13999,20 @@ async function renderB2bContacts(main) {
   main.innerHTML = `
     <div class="view-head">
       <div><h2>B2B Contacts</h2><p class="muted">Event managers, agencies, and other B2B relationships — separate from Leads, since these aren't tied to a specific event enquiry.</p></div>
-      <button class="btn-primary" id="addB2bContactBtn">+ Add contact</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${hasAccountsAccess() ? `<button class="btn-ghost" id="editRateCardBtn">✏️ Edit rate card</button>` : ""}
+        <button class="btn-primary" id="addB2bContactBtn">+ Add contact</button>
+      </div>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
+      <input type="search" id="b2bSearch" placeholder="🔍 Search by name, company or city…" style="flex:1; max-width:420px;" />
+      <span class="muted small" id="b2bSearchCount"></span>
     </div>
     <div id="b2bContactList"></div>
   `;
   main.querySelector("#addB2bContactBtn").addEventListener("click", () => openB2bContactModal(null, () => renderB2bContacts(main)));
+  main.querySelector("#editRateCardBtn")?.addEventListener("click", () => openRateCardEditor(() => { currentRateCardSnapshot = rateCardSnapshot(); renderList(); }));
+  main.querySelector("#b2bSearch").addEventListener("input", (e) => { search = e.target.value; renderList(); });
   renderList();
 }
 
@@ -14364,7 +14475,7 @@ async function renderDocuments(main) {
     btn.disabled = true;
     status.textContent = "Preparing PDF…";
     try {
-      const msg = `Hi ${name.split(" ")[0]}, sharing our rate card with Together, Out Loud for future reference. Please find the PDF attached.\n\n📷 instagram.com/togetheroutloudclub\n🌐 togetheroutloud.in`;
+      const msg = tplText("rate_card_send", { name: name.split(" ")[0] });
       const result = await downloadRateCardPDF(name, { text: msg, digitsOnly });
       status.textContent = result.method === "share"
         ? "Shared — pick WhatsApp and the contact in the share sheet."
@@ -16318,6 +16429,12 @@ const TEMPLATE_META = {
     placeholders: ["name", "fullName", "category", "role"],
     default: "Hi {name},\n\nThank you for your interest in Together, Out Loud and for taking the time to register.\n\nAfter going through it, we're not able to take your registration forward right now. This isn't a reflection of your work, and we'd be glad to hear from you again in the future.\n\nWishing you all the very best,\nTeam TOL\nTogether, Out Loud",
   },
+  rate_card_send: {
+    label: "Rate card message",
+    description: "Sent with the rate card PDF from B2B Contacts → \"📄 Send rate card\" and Documents → \"Send a rate card\".",
+    placeholders: ["name"],
+    default: "Hi {name}, sharing our rate card with Together, Out Loud for future reference. Please find the PDF attached.\n\n📷 instagram.com/togetheroutloudclub\n🌐 togetheroutloud.in",
+  },
   photog_drive_ask: {
     label: "Ask a photographer for their Drive link",
     description: "Sent from \"📨 Ask for the Drive link on WhatsApp\" in an event's 📸 Content window (office and the social media app), under a photographer who hasn't shared a link yet.",
@@ -17699,17 +17816,18 @@ async function renderSettings(main) {
 
     <div class="card" style="margin-bottom:16px;">
       <div class="section-label">Rate card</div>
-      <p class="muted small" style="margin-top:-4px;">The rate card sent from the Documents tab shows both rates side by side — B2B is always ₹${(B2B_DISCOUNT / 1000).toFixed(0)},000 less than the standard (B2C) rate below, which comes from Pricing in config.js.</p>
+      <p class="muted small" style="margin-top:-4px;">What the rate card PDF (B2B Contacts and Documents) shows. Its prices are set here, separately from the quote Pricing below.</p>
+      <button class="btn-ghost" id="editRateCardSettingsBtn">✏️ Edit rate card</button>
       <div class="table" style="margin-top:10px;">
         <div class="table-head" style="grid-template-columns:2fr 1fr 1fr 1fr;">
           <span>Package</span><span>Band size</span><span>B2C</span><span>B2B</span>
         </div>
-        ${rateCardRows().map((row) => `
+        ${rateCardData().rows.map((row) => `
           <div class="table-row" style="grid-template-columns:2fr 1fr 1fr 1fr;">
-            <span>${row.packageName}</span>
-            <span class="muted small">${row.tierLabel}</span>
-            <span class="mono muted">${inr(row.b2cRate)}</span>
-            <span class="mono muted">${inr(getB2bRate(row))}</span>
+            <span>${escH(row.pkg)}</span>
+            <span class="muted small">${escH(row.size || "—")}</span>
+            <span class="mono muted">${row.b2c === "" ? "—" : inr(row.b2c)}</span>
+            <span class="mono muted">${row.b2b === "" ? "—" : inr(row.b2b)}</span>
           </div>
         `).join("")}
       </div>
@@ -18103,6 +18221,7 @@ async function renderSettings(main) {
     }
   });
 
+  main.querySelector("#editRateCardSettingsBtn")?.addEventListener("click", () => openRateCardEditor(() => renderMain()));
   main.querySelector("#savePricingBtn").addEventListener("click", async () => {
     syncVisibleRowsIntoDraft(pricingSelect.value);
     const btn = main.querySelector("#savePricingBtn");
