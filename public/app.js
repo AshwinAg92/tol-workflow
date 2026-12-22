@@ -1036,11 +1036,18 @@ function rateCardData() {
   } catch (e) { /* not saved yet */ }
   return { ...RATE_CARD_TEXT_DEFAULT, rows: rateCardFromPricing(), custom: false };
 }
+const rateCardValidText = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
+// Before sending: if the card's "applicable up to" date has passed, ask first. Returns false to stop.
+function rateCardOkToSend() {
+  const v = rateCardData().validUntil;
+  if (!v || v >= todayYmd()) return true;
+  return confirm(`The rate card says it is applicable up to ${rateCardValidText(v)}, which has passed. Send it anyway? (Change the date in ✏️ Edit rate card.)`);
+}
 // What a contact was sent, to flag "rates changed since" (old format kept until the card is first saved).
 function rateCardSnapshot() {
   const d = rateCardData();
   if (!d.custom) return JSON.stringify(rateCardRows().map((r) => [r.packageId, r.tierKey, r.b2cRate, getB2bRate(r)]));
-  return JSON.stringify(d.rows.map((r) => [r.pkg, r.size, r.b2c, r.b2b]));
+  return JSON.stringify(d.rows.map((r) => [r.pkg, r.size, r.b2c, r.b2b]).concat(d.validUntil ? [["validUntil", d.validUntil]] : []));
 }
 
 const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
@@ -1654,6 +1661,14 @@ async function downloadRateCardPDF(name, shareOptions = null) {
   const intro = doc.splitTextToSize(card.intro || "", contentW);
   doc.text(intro, marginX, y);
   y += intro.length * 5 + 6;
+  if (card.validUntil) {
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(...PDF_COLORS.rustDark);
+    doc.text(`These rates are applicable up to ${rateCardValidText(card.validUntil)}.`, marginX, y - 2);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(...PDF_COLORS.dark);
+    y += 6;
+  }
 
   const byPackage = {};
   card.rows.filter((r) => r.pkg).forEach((r) => { (byPackage[r.pkg] = byPackage[r.pkg] || []).push({ packageName: r.pkg, tierLabel: r.size || "—", b2c: r.b2c, b2b: r.b2b }); });
@@ -13809,7 +13824,8 @@ function openRateCardEditor(onSaved) {
             <button class="btn-ghost" id="rcAddRow">+ Add a row</button>
             <button class="btn-ghost" id="rcFromPricing" title="Replace the rows with the prices from Pricing (B2B = B2C − ₹10,000)">↺ Fill from Pricing</button>
           </div>
-          <label style="display:block; margin-top:14px;">Opening line<textarea id="rcIntro" rows="2">${escH(start.intro)}</textarea></label>
+          <label style="display:block; margin-top:14px;">Applicable up to <span class="muted small">(printed on the card; leave blank for no date)</span><input type="date" id="rcValid" value="${escH(start.validUntil || "")}" style="max-width:220px;" /></label>
+          <label style="display:block; margin-top:10px;">Opening line<textarea id="rcIntro" rows="2">${escH(start.intro)}</textarea></label>
           <label style="display:block; margin-top:10px;">Session conditions <span class="muted small">(one per line)</span><textarea id="rcConditions" rows="3">${escH(lines(start.conditions))}</textarea></label>
           <label style="display:block; margin-top:10px;">Exclusions <span class="muted small">(one per line)</span><textarea id="rcExclusions" rows="4">${escH(lines(start.exclusions))}</textarea></label>
           <label style="display:block; margin-top:10px;">Terms <span class="muted small">(one per line)</span><textarea id="rcTerms" rows="3">${escH(lines(start.terms))}</textarea></label>
@@ -13849,7 +13865,7 @@ function openRateCardEditor(onSaved) {
   const collect = () => {
     readRows();
     const split = (sel) => q(sel).value.split("\n").map((x) => x.trim()).filter(Boolean);
-    return { rows: rows.filter((r) => r.pkg || r.size || r.b2c !== "" || r.b2b !== ""), intro: q("#rcIntro").value.trim(), conditions: split("#rcConditions"), exclusions: split("#rcExclusions"), terms: split("#rcTerms") };
+    return { rows: rows.filter((r) => r.pkg || r.size || r.b2c !== "" || r.b2b !== ""), validUntil: q("#rcValid").value || "", intro: q("#rcIntro").value.trim(), conditions: split("#rcConditions"), exclusions: split("#rcExclusions"), terms: split("#rcTerms") };
   };
   q("#rcPreview").addEventListener("click", async () => {
     const saved = MESSAGE_TEMPLATES.rate_card;
@@ -13868,6 +13884,54 @@ function openRateCardEditor(onSaved) {
       close();
       if (onSaved) onSaved();
     } catch (err) { q("#rcMsg").textContent = err.message; btn.disabled = false; }
+  });
+}
+
+// 📄 Send the rate card to any number — optionally saved to B2B Contacts (an existing contact with that number is updated instead).
+function openSendRateCardModal(contacts, onDone) {
+  const root = document.getElementById("modalRoot");
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay">
+      <div class="modal-card" style="width:440px; max-width:96vw;">
+        <div class="modal-head"><h3>📄 Send the rate card</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          <label style="display:block;">Name<input type="text" id="srcName" placeholder="Their name" /></label>
+          <label style="display:block; margin-top:10px;">WhatsApp number<input type="tel" id="srcPhone" placeholder="WhatsApp number" /></label>
+          <label style="display:flex; gap:8px; align-items:center; margin-top:12px;"><input type="checkbox" id="srcSave" checked style="width:auto;" /> Save them to B2B Contacts</label>
+          <p class="muted small" id="srcMsg" style="margin-bottom:0;"></p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn-ghost" id="cancelModal">Cancel</button>
+          <button class="btn-primary" id="srcSend">📄 Send on WhatsApp</button>
+        </div>
+      </div>
+    </div>`;
+  const q = (sel) => root.querySelector(sel);
+  const close = () => (root.innerHTML = "");
+  q("#closeModal").addEventListener("click", close);
+  q("#cancelModal").addEventListener("click", close);
+  q("#srcName").focus();
+  q("#srcSend").addEventListener("click", async () => {
+    const name = q("#srcName").value.trim();
+    const phone = q("#srcPhone").value.trim();
+    const digitsOnly = phoneDigits(phone);
+    if (!name) return (q("#srcMsg").textContent = "Enter a name.");
+    if (!digitsOnly || digitsOnly.length < 8) return (q("#srcMsg").textContent = "Enter a WhatsApp number.");
+    if (!rateCardOkToSend()) return;
+    const btn = q("#srcSend"); btn.disabled = true; q("#srcMsg").textContent = "Preparing the PDF…";
+    try {
+      const result = await downloadRateCardPDF(name, { text: tplText("rate_card_send", { name: name.split(" ")[0] }), digitsOnly });
+      if (result && result.method === "cancelled") { btn.disabled = false; q("#srcMsg").textContent = ""; return; }
+      if (q("#srcSave").checked) {
+        const today = todayYmd();
+        const last10 = digitsOnly.slice(-10);
+        let c = (contacts || []).find((x) => x.phone && phoneDigits(x.phone).slice(-10) === last10);
+        if (!c) c = await api("/api/b2b-contacts", { method: "POST", body: JSON.stringify({ name, phone }) });
+        await api(`/api/b2b-contacts/${c.id}`, { method: "PATCH", body: JSON.stringify({ lastContactedAt: today, lastRateCardSentAt: today, lastRateCardSnapshot: rateCardSnapshot() }) });
+      }
+      close();
+      if (onDone) onDone();
+    } catch (err) { q("#srcMsg").textContent = err.message; btn.disabled = false; }
   });
 }
 
@@ -13946,6 +14010,7 @@ async function renderB2bContacts(main) {
       btn.addEventListener("click", async () => {
         const c = contacts.find((x) => x.id === btn.dataset.contactId);
         const digitsOnly = phoneDigits(c.phone || "");
+        if (!rateCardOkToSend()) return;
         btn.disabled = true;
         const original = btn.textContent;
         btn.textContent = "Preparing…";
@@ -14000,7 +14065,7 @@ async function renderB2bContacts(main) {
     <div class="view-head">
       <div><h2>B2B Contacts</h2><p class="muted">Event managers, agencies, and other B2B relationships — separate from Leads, since these aren't tied to a specific event enquiry.</p></div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        ${hasAccountsAccess() ? `<button class="btn-ghost" id="editRateCardBtn">✏️ Edit rate card</button>` : ""}
+        ${hasAccountsAccess() ? `<button class="btn-ghost" id="editRateCardBtn">✏️ Edit rate card</button><button class="btn-ghost" id="sendRateCardAnyBtn">📄 Send rate card to a number</button>` : ""}
         <button class="btn-primary" id="addB2bContactBtn">+ Add contact</button>
       </div>
     </div>
@@ -14011,6 +14076,7 @@ async function renderB2bContacts(main) {
     <div id="b2bContactList"></div>
   `;
   main.querySelector("#addB2bContactBtn").addEventListener("click", () => openB2bContactModal(null, () => renderB2bContacts(main)));
+  main.querySelector("#sendRateCardAnyBtn")?.addEventListener("click", () => openSendRateCardModal(contacts, () => renderB2bContacts(main)));
   main.querySelector("#editRateCardBtn")?.addEventListener("click", () => openRateCardEditor(() => { currentRateCardSnapshot = rateCardSnapshot(); renderList(); }));
   main.querySelector("#b2bSearch").addEventListener("input", (e) => { search = e.target.value; renderList(); });
   renderList();
@@ -14471,6 +14537,7 @@ async function renderDocuments(main) {
     const status = main.querySelector("#rcStatus");
     if (!name) return alert("Enter a name first.");
     if (!digitsOnly) return alert("Enter a WhatsApp number first.");
+    if (!rateCardOkToSend()) return;
     const btn = main.querySelector("#rcSendBtn");
     btn.disabled = true;
     status.textContent = "Preparing PDF…";
@@ -17817,7 +17884,10 @@ async function renderSettings(main) {
     <div class="card" style="margin-bottom:16px;">
       <div class="section-label">Rate card</div>
       <p class="muted small" style="margin-top:-4px;">What the rate card PDF (B2B Contacts and Documents) shows. Its prices are set here, separately from the quote Pricing below.</p>
-      <button class="btn-ghost" id="editRateCardSettingsBtn">✏️ Edit rate card</button>
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <button class="btn-ghost" id="editRateCardSettingsBtn">✏️ Edit rate card</button>
+        <span class="muted small">${rateCardData().validUntil ? `Applicable up to ${rateCardValidText(rateCardData().validUntil)}${rateCardData().validUntil < todayYmd() ? " — <b style='color:#A6432B'>date has passed</b>" : ""}` : "No applicable-up-to date set"}</span>
+      </div>
       <div class="table" style="margin-top:10px;">
         <div class="table-head" style="grid-template-columns:2fr 1fr 1fr 1fr;">
           <span>Package</span><span>Band size</span><span>B2C</span><span>B2B</span>

@@ -41,4 +41,6 @@ module.exports = [
     body: "Tentative bookings now show on Google Calendar as a grey “⏳ Tentative” soft block (marked free, so the day isn't blocked). When the event is confirmed it turns into the normal event; if it falls through it's removed. Tap “Sync Google Calendar” on the Dashboard once to add the tentative ones you already have." },
   { n: 18, date: "2026-12-22", for: ["admin"], title: "✏️ Your own rate card, and search in B2B Contacts",
     body: "B2B Contacts → ✏️ Edit rate card (also in Settings → Pricing & payments) lets you set the B2C and B2B price for each package and band size, add or remove rows, and change the wording on the PDF. Preview it before saving. B2B Contacts also has a search box: type a name, company or city." },
+  { n: 19, date: "2026-12-22", for: ["admin"], title: "📄 Rate card: send to any number, and an “applicable up to” date",
+    body: "B2B Contacts → 📄 Send rate card to a number sends the rate card to any WhatsApp number (and can save them as a B2B contact). In ✏️ Edit rate card, set “Applicable up to” — the date is printed on the card, and you're asked before sending once it has passed." },
 ];
