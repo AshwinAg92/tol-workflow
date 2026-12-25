@@ -3589,7 +3589,8 @@ app.get("/api/public/assignment/:token", async (req, res) => {
     SELECT event_assignments.status, event_assignments.responded_at, event_assignments.note,
            team.name AS team_name,
            leads.name AS client_name, leads.event_type, leads.city, leads.date,
-           leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs, leads.slot
+           leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs, leads.slot,
+           (SELECT SUM(e.amount) FROM expenses e WHERE e.team_id = event_assignments.team_id AND e.lead_id = event_assignments.lead_id AND e.category = 'artist_fee') AS fee
     FROM event_assignments
     JOIN team ON team.id = event_assignments.team_id
     JOIN leads ON leads.id = event_assignments.lead_id
@@ -3600,7 +3601,8 @@ app.get("/api/public/assignment/:token", async (req, res) => {
     guest = (await pool.query(`
       SELECT temp_artists.status, temp_artists.responded_at, temp_artists.note, temp_artists.name AS team_name,
              leads.name AS client_name, leads.event_type, leads.city, leads.date,
-             leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs, leads.slot
+             leads.venue, leads.event_time, leads.soundcheck_time, leads.pcs, leads.slot,
+             (SELECT e.amount FROM expenses e WHERE e.id = temp_artists.expense_id) AS fee
       FROM temp_artists JOIN leads ON leads.id = temp_artists.lead_id WHERE temp_artists.confirm_token = $1
     `, [req.params.token])).rows[0];
   }
@@ -3619,6 +3621,7 @@ app.get("/api/public/assignment/:token", async (req, res) => {
     slot: slotOfLead(r0),
     soundcheckTime: r0.soundcheck_time,
     pcs: r0.pcs,
+    fee: r0.fee != null && Number(r0.fee) > 0 ? Number(r0.fee) : null, // their own agreed fee, so they know what they are accepting
   });
 });
 

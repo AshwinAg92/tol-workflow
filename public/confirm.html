@@ -110,6 +110,7 @@
         ["🕒", "Time", [data.slot ? data.slot[0].toUpperCase() + data.slot.slice(1) : "", data.eventTime ? "starts " + fmtTime12(data.eventTime) : ""].filter(Boolean).join(" · ")],
         ["🎶", "Sound check", data.soundcheckTime ? fmtTime12(data.soundcheckTime) : ""],
         ["🎸", "Band size", data.pcs ? `${data.pcs} pcs` : null],
+        ["💰", "Your fee", data.fee ? `₹${Number(data.fee).toLocaleString("en-IN")} <span style="font-weight:400; color:#8A7560; font-size:13px;">· paid after the event</span>` : null],
       ].filter(([, , v]) => v);
 
       const escapeHtml = (s) => (s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
