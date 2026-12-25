@@ -1746,6 +1746,9 @@ Warmly,
   await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS contacts TEXT");
   // Photo / video links received for the event (from the client's photographer, ours, or anyone): [{ id, url, from, note, at, by }].
   await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS media_links TEXT");
+  // The office cleared this event from "Content to finish" (no content needed / done elsewhere): no more reminders or To do.
+  await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS cleared_at TEXT");
+  await pool.query("ALTER TABLE event_content ADD COLUMN IF NOT EXISTS cleared_by TEXT");
 
   // Social media hub: a shared bank of Google Drive links (added by the office or the social media team) and the
   // content ideas the social media person sends the office (a reference link, what they want shot, status, reply).

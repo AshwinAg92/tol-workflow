@@ -6507,7 +6507,7 @@ function contentView(row) {
   const clientCopy = !!c.client_copy, steps = jsonOr(c.steps, {}), contacts = jsonOr(c.contacts, []);
   const ours = contacts.some((p) => p.side === "ours") || !!steps.footage_ours;
   const list = CONTENT_STEPS.filter(([k]) => (k !== "client" || clientCopy) && (k !== "footage_ours" || ours)).map(([key, label, linkLabel]) => ({ key, label, linkLabel, done: !!steps[key], at: steps[key]?.at || null, by: steps[key]?.by || null, link: steps[key]?.link || null }));
-  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts, links: jsonOr(c.media_links, []), steps: list, open: list.filter((x) => !x.done).length, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
+  return { brief: c.brief || "", shots: jsonOr(c.shots, []), refs: c.refs || "", clientCopy, contacts, links: jsonOr(c.media_links, []), steps: list, open: c.cleared_at ? 0 : list.filter((x) => !x.done).length, cleared: c.cleared_at ? { at: c.cleared_at, by: c.cleared_by || "" } : null, updatedAt: c.updated_at || null, updatedBy: c.updated_by || null };
 }
 // Photographers and others on the day, each with an optional Drive link.
 function cleanContentContacts(list) {
@@ -6634,6 +6634,18 @@ async function openContent() {
   const content = await contentRows(rows.map((r) => r.id));
   return rows.map((r) => ({ leadId: r.id, name: r.name, date: r.date, place: placeOf(r), who: r.who, ...contentView(content[r.id]) })).filter((r) => r.open > 0);
 }
+// Clear an event from "Content to finish" (or bring it back): stops the reminders and drops it from everyone's To do.
+app.post("/api/content/:leadId/clear", requireAuth, async (req, res) => {
+  if (!userHasSection(req.user, "leads") && !userHasSection(req.user, "assign_team")) return res.status(403).json({ error: "Not allowed" });
+  const lead = (await pool.query("SELECT id, name FROM leads WHERE id = $1", [req.params.leadId])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Event not found" });
+  if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); if (!ids || !ids.has(lead.id)) return res.status(403).json({ error: "Not your event" }); }
+  const clear = req.body?.clear !== false, now = new Date().toISOString(), by = await actorName(req.user);
+  await pool.query(`INSERT INTO event_content (lead_id, cleared_at, cleared_by, updated_at, updated_by) VALUES ($1, $2, $3, $4, $3)
+    ON CONFLICT (lead_id) DO UPDATE SET cleared_at = $2, cleared_by = $3`, [lead.id, clear ? now : null, clear ? by : null, now]);
+  logActivity(req, clear ? "Cleared from Content to finish" : "Put back in Content to finish", lead.id);
+  res.json({ ok: true });
+});
 app.get("/api/content/open", requireAuth, async (req, res) => {
   if (!userHasSection(req.user, "leads") && !userHasSection(req.user, "assign_team")) return res.json([]);
   let list = await openContent();
@@ -6992,7 +7004,7 @@ async function contentOthersFor(m, mineIds) {
   const rows = (await pool.query(`SELECT l.id AS lid, l.date, l.venue, l.city, l.event_type, ec.* FROM leads l LEFT JOIN event_content ec ON ec.lead_id = l.id
     WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 ORDER BY l.date ASC`, [from])).rows;
   return rows.filter((r) => !mineIds.has(r.lid)).map((r) => ({ leadId: r.lid, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r.lead_id ? r : null) }))
-    .filter((e) => e.date >= CONTENT_START).filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.links.length || e.content.steps.some((s) => s.done));
+    .filter((e) => e.date >= CONTENT_START && !e.content.cleared).filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.links.length || e.content.steps.some((s) => s.done));
 }
 // Reminders to the content person while an event's checklist is open: the day after, then days 3, 7, 14, 21 and 30.
 const CONTENT_REMIND_DAYS = [1, 3, 7, 14, 21, 30];

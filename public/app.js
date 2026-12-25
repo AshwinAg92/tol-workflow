@@ -13389,9 +13389,20 @@ async function renderDashboard(main) {
     if (!box || !list.length) return;
     box.innerHTML = `<div class="card" style="margin-bottom:16px; border-color:#1C7A80;">
       <div class="section-label" style="margin-top:0;">📸 Content to finish (${list.length})</div>
-      ${list.map((x) => `<button type="button" class="dash-list-item" data-cn-open="${escH(x.leadId)}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; border-top:1px solid #EFE4D2; padding:8px 0; cursor:pointer; font:inherit; color:inherit;">
-        <span><b>${escH(x.name || x.place)}</b> <span class="muted small">· ${fmtDate(x.date)} · ${escH(x.who)}</span><div class="small" style="color:#A6432B;">Still to do: ${escH(x.todo.join(", "))}</div></span><span class="muted">›</span></button>`).join("")}
+      ${list.map((x) => `<div style="display:flex; align-items:center; gap:6px; border-top:1px solid #EFE4D2;"><button type="button" class="dash-list-item" data-cn-open="${escH(x.leadId)}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex:1; min-width:0; text-align:left; background:none; border:0; padding:8px 0; cursor:pointer; font:inherit; color:inherit;">
+        <span><b>${escH(x.name || x.place)}</b> <span class="muted small">· ${fmtDate(x.date)} · ${escH(x.who)}</span><div class="small" style="color:#A6432B;">Still to do: ${escH(x.todo.join(", "))}</div></span><span class="muted">›</span></button><button type="button" class="btn-ghost" data-cn-clear="${escH(x.leadId)}" title="Clear from this list — no more reminders for it" style="font-size:12px; padding:4px 10px; flex-shrink:0;">✕ Clear</button></div>`).join("")}
     </div>`;
+    box.querySelectorAll("[data-cn-clear]").forEach((b) => b.addEventListener("click", async () => {
+      const x = list.find((y) => y.leadId === b.dataset.cnClear);
+      if (!confirm(`Clear ${x.name || x.place} from Content to finish?\n\nIt stops the reminders and leaves the content team's To do. You can still open its content from the event.`)) return;
+      b.disabled = true;
+      try {
+        await api(`/api/content/${x.leadId}/clear`, { method: "POST", body: JSON.stringify({ clear: true }) });
+        list.splice(list.indexOf(x), 1);
+        const row = b.parentElement; row.style.transition = "opacity .25s"; row.style.opacity = "0";
+        setTimeout(() => { if (!list.length) box.innerHTML = ""; else { row.remove(); const lab = box.querySelector(".section-label"); if (lab) lab.textContent = `📸 Content to finish (${list.length})`; } }, 260);
+      } catch (err) { alert(err.message); b.disabled = false; }
+    }));
     box.querySelectorAll("[data-cn-open]").forEach((b) => b.addEventListener("click", () => {
       const x = list.find((y) => y.leadId === b.dataset.cnOpen);
       openEventContentModal(LEADS.find((l) => l.id === x.leadId) || { id: x.leadId, name: x.name, date: x.date });

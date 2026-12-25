@@ -53,4 +53,6 @@ module.exports = [
     body: "Every team member's profile now shows 📋 Personal details, with “Not given” for anything missing. Tap ✏️ Edit details to fill them in (date of birth, gender, address, emergency contact, station, food, bank or UPI…). Team Manager → 📋 Complete details also has ✏️ Fill in next to each person, so you don't have to send them the form." },
   { n: 24, date: "2026-12-25", for: ["admin", "artist", "manager", "social"], title: "🚉✈️ Station and airport, separately",
     body: "Your details now ask for your nearest railway station and your nearest airport as two separate boxes, so travel can be booked either way. Add the one that's missing in ⚙️ Settings." },
+  { n: 25, date: "2026-12-25", for: ["admin", "manager"], title: "✕ Clear an event from Content to finish",
+    body: "Each event on the Dashboard's 📸 Content to finish card now has ✕ Clear, for when no more content is needed. It leaves the list, the reminders stop and it drops off the content team's To do." },
 ];
