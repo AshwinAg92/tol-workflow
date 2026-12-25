@@ -8808,7 +8808,8 @@ function openPersonalDetailsEditor(member, onSaved) {
         <div class="row-2"><div><label>Date of birth</label><input id="pdDob" type="date" value="${v(d.dob)}" /></div><div><label>Gender (for tickets)</label>${sel("pdGender", ["Male", "Female", "Other"], d.gender)}</div></div>
         <label>Home address</label><textarea id="pdAddress" rows="2" maxlength="300">${v(d.address)}</textarea>
         <div class="row-2"><div><label>Emergency contact name</label><input id="pdEmName" maxlength="80" value="${v(d.emergencyName)}" /></div><div><label>Emergency contact phone</label><input id="pdEmPhone" type="tel" maxlength="20" value="${v(d.emergencyPhone)}" /></div></div>
-        <div class="row-2"><div><label>Nearest station / airport</label><input id="pdStation" maxlength="120" value="${v(d.nearestStation)}" /></div><div><label>Food preference</label>${sel("pdFood", ["Vegetarian", "Jain", "Eggetarian", "Non-vegetarian"], d.foodPref)}</div></div>
+        <div class="row-2"><div><label>Nearest railway station</label><input id="pdStation" maxlength="120" value="${v(d.nearestStation)}" placeholder="e.g. NJP" /></div><div><label>Nearest airport</label><input id="pdAirport" maxlength="120" value="${v(d.nearestAirport)}" placeholder="e.g. Bagdogra" /></div></div>
+        <div class="row-2"><div><label>Food preference</label>${sel("pdFood", ["Vegetarian", "Jain", "Eggetarian", "Non-vegetarian"], d.foodPref)}</div></div>
         <label>Medical (allergies, anything we should know)</label><input id="pdMedical" maxlength="300" value="${v(d.medical)}" />
         ${canBank ? `<div class="section-label" style="margin-top:14px;">🏦 Bank or UPI</div>
         <div class="row-2"><div><label>UPI ID</label><input id="pdUpi" maxlength="80" value="${v(bk.upi)}" placeholder="name@bank" /></div><div><label>Account holder</label><input id="pdHolder" maxlength="120" value="${v(bk.holder)}" /></div></div>
@@ -8828,7 +8829,7 @@ function openPersonalDetailsEditor(member, onSaved) {
     const val = (id) => (q(id) ? q(id).value.trim() : undefined);
     const body = {
       email: val("pdEmail"), phone: val("pdPhone"),
-      details: { legalName: val("pdLegal"), dob: val("pdDob"), gender: val("pdGender"), instagram: val("pdInsta"), address: val("pdAddress"), nearestStation: val("pdStation"), foodPref: val("pdFood"), medical: val("pdMedical"), emergencyName: val("pdEmName"), emergencyPhone: val("pdEmPhone") },
+      details: { legalName: val("pdLegal"), dob: val("pdDob"), gender: val("pdGender"), instagram: val("pdInsta"), address: val("pdAddress"), nearestStation: val("pdStation"), nearestAirport: val("pdAirport"), foodPref: val("pdFood"), medical: val("pdMedical"), emergencyName: val("pdEmName"), emergencyPhone: val("pdEmPhone") },
       ...(canBank ? { bank: { upi: val("pdUpi"), holder: val("pdHolder"), account: val("pdAccount"), ifsc: (val("pdIfsc") || "").toUpperCase(), bankName: val("pdBankName"), pan: (val("pdPan") || "").toUpperCase() } } : {}),
     };
     const btn = q("pdSave"); btn.disabled = true; q("pdMsg").textContent = "";
@@ -8849,7 +8850,7 @@ function wireMemberIdSection(box, member, base = "team") {
   const personalDetailsHtml = () => {
     const d = details || {};
     if (base !== "team" && !Object.values(d).some(Boolean)) return "";
-    const rows = [["Name as on ID", d.legalName], ...(base === "team" ? [["Email", member.email]] : []), ["Date of birth", d.dob ? fmtDate(d.dob) : ""], ["Gender", d.gender], ["Home address", d.address], ["Emergency contact", [d.emergencyName, d.emergencyPhone].filter(Boolean).join(" · ")], ["Nearest station / airport", d.nearestStation], ["Food", d.foodPref], ["Medical", d.medical], ["Instagram", d.instagram]];
+    const rows = [["Name as on ID", d.legalName], ...(base === "team" ? [["Email", member.email]] : []), ["Date of birth", d.dob ? fmtDate(d.dob) : ""], ["Gender", d.gender], ["Home address", d.address], ["Emergency contact", [d.emergencyName, d.emergencyPhone].filter(Boolean).join(" · ")], ["Nearest railway station", d.nearestStation], ["Nearest airport", d.nearestAirport], ["Food", d.foodPref], ["Medical", d.medical], ["Instagram", d.instagram]];
     const edit = base === "team" && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost pd-edit" type="button" style="font-size:12px; padding:3px 10px; font-weight:600;">✏️ Edit details</button>` : "";
     return `<div style="margin-top:10px; border:1px solid #EFE4D2; border-radius:10px; padding:8px 12px; background:#FFFCF7;">
       <div style="font-weight:700; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; gap:8px;">📋 Personal details ${edit}</div>
@@ -18969,7 +18970,7 @@ async function drawPerformerSettings(body) {
     </div>
 
     <div class="card set-card"><div class="section-label">🧳 Travel & health</div>
-      <label>Nearest railway station / airport</label><input id="sStation" maxlength="120" value="${v(p.details.nearestStation)}" placeholder="e.g. NJP station, Bagdogra airport" />
+      <div class="row-2"><div><label>Nearest railway station</label><input id="sStation" maxlength="120" value="${v(p.details.nearestStation)}" placeholder="e.g. NJP" /></div><div><label>Nearest airport</label><input id="sAirport" maxlength="120" value="${v(p.details.nearestAirport)}" placeholder="e.g. Bagdogra" /></div></div>
       <label>Food preference</label>${sel("sFood", ["Vegetarian", "Jain", "Eggetarian", "Non-vegetarian"], p.details.foodPref)}
       <label>Allergies or medical needs we should know</label><input id="sMedical" maxlength="300" value="${v(p.details.medical)}" placeholder="Optional" />
       <div class="row-2"><div><label>Emergency contact name</label><input id="sEmName" maxlength="80" value="${v(p.details.emergencyName)}" /></div><div><label>Emergency contact phone</label><input id="sEmPhone" type="tel" maxlength="20" value="${v(p.details.emergencyPhone)}" /></div></div>
@@ -19020,7 +19021,7 @@ async function drawPerformerSettings(body) {
     try {
       await api("/api/my/profile", { method: "PUT", body: JSON.stringify({
         phone: val("sPhone"), email: val("sEmail"), baseCity: val("sCity"),
-        details: { legalName: val("sLegal"), dob: val("sDob"), gender: val("sGender"), instagram: val("sInsta"), address: val("sAddress"), nearestStation: val("sStation"), foodPref: val("sFood"), medical: val("sMedical"), emergencyName: val("sEmName"), emergencyPhone: val("sEmPhone") },
+        details: { legalName: val("sLegal"), dob: val("sDob"), gender: val("sGender"), instagram: val("sInsta"), address: val("sAddress"), nearestStation: val("sStation"), nearestAirport: val("sAirport"), foodPref: val("sFood"), medical: val("sMedical"), emergencyName: val("sEmName"), emergencyPhone: val("sEmPhone") },
         bank: { holder: val("sHolder"), account: val("sAcc"), ifsc: val("sIfsc"), bankName: val("sBankName"), upi: val("sUpi"), pan: val("sPan") },
       }) });
       say(msg, "Saved ✓", true);

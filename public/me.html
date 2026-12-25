@@ -573,7 +573,7 @@
       const p = data.profile; if (!p) return "";
       const d = p.details || {}, b = p.bank || {};
       const rows = [["Email", p.email, "email"], ["WhatsApp", p.phone, "phone"], ["Name as on ID", d.legalName, "legalName"], ["Date of birth", d.dob ? fmtDate(d.dob) : "", "dob"], ["Gender", d.gender, "gender"],
-        ["Home address", d.address, "address"], ["Emergency contact", [d.emergencyName, d.emergencyPhone].filter(Boolean).join(" · "), "emergencyName"], ["Nearest station / airport", d.nearestStation, "nearestStation"],
+        ["Home address", d.address, "address"], ["Emergency contact", [d.emergencyName, d.emergencyPhone].filter(Boolean).join(" · "), "emergencyName"], ["Nearest railway station", d.nearestStation, "nearestStation"], ["Nearest airport", d.nearestAirport, "nearestAirport"],
         ["Food preference", d.foodPref, "foodPref"], ["Medical needs", d.medical, ""], ["Instagram", d.instagram, ""],
         ["ID document", p.idCount ? "✓ " + p.idCount + " saved" : "", "idDoc"], ["Bank / UPI", [b.holder, b.account, b.ifsc, b.bankName, b.upi ? "UPI " + b.upi : ""].filter(Boolean).join(" · "), "bank"]];
       const miss = new Set(p.missing || []);

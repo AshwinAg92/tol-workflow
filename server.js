@@ -4900,7 +4900,7 @@ app.delete("/api/my/unavailable/:id", requireAuth, async (req, res) => {
 
 // ---------- An artist's own Settings: details, travel needs, bank, IDs, login ----------
 // Details live in team.reg_details (the same place the registration form fills), bank in team.bank.
-const PROFILE_KEYS = { legalName: 120, dob: 12, gender: 12, address: 300, nearestStation: 120, foodPref: 30, medical: 300, emergencyName: 80, emergencyPhone: 20, instagram: 80 };
+const PROFILE_KEYS = { legalName: 120, dob: 12, gender: 12, address: 300, nearestStation: 120, nearestAirport: 120, foodPref: 30, medical: 300, emergencyName: 80, emergencyPhone: 20, instagram: 80 };
 const BANK_KEYS = { holder: 120, account: 24, ifsc: 11, bankName: 120, upi: 80, pan: 10 };
 const parseJson = (v) => { if (!v) return {}; if (typeof v === "object") return v; try { return JSON.parse(v) || {}; } catch { return {}; } };
 // Bank details as typed: trimmed, checked, upper-cased where it matters. { bank, error }.
@@ -10166,7 +10166,7 @@ const PROFILE_FIELDS = [
   { k: "email", label: "Email" }, { k: "phone", label: "WhatsApp number" }, { k: "legalName", label: "Name as on ID" },
   { k: "dob", label: "Date of birth" }, { k: "gender", label: "Gender" }, { k: "address", label: "Home address" },
   { k: "emergencyName", label: "Emergency contact name" }, { k: "emergencyPhone", label: "Emergency contact phone" },
-  { k: "nearestStation", label: "Nearest station / airport" }, { k: "foodPref", label: "Food preference" },
+  { k: "nearestStation", label: "Nearest railway station" }, { k: "nearestAirport", label: "Nearest airport" }, { k: "foodPref", label: "Food preference" },
   { k: "idDoc", label: "ID document" }, { k: "bank", label: "Bank / UPI details" },
 ];
 function profileGaps(m, idCount) {
@@ -10249,7 +10249,8 @@ ${f("legalName", `<label>Full name exactly as on your ID *</label><input name="l
 ${pair(f("dob", `<label>Date of birth *</label><input name="dob" type="date" required>`), f("gender", `<label>Gender (for ticket booking) *</label><select name="gender" required><option value="">—</option><option>Male</option><option>Female</option><option>Other</option></select>`))}
 ${f("address", `<label>Home address *</label><textarea name="address" rows="3" maxlength="300" required></textarea>`)}
 ${pair(f("emergencyName", `<label>Emergency contact name *</label><input name="emergencyName" maxlength="80" required>`), f("emergencyPhone", `<label>Emergency contact phone *</label><input name="emergencyPhone" type="tel" maxlength="20" required>`))}
-${pair(f("nearestStation", `<label>Nearest railway station / airport *</label><input name="nearestStation" maxlength="120" required placeholder="e.g. NJP / Bagdogra">`), f("foodPref", `<label>Food preference *</label><select name="foodPref" required><option value="">—</option><option>Vegetarian</option><option>Jain</option><option>Eggetarian</option><option>Non-vegetarian</option><option>Vegan</option></select>`))}
+${pair(f("nearestStation", `<label>Nearest railway station *</label><input name="nearestStation" maxlength="120" required placeholder="e.g. NJP">`), f("nearestAirport", `<label>Nearest airport *</label><input name="nearestAirport" maxlength="120" required placeholder="e.g. Bagdogra">`))}
+${pair(f("foodPref", `<label>Food preference *</label><select name="foodPref" required><option value="">—</option><option>Vegetarian</option><option>Jain</option><option>Eggetarian</option><option>Non-vegetarian</option><option>Vegan</option></select>`))}
 ${!d.medical ? `<label>Any medical condition or allergy we should know about (optional)</label><input name="medical" maxlength="300">` : ""}
 ${!d.instagram ? `<label>Instagram (optional)</label><input name="instagram" maxlength="80" placeholder="@handle">` : ""}
 ${f("idDoc", `<h3>ID document *</h3><p class="m" style="margin:2px 0 0">A government ID so we can book your tickets. Photo or PDF, up to 8 MB.</p><div class="c"><label style="margin-top:0">Document type</label><select name="label1">${REG_LABELS.map((l) => `<option>${l}</option>`).join("")}</select><label>Photo or PDF</label><input type="file" name="file1" accept="image/*,application/pdf" required></div>`)}
