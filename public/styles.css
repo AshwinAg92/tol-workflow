@@ -269,6 +269,10 @@ select.stage-select { width:auto; padding:4px 6px; font-size:12px; border-radius
 .tp-fee-set { display:flex; gap:6px; align-items:center; }
 .tp-fee-set input { width:100px; padding:8px; border:1px solid var(--hairline); border-radius:8px; font-size:16px; }
 .modal-body label.tp-item { display:flex; align-items:center; gap:10px; padding:10px 4px; margin:0; border-bottom:1px solid var(--hairline); cursor:pointer; font-size:13px; color:var(--ink); }
+.tp-item-acts { display:flex; gap:4px; flex-shrink:0; }
+.tp-item-acts .btn-ghost { font-size:13px; padding:3px 7px; line-height:1; }
+.tp-item-editbox { display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:2px 4px 10px 34px; border-bottom:1px solid var(--hairline); }
+.tp-item-editbox[hidden] { display:none; }
 .tp-item .today-row-main { flex:1; min-width:0; }
 .modal-body .tp-item input[type="checkbox"] { width:20px; height:20px; flex-shrink:0; margin:0; }
 .modal-body .tp-item input.tp-amount { width:96px; flex-shrink:0; padding:7px 8px; border:1px solid var(--hairline); border-radius:8px; font-size:16px; text-align:right; margin:0; }

@@ -55,4 +55,6 @@ module.exports = [
     body: "Your details now ask for your nearest railway station and your nearest airport as two separate boxes, so travel can be booked either way. Add the one that's missing in ⚙️ Settings." },
   { n: 25, date: "2026-12-25", for: ["admin", "manager"], title: "✕ Clear an event from Content to finish",
     body: "Each event on the Dashboard's 📸 Content to finish card now has ✕ Clear, for when no more content is needed. It leaves the list, the reminders stop and it drops off the content team's To do." },
+  { n: 26, date: "2026-12-25", for: ["admin"], title: "✏️ Edit or delete an unpaid entry when paying",
+    body: "In Team Manager → Pay, each unpaid reimbursement, amount owed or bonus now has ✏️ (change the amount or note) and 🗑 (delete it). Fees keep their amount box; anything already paid, even in part, is fixed." },
 ];

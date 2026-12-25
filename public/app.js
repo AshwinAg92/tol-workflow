@@ -13177,6 +13177,8 @@ function openArtistPayModal(artist, data, opts = {}) {
   const firstName = artist.name.split(" ")[0];
   const digits = phoneDigits(artist.phone || "");
   const leftOf = (i) => (i.left ?? i.amount);
+  // Reimbursements, amounts owed and bonuses not yet paid (even in part) can be corrected or deleted here.
+  const editable = (i) => ["reimbursement", "due", "bonus"].includes(i.kind) && !i.paid && !(i.paidAmount > 0);
   const itemRow = (i) => {
     const { title, sub } = teamPayItemLabel(i);
     const part = i.paidAmount > 0 ? `${inr(i.paidAmount)} of ${inr(i.amount)} paid · ${inr(i.left)} left` : "";
@@ -13184,8 +13186,14 @@ function openArtistPayModal(artist, data, opts = {}) {
       <input type="checkbox" class="tp-pick" data-id="${escH(i.id)}" ${selected.has(i.id) ? "checked" : ""} />
       <span class="today-row-main"><b>${escH(title)}</b>${sub || part ? `<span class="muted small">${escH([sub, part].filter(Boolean).join(" · "))}</span>` : ""}</span>
       ${i.kind === "fee" && !(i.paidAmount > 0) ? `<input type="number" min="1" inputmode="numeric" class="tp-amount" data-id="${escH(i.id)}" value="${i.amount}" aria-label="Fee for ${escH(title)}" />` : `<span class="mono tp-amount-fixed">${inr(leftOf(i))}</span>`}
-      ${i.kind === "due" && !(i.paidAmount > 0) ? `<button type="button" class="icon-btn tp-due-del" data-id="${escH(i.id)}" title="Remove this amount owed">${ICON_X}</button>` : ""}
-    </label>`;
+      ${editable(i) ? `<span class="tp-item-acts"><button type="button" class="btn-ghost tp-item-edit" data-id="${escH(i.id)}" title="Edit the amount or note">✏️</button><button type="button" class="btn-ghost tp-item-del" data-id="${escH(i.id)}" title="Delete this entry">🗑</button></span>` : ""}
+    </label>
+    ${editable(i) ? `<div class="tp-item-editbox" data-box="${escH(i.id)}" hidden>
+      <input type="number" min="1" inputmode="numeric" class="tp-ie-amt" value="${i.amount}" aria-label="Amount" style="width:110px;" />
+      <input class="tp-ie-note" maxlength="200" value="${escH(i.notes || "")}" placeholder="What it's for" style="flex:1; min-width:140px;" />
+      <button type="button" class="btn-primary tp-ie-save" data-id="${escH(i.id)}" style="font-size:12.5px; padding:5px 12px;">Save</button>
+      <button type="button" class="btn-ghost tp-ie-cancel" data-id="${escH(i.id)}" style="font-size:12.5px; padding:5px 10px;">Cancel</button>
+    </div>` : ""}`;
   };
   const close = () => { root.innerHTML = ""; if (opts.onClose) opts.onClose(); else renderMain(); };
   root.innerHTML = `
@@ -13337,10 +13345,25 @@ function openArtistPayModal(artist, data, opts = {}) {
     try { await api("/api/team-pay/dues", { method: "POST", body: JSON.stringify({ teamId: artist.id, amount, what, leadId: q("#tpDueLead").value || null }) }); reopen(); }
     catch (err) { alert(err.message); e.currentTarget.disabled = false; }
   });
-  root.querySelectorAll(".tp-due-del").forEach((b) => b.addEventListener("click", async (e) => {
-    e.preventDefault();
-    if (!confirm("Remove this amount owed?")) return;
+  root.querySelectorAll(".tp-item-del").forEach((b) => b.addEventListener("click", async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const i = byId[b.dataset.id], { title } = teamPayItemLabel(i);
+    if (!confirm(`Delete "${title}${i.notes ? " — " + i.notes : ""}" (${inr(i.amount)})?\n\nIt won't be owed or paid any more. This can't be undone.`)) return;
     try { await api(`/api/expenses/${b.dataset.id}`, { method: "DELETE" }); reopen(); } catch (err) { alert(err.message); }
+  }));
+  root.querySelectorAll(".tp-item-edit").forEach((b) => b.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const box = root.querySelector(`.tp-item-editbox[data-box="${b.dataset.id}"]`); box.hidden = !box.hidden;
+    if (!box.hidden) box.querySelector(".tp-ie-amt").focus();
+  }));
+  root.querySelectorAll(".tp-ie-cancel").forEach((b) => b.addEventListener("click", () => { root.querySelector(`.tp-item-editbox[data-box="${b.dataset.id}"]`).hidden = true; }));
+  root.querySelectorAll(".tp-ie-save").forEach((b) => b.addEventListener("click", async () => {
+    const box = root.querySelector(`.tp-item-editbox[data-box="${b.dataset.id}"]`);
+    const amount = Math.round(Number(box.querySelector(".tp-ie-amt").value));
+    if (!(amount > 0)) return alert("Enter an amount above zero — or delete the entry instead.");
+    b.disabled = true;
+    try { await api(`/api/expenses/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ amount, notes: box.querySelector(".tp-ie-note").value.trim() }) }); reopen(); }
+    catch (err) { alert(err.message); b.disabled = false; }
   }));
   root.querySelectorAll(".tp-edit").forEach((b) => b.addEventListener("click", () => {
     root.querySelector(`.tp-edit-box[data-box="${b.dataset.id}"]`).hidden = false;
