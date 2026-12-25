@@ -7640,6 +7640,23 @@ app.delete("/api/team-id-docs/:docId", requireAuth, requireAdmin, async (req, re
 // Travellers on a share: team members plus guest musicians (picked from the Musicians
 // database for this event). Guest ids look like "g:<temp_artist id>". Guests' IDs live on
 // the musician record (or on the team record if they were promoted to Team later).
+// Sex and age (on the given date, e.g. the event day) from a person's saved details, for booking tickets.
+function sexAge(regDetails, onDate) {
+  let d = {};
+  try { d = typeof regDetails === "string" ? JSON.parse(regDetails || "{}") : (regDetails || {}); } catch (e) { d = {}; }
+  const g = String(d.gender || "").trim();
+  const sex = /^m/i.test(g) ? "Male" : /^f/i.test(g) ? "Female" : g && !/prefer|not/i.test(g) ? g[0].toUpperCase() + g.slice(1) : "";
+  let age = null;
+  const b = /^(\d{4})-(\d{2})-(\d{2})/.exec(d.dob || "");
+  if (b) {
+    const on = /^\d{4}-\d{2}-\d{2}/.test(onDate || "") ? onDate.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const [y, mo, da] = on.split("-").map(Number);
+    age = y - Number(b[1]) - (mo < Number(b[2]) || (mo === Number(b[2]) && da < Number(b[3])) ? 1 : 0);
+    if (!(age >= 0 && age < 110)) age = null;
+  }
+  return { sex, age };
+}
+const sexAgeText = (x) => [x.sex, x.age != null ? `${x.age} yrs` : ""].filter(Boolean).join(", ");
 async function loadTravellers(leadId, ids) {
   const leadIds = Array.isArray(leadId) ? leadId : [leadId]; // a combo passes all its dates
   let teamIds = ids.filter((x) => !String(x).startsWith("g:"));
@@ -7664,11 +7681,23 @@ async function loadTravellers(leadId, ids) {
   };
 }
 // Everything the "Send IDs & travel details" screen needs, in one call.
+// Sex and date of birth, filled in from the "Send IDs & travel details" window (needed to book tickets).
+app.patch("/api/team/:id/sex-dob", requireAuth, requireAdmin, async (req, res) => {
+  const m = (await pool.query("SELECT reg_details FROM team WHERE id = $1", [req.params.id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Person not found" });
+  let d = {}; try { d = JSON.parse(m.reg_details || "{}") || {}; } catch (e) { d = {}; }
+  const g = String(req.body?.gender || "").trim(), dob = String(req.body?.dob || "").trim();
+  if (g) { if (!["Male", "Female", "Other"].includes(g)) return res.status(400).json({ error: "Pick Male, Female or Other" }); d.gender = g; }
+  if (dob) { if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || dob > new Date().toISOString().slice(0, 10) || dob < "1920-01-01") return res.status(400).json({ error: "That date of birth doesn't look right" }); d.dob = dob; }
+  if (!g && !dob) return res.status(400).json({ error: "Nothing to save" });
+  await pool.query("UPDATE team SET reg_details = $1 WHERE id = $2", [JSON.stringify(d), req.params.id]);
+  res.json({ ok: true });
+});
 app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, res) => {
   const leadId = req.params.id;
   const combo = await comboLeadIds(leadId); // a combo is one trip: everyone on any of its dates, every journey
   const [assignedAll, temps, legs, shares] = await Promise.all([
-    pool.query(`SELECT team.id AS team_id, team.name, team.role, team.phone, event_assignments.status
+    pool.query(`SELECT team.id AS team_id, team.name, team.role, team.phone, team.reg_details, event_assignments.status
                 FROM event_assignments JOIN team ON team.id = event_assignments.team_id
                 WHERE event_assignments.lead_id = ANY($1) ORDER BY team.name ASC, (event_assignments.status = 'declined') ASC`, [combo]),
     pool.query("SELECT id, name, description, phone, musician_id FROM temp_artists WHERE lead_id = ANY($1) AND migrated_assignment_id IS NULL", [combo]),
@@ -7676,6 +7705,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
     pool.query("SELECT token, team_ids, created_at, expires_at, revoked FROM travel_shares WHERE lead_id = ANY($1) ORDER BY created_at DESC", [combo]),
   ]);
   const assigned = { rows: [...new Map(assignedAll.rows.map((r) => [r.team_id, r])).values()] }; // one row a person (accepted wins over declined)
+  const shareDate = (await pool.query("SELECT MIN(date) AS d FROM leads WHERE id = ANY($1)", [combo])).rows[0]?.d || null; // ages on the (first) event day
   const teamIds = assigned.rows.map((r) => r.team_id);
   const legIds = legs.rows.map((l) => l.id);
   const [ids, members] = await Promise.all([
@@ -7689,6 +7719,7 @@ app.get("/api/leads/:id/travel-share", requireAuth, requireAdmin, async (req, re
     team: [
       ...prakritiFirst(assigned.rows).map((r) => ({
         teamId: r.team_id, name: r.name, role: r.role, phone: r.phone, status: r.status,
+        ...sexAge(r.reg_details, shareDate),
         uploadBase: "team", uploadId: r.team_id,
         idDocs: ids.rows.filter((d) => d.team_id === r.team_id).map((d) => ({ ...d, url: `/api/team-id-docs/${d.id}/file` })),
       })),
@@ -9887,8 +9918,10 @@ async function tripPartsHtml(s) {
   const ticketDocs = s.include_tickets ? (await pool.query("SELECT id, original_name, mime_type, travel_leg_id FROM documents WHERE travel_leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1)) ORDER BY uploaded_at ASC", [combo])).rows : [];
   const [legs, members] = await Promise.all([
     pool.query("SELECT id, lead_id, booked_by, mode, status, from_city, to_city, departure_at, arrival_at, preferred_service, travel_class, food_included, departure_time, arrival_time, group_id, trip_order, return_ticket FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1) ORDER BY departure_at ASC NULLS LAST, created_at ASC", [combo]),
-    pool.query("SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name, team.own_room FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
+    pool.query("SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name, team.own_room, team.reg_details FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id IN (SELECT id FROM travel_legs WHERE lead_id = ANY($1) OR to_lead_id = ANY($1) OR from_lead_id = ANY($1))", [combo]),
   ]);
+  const tripDate = (await pool.query("SELECT MIN(date) AS d FROM leads WHERE id = ANY($1)", [combo])).rows[0]?.d || null;
+  members.rows.forEach((m) => { m.sexAge = sexAgeText(sexAge(m.reg_details, tripDate)); delete m.reg_details; });
   legs.rows = orderLegs(legs.rows.filter((l) => l.mode !== "stay"));
   members.rows = prakritiFirst(members.rows);
   const sent = (await pool.query("SELECT d.travel_leg_id, d.original_name, f.uploaded_at FROM travel_share_files f JOIN documents d ON d.id = f.document_id WHERE f.lead_id = ANY($1) ORDER BY f.uploaded_at ASC", [combo])).rows;
@@ -9902,7 +9935,7 @@ async function tripPartsHtml(s) {
     const partly = !isBooked && on.some((m) => m.booked);
     const right = isBooked ? `<b style="color:#1C7A80">✓ Booked</b>` : notYours(l) ? `<b style="color:#1C7A80">No need to book</b>` : `<b style="color:#A6432B">${partly ? `${on.filter((m) => m.booked).length} of ${on.length} booked` : "To be booked"}</b>`;
     const note = notYours(l) && !isBooked ? `<div class="m" style="margin-top:4px;color:#1C7A80"><b>No need to book this one</b> — ${l.booked_by === "tol" && combo.includes(l.lead_id) ? "Team Together, Out Loud is booking it." : "it is being booked separately, so please skip it to avoid double booking."}</div>` : "";
-    const pax = `<div class="lg"><h4>👥 Passengers (${on.length})</h4><ol class="pax">${on.map((m) => `<li>${escHtml(m.name)}${partly ? (m.booked ? ' <span class="bk">✓ booked</span>' : ' <span class="tb">to be booked</span>') : ""}</li>`).join("")}</ol></div>`;
+    const pax = `<div class="lg"><h4>👥 Passengers (${on.length})</h4><ol class="pax">${on.map((m) => `<li>${escHtml(m.name)}${m.sexAge ? ` <span class="m">· ${escHtml(m.sexAge)}</span>` : ""}${partly ? (m.booked ? ' <span class="bk">✓ booked</span>' : ' <span class="tb">to be booked</span>') : ""}</li>`).join("")}</ol></div>`;
     const tickets = ticketDocs.filter((d) => d.travel_leg_id === l.id).map((d) => { const url = `/trip/${tok}/ticket/${d.id}`; return `<div style="margin-top:8px"><span class="m">\ud83c\udfab ${escHtml(d.original_name)}</span>${/^image\//i.test(d.mime_type || "") && !/hei[cf]/i.test(d.mime_type) ? `<br><img src="${url}" alt="Ticket">` : ""}<br><a href="${url}" target="_blank" rel="noopener">Open ticket</a></div>`; }).join("");
     const mine = sent.filter((x) => x.travel_leg_id === l.id);
     const isRet = !!String(l.arrival_at || "").trim();

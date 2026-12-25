@@ -9244,7 +9244,7 @@ async function openTravelShareModal(leadId) {
       `Here are the travel details and ID cards of our team for *${packageName(lead.event_type)} on ${fmtDate(lead.date)}${lead.city && lead.city.trim() ? ` in ${lead.city.trim()}` : ""}* so you can book the tickets.`,
       "",
       `👥 *Team travelling (${people.length}):*`,
-      ...people.map((t, i) => `${i + 1}. ${t.name}`),
+      ...people.map((t, i) => { const sa = [t.sex, t.age != null ? `${t.age} yrs` : ""].filter(Boolean).join(", "); return `${i + 1}. ${t.name}${sa ? ` (${sa})` : ""}`; }),
       "",
       legs.length ? "✈️ *Travel plan:*" : "✈️ Travel plan: we will share it shortly.",
       ...legs.flatMap((l, li) => {
@@ -9309,9 +9309,15 @@ async function openTravelShareModal(leadId) {
               <div class="card" style="padding:10px 12px; margin-bottom:8px;" data-team-id="${t.teamId}">
                 <label style="display:flex; gap:10px; align-items:center; margin:0; cursor:pointer;">
                   <input type="checkbox" class="ts-pick" data-team-id="${t.teamId}" ${selected.has(t.teamId) ? "checked" : ""} style="width:auto;" />
-                  <span style="font-weight:700;">${esc(t.name)}</span><span class="muted small">${esc(t.role || "")}${t.guest ? " · guest musician" : ""}${t.status === "declined" ? " · declined" : t.status === "pending" ? " · not yet accepted" : ""}</span>
+                  <span style="font-weight:700;">${esc(t.name)}</span><span class="muted small">${[t.sex, t.age != null ? t.age + " yrs" : ""].filter(Boolean).map(esc).join(", ")}${t.sex || t.age != null ? " · " : ""}${esc(t.role || "")}${t.guest ? " · guest musician" : ""}${t.status === "declined" ? " · declined" : t.status === "pending" ? " · not yet accepted" : ""}</span>
                 </label>
                 <div style="margin:6px 0 0 28px;">
+                  ${!t.guest && (!t.sex || t.age == null) ? `<div class="ts-sa" data-team-id="${t.teamId}" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12.5px; margin-bottom:6px; color:#8A5A1F;">
+                    <span>⚠ ${!t.sex && t.age == null ? "Sex and age" : !t.sex ? "Sex" : "Age"} not saved:</span>
+                    ${!t.sex ? `<select class="ts-sa-sex" style="width:auto; font-size:12.5px; padding:3px 6px;"><option value="">Sex…</option><option>Male</option><option>Female</option><option>Other</option></select>` : ""}
+                    ${t.age == null ? `<label style="display:flex; gap:4px; align-items:center; margin:0;">Date of birth <input type="date" class="ts-sa-dob" style="width:auto; font-size:12.5px; padding:3px 6px;" /></label>` : ""}
+                    <button class="btn-ghost ts-sa-save" style="font-size:12px; padding:3px 10px;">Save</button>
+                  </div>` : ""}
                   ${t.idDocs.length === 0 ? `<div style="color:#A6432B; font-size:12.5px; margin-bottom:6px;">⚠ No ID card saved yet</div>` : t.idDocs.map((d) => `
                     <div style="display:flex; gap:8px; align-items:center; font-size:12.5px; margin-bottom:4px;">
                       <span>✓ ${esc(d.label || d.original_name)}</span>
@@ -9453,6 +9459,20 @@ async function openTravelShareModal(leadId) {
     });
     const tk = root.querySelector("#tsIncludeTickets");
     if (tk) tk.addEventListener("change", () => { keepInputs(); includeTickets = tk.checked; msgOverride = null; render(); });
+    // Fill in a missing sex / date of birth right here; it is saved to their profile.
+    root.querySelectorAll(".ts-sa-save").forEach((btn) => btn.addEventListener("click", async () => {
+      const box = btn.closest(".ts-sa"), id = box.dataset.teamId;
+      const gender = box.querySelector(".ts-sa-sex")?.value || "", dob = box.querySelector(".ts-sa-dob")?.value || "";
+      if (!gender && !dob) return alert("Pick the sex or enter the date of birth first.");
+      btn.disabled = true;
+      try {
+        await api(`/api/team/${id}/sex-dob`, { method: "PATCH", body: JSON.stringify({ gender, dob }) });
+        keepInputs();
+        data = await api(`/api/leads/${leadId}/travel-share`);
+        msgOverride = null;
+        render();
+      } catch (err) { alert(err.message); btn.disabled = false; }
+    }));
     root.querySelectorAll(".ts-pick").forEach((cb) => cb.addEventListener("change", () => {
       keepInputs();
       if (cb.checked) selected.add(cb.dataset.teamId); else selected.delete(cb.dataset.teamId);

@@ -47,4 +47,6 @@ module.exports = [
     body: "Windows now glide in and out, and on a phone they open as a sheet from the bottom: drag the top down to close it. The Save and Close buttons stay in view at the bottom of long windows, bars are frosted glass, and buttons give a soft press when tapped. A red “Not saved” note can be swiped away." },
   { n: 21, date: "2026-12-25", for: ["artist", "social"], title: "✨ Smoother taps",
     body: "Buttons now give a soft press when tapped, and a red “Not saved” note can be swiped away." },
+  { n: 22, date: "2026-12-25", for: ["admin"], title: "🪪 Sex and age in travel details",
+    body: "“Send IDs & travel details to client” now lists each person with their sex and age (on the event day), in the WhatsApp message and on the client’s travel link, for booking tickets. Anyone missing them gets small Sex and Date of birth boxes right in that window — fill and Save." },
 ];
