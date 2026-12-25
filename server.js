@@ -10154,6 +10154,32 @@ function profileGaps(m, idCount) {
   const have = { email: m.email, phone: String(m.phone || "").replace(/\D/g, "").length >= 10, idDoc: idCount > 0, bank: (b.account && b.ifsc) || b.upi };
   return PROFILE_FIELDS.filter((x) => !(x.k in have ? have[x.k] : d[x.k])).map((x) => x.k);
 }
+// An admin fills in someone's personal details by hand (✏️ Edit details on their card, or Complete details → ✏️ Fill in).
+// Only the fields sent change; bank details only for admins who can see money.
+app.patch("/api/team/:id/personal", requireAuth, requireAdmin, async (req, res) => {
+  const m = (await pool.query("SELECT id, name, phone, email, reg_details, bank FROM team WHERE id = $1", [req.params.id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Person not found" });
+  const b = req.body || {};
+  const email = b.email !== undefined ? cleanText(b.email, 120) : m.email;
+  const phone = b.phone !== undefined ? cleanText(b.phone, 20) : m.phone;
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "That email address doesn't look right." });
+  if (phone && phone.replace(/\D/g, "").length < 10) return res.status(400).json({ error: "That phone number looks too short." });
+  const details = { ...parseJson(m.reg_details) };
+  const inD = b.details || {};
+  for (const [k, n] of Object.entries(PROFILE_KEYS)) if (inD[k] !== undefined) details[k] = cleanText(inD[k], n) || "";
+  if (details.dob && !isDayString(details.dob)) return res.status(400).json({ error: "Please pick a valid date of birth." });
+  let bank = parseJson(m.bank);
+  if (b.bank && canSeeMoney(req.user)) {
+    const r = cleanBank(b.bank);
+    if (r.error) return res.status(400).json({ error: r.error });
+    bank = r.bank;
+  }
+  const hasBank = Object.values(bank || {}).some(Boolean);
+  await pool.query("UPDATE team SET phone = $1, email = $2, reg_details = $3, bank = $4 WHERE id = $5",
+    [phone || null, email || null, JSON.stringify(details), hasBank ? JSON.stringify(bank) : null, m.id]);
+  logActivity(req, `Filled in personal details for ${m.name}`, null);
+  res.json({ id: m.id, phone: phone || null, email: email || null, reg_details: JSON.stringify(details), ...(canSeeMoney(req.user) ? { bank: hasBank ? bank : null } : {}) });
+});
 app.get("/api/team/profile-gaps", requireAuth, requireAdmin, async (req, res) => {
   const rows = (await pool.query("SELECT id, name, kind, phone, email, reg_details, bank, portal_token, profile_updated_at FROM team ORDER BY name")).rows;
   const ids = (await pool.query("SELECT team_id, count(*)::int n FROM team_id_docs GROUP BY team_id")).rows;

@@ -49,4 +49,6 @@ module.exports = [
     body: "Buttons now give a soft press when tapped, and a red “Not saved” note can be swiped away." },
   { n: 22, date: "2026-12-25", for: ["admin"], title: "🪪 Sex and age in travel details",
     body: "“Send IDs & travel details to client” now lists each person with their sex and age (on the event day), in the WhatsApp message and on the client’s travel link, for booking tickets. Anyone missing them gets small Sex and Date of birth boxes right in that window — fill and Save." },
+  { n: 23, date: "2026-12-25", for: ["admin"], title: "📋 Fill in anyone's details yourself",
+    body: "Every team member's profile now shows 📋 Personal details, with “Not given” for anything missing. Tap ✏️ Edit details to fill them in (date of birth, gender, address, emergency contact, station, food, bank or UPI…). Team Manager → 📋 Complete details also has ✏️ Fill in next to each person, so you don't have to send them the form." },
 ];

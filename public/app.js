@@ -8790,10 +8790,72 @@ function wireArtistHistory(box, url) {
 
 // One line of someone's bank details, for admins paying them.
 const bankLine = (b, esc = escH) => [b.holder ? esc(b.holder) : "", b.account ? `A/c <b>${esc(b.account)}</b>` : "", b.ifsc ? `IFSC <b>${esc(b.ifsc)}</b>` : "", b.bankName ? esc(b.bankName) : "", b.upi ? `UPI <b>${esc(b.upi)}</b>` : "", b.pan ? `PAN ${esc(b.pan)}` : ""].filter(Boolean).join(" · ");
+// ✏️ Fill in someone's personal details by hand (admins). Saves into their profile, same fields as their own ⚙️ Settings.
+function openPersonalDetailsEditor(member, onSaved) {
+  const root = document.getElementById("modalRoot");
+  let d = {}; try { d = member.reg_details ? JSON.parse(member.reg_details) : {}; } catch { d = {}; }
+  const canBank = "bank" in member;
+  let bk = member.bank || {}; if (typeof bk === "string") { try { bk = JSON.parse(bk) || {}; } catch { bk = {}; } }
+  const v = (x) => escH(x || "");
+  const sel = (id, opts, cur) => `<select id="${id}"><option value="">—</option>${opts.map((o) => `<option ${o === cur ? "selected" : ""}>${o}</option>`).join("")}${cur && !opts.includes(cur) ? `<option selected>${escH(cur)}</option>` : ""}</select>`;
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay"><div class="modal-card" style="width:560px; max-width:96vw;">
+      <div class="modal-head"><h3>✏️ Details — ${escH(member.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-body">
+        <p class="muted small" style="margin-top:0;">Fill in what you know; leave the rest blank. It saves into their profile (they see the same in their ⚙️ Settings).</p>
+        <div class="row-2"><div><label>Name as on ID</label><input id="pdLegal" maxlength="120" value="${v(d.legalName)}" placeholder="${v(member.name)}" /></div><div><label>Email</label><input id="pdEmail" type="email" maxlength="120" value="${v(member.email)}" /></div></div>
+        <div class="row-2"><div><label>WhatsApp number</label><input id="pdPhone" type="tel" maxlength="20" value="${v(member.phone)}" /></div><div><label>Instagram</label><input id="pdInsta" maxlength="80" value="${v(d.instagram)}" placeholder="@handle" /></div></div>
+        <div class="row-2"><div><label>Date of birth</label><input id="pdDob" type="date" value="${v(d.dob)}" /></div><div><label>Gender (for tickets)</label>${sel("pdGender", ["Male", "Female", "Other"], d.gender)}</div></div>
+        <label>Home address</label><textarea id="pdAddress" rows="2" maxlength="300">${v(d.address)}</textarea>
+        <div class="row-2"><div><label>Emergency contact name</label><input id="pdEmName" maxlength="80" value="${v(d.emergencyName)}" /></div><div><label>Emergency contact phone</label><input id="pdEmPhone" type="tel" maxlength="20" value="${v(d.emergencyPhone)}" /></div></div>
+        <div class="row-2"><div><label>Nearest station / airport</label><input id="pdStation" maxlength="120" value="${v(d.nearestStation)}" /></div><div><label>Food preference</label>${sel("pdFood", ["Vegetarian", "Jain", "Eggetarian", "Non-vegetarian"], d.foodPref)}</div></div>
+        <label>Medical (allergies, anything we should know)</label><input id="pdMedical" maxlength="300" value="${v(d.medical)}" />
+        ${canBank ? `<div class="section-label" style="margin-top:14px;">🏦 Bank or UPI</div>
+        <div class="row-2"><div><label>UPI ID</label><input id="pdUpi" maxlength="80" value="${v(bk.upi)}" placeholder="name@bank" /></div><div><label>Account holder</label><input id="pdHolder" maxlength="120" value="${v(bk.holder)}" /></div></div>
+        <div class="row-2"><div><label>Account number</label><input id="pdAccount" inputmode="numeric" maxlength="24" value="${v(bk.account)}" /></div><div><label>IFSC</label><input id="pdIfsc" maxlength="11" value="${v(bk.ifsc)}" style="text-transform:uppercase;" /></div></div>
+        <div class="row-2"><div><label>Bank name</label><input id="pdBankName" maxlength="120" value="${v(bk.bankName)}" /></div><div><label>PAN</label><input id="pdPan" maxlength="10" value="${v(bk.pan)}" style="text-transform:uppercase;" /></div></div>` : ""}
+        <p class="muted small" style="margin-bottom:0;">ID cards are uploaded on their card, under 🪪 ID cards.</p>
+        <p class="small" id="pdMsg" style="color:#A6432B; margin-bottom:0;"></p>
+      </div>
+      <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Cancel</button><button class="btn-primary" id="pdSave">Save details</button></div>
+    </div></div>`;
+  const q = (id) => root.querySelector("#" + id);
+  const hasPrev = () => !!root.querySelector(".modal-back") && root.querySelector(".modal-back").title.startsWith("Back to ") && !/the page$/.test(root.querySelector(".modal-back").title);
+  const leave = () => { if (hasPrev()) root.querySelector(".modal-back").click(); else root.innerHTML = ""; };
+  q("closeModal").addEventListener("click", leave);
+  q("cancelModal").addEventListener("click", leave);
+  q("pdSave").addEventListener("click", async () => {
+    const val = (id) => (q(id) ? q(id).value.trim() : undefined);
+    const body = {
+      email: val("pdEmail"), phone: val("pdPhone"),
+      details: { legalName: val("pdLegal"), dob: val("pdDob"), gender: val("pdGender"), instagram: val("pdInsta"), address: val("pdAddress"), nearestStation: val("pdStation"), foodPref: val("pdFood"), medical: val("pdMedical"), emergencyName: val("pdEmName"), emergencyPhone: val("pdEmPhone") },
+      ...(canBank ? { bank: { upi: val("pdUpi"), holder: val("pdHolder"), account: val("pdAccount"), ifsc: (val("pdIfsc") || "").toUpperCase(), bankName: val("pdBankName"), pan: (val("pdPan") || "").toUpperCase() } } : {}),
+    };
+    const btn = q("pdSave"); btn.disabled = true; q("pdMsg").textContent = "";
+    try {
+      const r = await api(`/api/team/${member.id}/personal`, { method: "PATCH", body: JSON.stringify(body) });
+      Object.assign(member, r);
+      const t = (typeof TEAM !== "undefined" ? TEAM : []).find((x) => x.id === member.id); if (t && t !== member) Object.assign(t, r);
+      leave();
+      if (onSaved) onSaved(member);
+    } catch (err) { q("pdMsg").textContent = err.message; btn.disabled = false; }
+  });
+}
 function wireMemberIdSection(box, member, base = "team") {
   const esc = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   let details = null;
   try { details = member.reg_details ? JSON.parse(member.reg_details) : null; } catch { details = null; }
+  // Personal details: shown for everyone on the team (gaps say "Not given"), with ✏️ Edit details for admins.
+  const personalDetailsHtml = () => {
+    const d = details || {};
+    if (base !== "team" && !Object.values(d).some(Boolean)) return "";
+    const rows = [["Name as on ID", d.legalName], ...(base === "team" ? [["Email", member.email]] : []), ["Date of birth", d.dob ? fmtDate(d.dob) : ""], ["Gender", d.gender], ["Home address", d.address], ["Emergency contact", [d.emergencyName, d.emergencyPhone].filter(Boolean).join(" · ")], ["Nearest station / airport", d.nearestStation], ["Food", d.foodPref], ["Medical", d.medical], ["Instagram", d.instagram]];
+    const edit = base === "team" && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost pd-edit" type="button" style="font-size:12px; padding:3px 10px; font-weight:600;">✏️ Edit details</button>` : "";
+    return `<div style="margin-top:10px; border:1px solid #EFE4D2; border-radius:10px; padding:8px 12px; background:#FFFCF7;">
+      <div style="font-weight:700; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; gap:8px;">📋 Personal details ${edit}</div>
+      ${rows.filter(([k, v]) => v || base === "team").map(([k, v]) => `<div style="display:flex; gap:10px; justify-content:space-between; font-size:13px; padding:4px 0; border-top:1px dashed #F0E6D8;"><span class="muted">${k}</span><span style="text-align:right;${v ? "" : " color:#C2B29C;"}">${v ? esc(v) : "Not given"}</span></div>`).join("")}
+    </div>`;
+  };
   async function draw() {
     let docs = [];
     try { docs = await api(`/api/${base}/${member.id}/id-docs`); } catch { docs = []; }
@@ -8810,11 +8872,9 @@ function wireMemberIdSection(box, member, base = "team") {
           <input id="emIdFile" type="file" multiple accept="image/*,application/pdf" style="display:none;" /></label>
         <span id="emIdStatus" class="muted small"></span>
       </div>
-      ${details && Object.values(details).some(Boolean) ? `<div style="margin-top:10px; border:1px solid #EFE4D2; border-radius:10px; padding:8px 12px; background:#FFFCF7;">
-        <div style="font-weight:700; margin-bottom:4px;">📋 Personal details</div>
-        ${[["Name as on ID", details.legalName], ["Date of birth", details.dob ? fmtDate(details.dob) : ""], ["Gender", details.gender], ["Home address", details.address], ["Emergency contact", [details.emergencyName, details.emergencyPhone].filter(Boolean).join(" · ")], ["Nearest station / airport", details.nearestStation], ["Food", details.foodPref], ["Medical", details.medical], ["Instagram", details.instagram], ["Fee expectation", details.feeExpectation], ["Notes", details.notes]].filter(([, v]) => v).map(([k, v]) => `<div style="display:flex; gap:10px; justify-content:space-between; font-size:13px; padding:4px 0; border-top:1px dashed #F0E6D8;"><span class="muted">${k}</span><span style="text-align:right;">${esc(v)}</span></div>`).join("")}
-      </div>` : ""}
+      ${personalDetailsHtml()}
       ${member.bank && Object.values(member.bank).some(Boolean) ? `<div class="small" style="margin-top:8px; line-height:1.5; background:#F3F8F6; border-radius:8px; padding:6px 9px;"><b>🏦 Bank:</b> ${bankLine(member.bank, esc)}</div>` : ""}`;
+    box.querySelector(".pd-edit")?.addEventListener("click", () => openPersonalDetailsEditor(member, (m) => { try { details = m.reg_details ? JSON.parse(m.reg_details) : null; } catch { details = null; } draw(); }));
     box.querySelectorAll(".id-del").forEach((b) => b.addEventListener("click", async () => {
       if (!confirm("Remove this ID card?")) return;
       await api(`/api/team-id-docs/${b.dataset.id}`, { method: "DELETE" });
@@ -8859,6 +8919,7 @@ async function openCompleteDetailsModal() {
                 <div class="small" style="margin-top:3px; color:${p.missing.length ? "#A6432B" : "#2E6B3E"};">${p.missing.length ? "Missing: " + p.missing.map((k) => label[k] || k).join(", ") : "✓ All details in"}</div>
                 ${p.updatedAt ? `<div class="muted small">Last updated ${fmtDate(String(p.updatedAt).slice(0, 10))}</div>` : ""}</div>
               ${p.missing.length ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn-ghost" data-cd-fill="${p.id}" style="font-size:12.5px; padding:5px 10px;">✏️ Fill in</button>
                 <button class="btn-ghost" data-cd-wa="${p.id}" style="font-size:12.5px; padding:5px 10px;" ${waNum(p).length >= 10 ? "" : "disabled title=\"No phone number\""}>💬 WhatsApp</button>
                 <button class="btn-ghost" data-cd-mail="${p.id}" style="font-size:12.5px; padding:5px 10px;" ${p.email ? "" : "disabled title=\"No email yet\""}>✉️ Email</button>
                 <button class="btn-ghost" data-cd-copy="${p.id}" style="font-size:12.5px; padding:5px 10px;">🔗 Copy link</button>
@@ -8881,6 +8942,12 @@ async function openCompleteDetailsModal() {
     root.querySelectorAll("[data-cd-mail]").forEach((b) => b.addEventListener("click", async () => {
       const p = data.people.find((x) => x.id === b.dataset.cdMail); b.disabled = true;
       try { await linkFor(p.id, { email: true }); b.textContent = "✓ Emailed"; } catch (err) { alert(err.message); b.disabled = false; }
+    }));
+    root.querySelectorAll("[data-cd-fill]").forEach((b) => b.addEventListener("click", async () => {
+      let m = (typeof TEAM !== "undefined" ? TEAM : []).find((x) => x.id === b.dataset.cdFill);
+      if (!m || !("reg_details" in m)) { try { TEAM = await api("/api/team"); } catch {} m = (typeof TEAM !== "undefined" ? TEAM : []).find((x) => x.id === b.dataset.cdFill); }
+      if (!m) return alert("Couldn't open their details — refresh and try again.");
+      openPersonalDetailsEditor(m, async () => { try { data = await api("/api/team/profile-gaps"); } catch {} draw(); });
     }));
     root.querySelectorAll("[data-cd-copy]").forEach((b) => b.addEventListener("click", async () => {
       try { const r = await linkFor(b.dataset.cdCopy); try { await navigator.clipboard.writeText(r.url); b.textContent = "✓ Copied"; } catch { prompt("Copy this link:", r.url); } } catch (err) { alert(err.message); }
