@@ -1186,13 +1186,33 @@ app.delete("/api/team/:id", requireAuth, requireAdmin, async (req, res) => {
   // Unlink (not delete) financial/assignment records so history is preserved,
   // then remove the login and the team member themselves. Deleting the team
   // row directly would otherwise fail — expenses/event_assignments reference it.
-  await pool.query("UPDATE expenses SET team_id = NULL WHERE team_id = $1", [req.params.id]);
-  await pool.query("DELETE FROM event_assignments WHERE team_id = $1", [req.params.id]);
-  await pool.query("DELETE FROM notifications WHERE team_id = $1", [req.params.id]);
-  await pool.query("UPDATE tasks SET assigned_to = NULL WHERE assigned_to = $1", [req.params.id]);
-  await pool.query("UPDATE leads SET assigned_to = NULL WHERE assigned_to = $1", [req.params.id]);
-  await pool.query("DELETE FROM users WHERE team_id = $1", [req.params.id]);
-  await pool.query("DELETE FROM team WHERE id = $1", [req.params.id]);
+  const who = (await pool.query("SELECT name FROM team WHERE id = $1", [req.params.id])).rows[0];
+  if (!who) return res.status(404).json({ error: "They're already removed — refresh the page." });
+  // Payments must keep their person (bank ledgers rely on it), so someone who was ever paid can't be deleted.
+  const paid = Number((await pool.query("SELECT COUNT(*)::int AS n FROM team_payouts WHERE team_id = $1", [req.params.id])).rows[0].n);
+  if (paid) return res.status(400).json({ error: `Can't remove ${who.name} — they have ${paid} payment${paid > 1 ? "s" : ""} on record, which must stay in the books. If this is a duplicate entry, use ⚠ Review & merge on the Artists tab to fold it into their main entry instead.` });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const id = req.params.id;
+    await client.query("UPDATE expenses SET team_id = NULL WHERE team_id = $1", [id]);
+    await client.query("DELETE FROM event_assignments WHERE team_id = $1", [id]);
+    await client.query("DELETE FROM notifications WHERE team_id = $1", [id]);
+    await client.query("UPDATE notifications SET from_team_id = NULL WHERE from_team_id = $1", [id]);
+    await client.query("DELETE FROM travel_leg_members WHERE team_id = $1", [id]);
+    await client.query("UPDATE travel_legs SET team_id = NULL WHERE team_id = $1", [id]);
+    await client.query("UPDATE musicians SET team_id = NULL WHERE team_id = $1", [id]);
+    await client.query("UPDATE tasks SET assigned_to = NULL WHERE assigned_to = $1", [id]);
+    await client.query("UPDATE leads SET assigned_to = NULL WHERE assigned_to = $1", [id]);
+    await client.query("DELETE FROM users WHERE team_id = $1", [id]);
+    await client.query("DELETE FROM team WHERE id = $1", [id]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Remove team member failed:", err.message);
+    return res.status(500).json({ error: `Couldn't remove ${who.name} — nothing was changed. (${err.detail || err.message})` });
+  } finally { client.release(); }
+  logActivity(req, `Removed ${who.name} from the team`, null);
   res.status(204).end();
 });
 
