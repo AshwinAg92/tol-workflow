@@ -1311,7 +1311,7 @@ app.get("/api/leads", requireAuth, async (req, res) => {
         LEFT(tl.departure_at, 10) AS d1, LEFT(COALESCE(NULLIF(tl.arrival_at, ''), tl.departure_at), 10) AS d2,
         l.name AS lead_name, l.combo_group_id
       FROM travel_legs tl JOIN leads l ON l.id = tl.lead_id
-      WHERE tl.departure_at IS NOT NULL AND tl.departure_at <> ''`)).rows;
+      WHERE tl.departure_at IS NOT NULL AND tl.departure_at <> '' AND l.stage NOT IN ('Cancelled', 'Not Interested')`)).rows;
     rows.forEach((l) => {
       if (!l.date || !["New", "Follow-up", "Interested", "Tentative"].includes(l.stage)) return;
       const seen = new Set();
@@ -3990,6 +3990,7 @@ app.get("/api/travel-context", requireAuth, requireCapability("assign_team"), as
   const legs = (await pool.query(`
     SELECT tl.id, tl.lead_id, tl.departure_at, tl.arrival_at, tl.from_city, tl.to_city, l.name AS lead_name
     FROM travel_legs tl LEFT JOIN leads l ON l.id = tl.lead_id WHERE tl.departure_at IS NOT NULL AND tl.departure_at <> ''
+      AND COALESCE(l.stage, '') NOT IN ('Cancelled', 'Not Interested') -- journeys of a called-off event don't keep anyone busy
   `)).rows;
   const mem = legs.length ? (await pool.query("SELECT leg_id, team_id FROM travel_leg_members WHERE leg_id = ANY($1)", [legs.map((l) => l.id)])).rows : [];
   const shaped = await hideAdminTravel(req.user, legs.map((l) => ({ ...l, members: mem.filter((m) => m.leg_id === l.id).map((m) => ({ teamId: m.team_id })) })));
@@ -4085,6 +4086,7 @@ async function sameDayTravelClashes({ teamIds, departureAt, arrivalAt, fromCity,
     JOIN team ON team.id = tlm.team_id
     LEFT JOIN leads l ON l.id = tl.lead_id
     WHERE tlm.team_id = ANY($1) AND COALESCE(tl.mode, '') <> 'stay' AND ($3::text IS NULL OR tl.id <> $3)
+      AND COALESCE(l.stage, '') NOT IN ('Cancelled', 'Not Interested')
       AND (LEFT(COALESCE(tl.departure_at, ''), 10) = ANY($2) OR LEFT(COALESCE(tl.arrival_at, ''), 10) = ANY($2))`, [teamIds, days, excludeLegId || null])).rows;
   const byPerson = new Map();
   for (const o of rows) {
