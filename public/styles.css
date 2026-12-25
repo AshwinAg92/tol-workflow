@@ -725,6 +725,8 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tp-filter { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:14px; }
 .tp-filter label, .tp-edit-form label { display:block; font-size:12.5px; color:var(--muted, #8A6A54); margin:0 0 4px; }
 .tp-by { display:flex; justify-content:space-between; gap:10px; width:100%; padding:9px 0; border:0; border-top:1px solid var(--hairline); background:none; font:inherit; color:inherit; text-align:left; cursor:pointer; }
+.tp-pay-row:hover { background:rgba(201,138,27,.06); }
+.tp-entry-focus { background:#FFF6E8; border-radius:10px; padding-left:8px; padding-right:8px; box-shadow:0 0 0 2px #E8B86A inset; }
 .tp-entry:last-child { border-bottom:0; }
 .tp-entry-head { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
 .tp-entry-btns { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }

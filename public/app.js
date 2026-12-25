@@ -12676,9 +12676,9 @@ function drawTeamPayments(box, data, reload) {
     <div class="card" style="margin-bottom:14px;">
       <div class="tp-total" style="margin:0;"><span>${shown.length} payment${shown.length === 1 ? "" : "s"}${one ? ` to ${escH(one.name)}` : ""}</span><b class="mono" style="color:var(--success);">${inr(sum(shown))}</b></div>
       ${one ? `<div class="ev-money" style="margin-top:10px;"><div><span class="muted small">Paid in all</span><b class="mono" style="color:var(--success);">${inr(one.paidTotal)}</b></div><div><span class="muted small">${one.owedNow < 0 ? "Balance" : "Owed now"}</span><b class="mono" style="color:${one.owedNow > 0 ? "var(--danger)" : "inherit"};">${inr(one.owedNow)}</b></div><div><span class="muted small">Coming up</span><b class="mono">${inr(one.upcoming)}</b></div></div><div class="tp-entry-btns"><button class="btn-primary" id="tpfPay">💸 Pay ${escH(one.name.split(" ")[0])}</button><button class="btn-ghost" id="tpfAdv">Pay advance</button><button class="btn-ghost" id="tpfLedger">📒 Ledger</button></div>`
-        : Object.keys(by).length > 1 ? `<div style="margin-top:8px;">${Object.values(by).sort((x, y) => y.t - x.t).map((x) => `<button class="tp-by" data-by="${escH(x.a.id)}"><span>${escH(x.a.name)} <span class="muted small">${x.n} payment${x.n === 1 ? "" : "s"}</span></span><span class="mono">${inr(x.t)} ›</span></button>`).join("")}</div>` : ""}
+        : ""}
     </div>
-    ${shown.length ? Object.keys(months).sort((a, b) => b.localeCompare(a)).map((k) => `<div class="card" style="margin-bottom:14px;"><div class="ev-exp-group" style="margin-top:0;"><span>${monthName(k)}</span><span class="mono">${inr(sum(months[k]))}</span></div>${months[k].map((e) => teamPayEntryHtml(e, { name: !one })).join("")}</div>`).join("")
+    ${shown.length ? Object.keys(months).sort((a, b) => b.localeCompare(a)).map((k) => `<div class="card" style="margin-bottom:14px;"><div class="ev-exp-group" style="margin-top:0;"><span>${monthName(k)}</span><span class="mono">${inr(sum(months[k]))}</span></div>${months[k].map((e) => `<button type="button" class="tp-by tp-pay-row" data-open-pay="${escH(e.key)}" title="Open this payment"><span><span class="mono">${e.date ? fmtDate(e.date) : "Date not noted"}</span> · <b>${escH(e.a.name)}</b>${e.hand ? ` <span class="muted small">(marked paid on the event)</span>` : ""}</span><span class="mono">${inr(e.amount)} ›</span></button>`).join("")}</div>`).join("")
       : `<div class="card"><p class="muted" style="margin:0;">No payments${one ? ` to ${escH(one.name)}` : ""} here${all.length ? `. There ${all.length === 1 ? "is 1" : `are ${all.length}`} in all.` : " yet."}</p>${all.length ? `<button class="btn-ghost" id="tpfAll" style="margin-top:8px;">Show all time</button>` : ""}</div>`}`;
   const redraw = () => drawTeamPayments(box, data, reload), $ = (s) => box.querySelector(s);
   $("#tpfPeriod").addEventListener("change", (e) => { v.period = e.target.value; redraw(); });
@@ -12690,7 +12690,12 @@ function drawTeamPayments(box, data, reload) {
   $("#tpfAdv")?.addEventListener("click", () => openAdvanceModal(data, one.id));
   $("#tpfLedger")?.addEventListener("click", () => openArtistLedger(one.id));
   box.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => { v.artist = b.dataset.by; const s = document.getElementById("tpArtistQ"); if (s) s.value = (TEAM.find((m) => m.id === v.artist) || {}).name || ""; redraw(); }));
-  wireTeamPayEntries(box, shown, data, reload);
+  // Each payment opens its person's 🧾 Payment history at that payment, with Edit open (which events it covered, amount, date, way).
+  box.querySelectorAll("[data-open-pay]").forEach((b) => b.addEventListener("click", () => {
+    const e = shown.find((x) => x.key === b.dataset.openPay); if (!e) return;
+    let changed = false;
+    openArtistPaymentHistory(e.a.id, { focus: e.key, onChange: () => { changed = true; }, onClose: () => { if (changed) reload(); } });
+  }));
 }
 
 // Events an artist played or is booked on (from their fees), newest first, for picking one.
@@ -13145,7 +13150,11 @@ async function openArtistPaymentHistory(teamId, opts = {}) {
     </div>`;
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
-  wireTeamPayEntries(root, entries, data, async () => { if (opts.onChange) opts.onChange(); await openArtistPaymentHistory(teamId, opts); });
+  wireTeamPayEntries(root, entries, data, async () => { if (opts.onChange) opts.onChange(); await openArtistPaymentHistory(teamId, { ...opts, focus: null }); });
+  if (opts.focus) {
+    const row = root.querySelector(`.tp-entry[data-entry="${CSS.escape(opts.focus)}"]`);
+    if (row) { row.classList.add("tp-entry-focus"); row.querySelector('[data-pe="edit"]')?.click(); setTimeout(() => row.scrollIntoView({ block: "center", behavior: "smooth" }), 350); }
+  }
   root.querySelector("#phPay")?.addEventListener("click", () => { root.innerHTML = ""; const full = data.artists.find((x) => x.id === teamId); if (full) openArtistPayModal(full, data, opts.onClose ? { onClose: opts.onClose } : {}); });
 }
 

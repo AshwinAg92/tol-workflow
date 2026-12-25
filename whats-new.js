@@ -57,4 +57,6 @@ module.exports = [
     body: "Each event on the Dashboard's 📸 Content to finish card now has ✕ Clear, for when no more content is needed. It leaves the list, the reminders stop and it drops off the content team's To do." },
   { n: 26, date: "2026-12-25", for: ["admin"], title: "✏️ Edit or delete an unpaid entry when paying",
     body: "In Team Manager → Pay, each unpaid reimbursement, amount owed or bonus now has ✏️ (change the amount or note) and 🗑 (delete it). Fees keep their amount box; anything already paid, even in part, is fixed." },
+  { n: 27, date: "2026-12-25", for: ["admin"], title: "🧾 Payments made, one line per payment",
+    body: "Team Manager → Payments made now lists every payment as Date · Name · Amount, newest first. Tap one to open it in that person's Payment history, with the events it covered shown and Edit already open." },
 ];
