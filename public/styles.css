@@ -1074,3 +1074,64 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
   .rc-row .rc-p:nth-of-type(2) { grid-column: 2 / 4; grid-row: 3; }
   .rc-p span { display:block; font-size:11px; color:#8A8578; margin-bottom:2px; }
 }
+
+/* ---------- iPhone-style feel: soft motion, frosted bars, press feedback (no layout or size changes) ---------- */
+html { -webkit-tap-highlight-color:transparent; }
+button, a, summary, label, select { touch-action:manipulation; }
+.btn-primary, .btn-ghost, .icon-btn, .nav-item, .tw-tab, .tp-chip, button.cal-dayrow, .send-rate-card-btn {
+  transition:transform .2s cubic-bezier(.2,.8,.2,1), background-color .2s ease, border-color .2s ease, box-shadow .2s ease, filter .2s ease, color .2s ease, opacity .2s ease;
+}
+.btn-primary:active:not(:disabled), .btn-ghost:active:not(:disabled), .icon-btn:active, .nav-item:active, .tp-chip:active, button.cal-dayrow:active { transform:scale(.96); }
+.btn-primary { box-shadow:0 1px 2px rgba(193,96,43,.22), 0 4px 14px rgba(193,96,43,.16); }
+input:not([type=checkbox]):not([type=radio]), select, textarea { transition:border-color .2s ease, box-shadow .2s ease; }
+input:not([type=checkbox]):not([type=radio]):focus-visible, select:focus-visible, textarea:focus-visible { outline:none; border-color:var(--terracotta) !important; box-shadow:0 0 0 3px rgba(193,96,43,.15); }
+details > summary { transition:color .2s ease; }
+.sidebar { transition:transform .42s cubic-bezier(.32,.72,0,1) !important; }
+
+/* Windows: rise in, glide between windows, fade out (classes set by modalMotion in app.js). */
+@keyframes mFade { from { opacity:0; } }
+@keyframes mFadeOut { to { opacity:0; } }
+@keyframes mRise { from { opacity:0; transform:translateY(16px) scale(.97); } }
+@keyframes mDrop { to { opacity:0; transform:translateY(10px) scale(.98); } }
+@keyframes mPush { from { opacity:.4; transform:translateX(28px); } }
+@keyframes mPop { from { opacity:.4; transform:translateX(-28px); } }
+@keyframes mSheet { from { transform:translateY(100%); } }
+@keyframes mSheetOut { to { transform:translateY(100%); } }
+@keyframes noteIn { from { opacity:0; transform:translate(-50%, -14px) scale(.96); } }
+.modal-overlay.m-open { animation:mFade .25s ease both; }
+.modal-overlay.m-open .modal-card, .modal-overlay.m-card .modal-card { animation:mRise .36s cubic-bezier(.32,.72,0,1) both; }
+body:has(#modalRoot .modal-overlay) .float-cal-launcher { display:none; }
+.modal-overlay.m-push .modal-card { animation:mPush .32s cubic-bezier(.32,.72,0,1) both; }
+.modal-overlay.m-pop .modal-card { animation:mPop .32s cubic-bezier(.32,.72,0,1) both; }
+.modal-overlay.m-closing { pointer-events:none !important; animation:mFadeOut .24s ease forwards; }
+.modal-overlay.m-closing .modal-card { animation:mDrop .24s ease forwards; }
+#saveNote.on { animation:noteIn .3s cubic-bezier(.32,.72,0,1); }
+
+/* Frosted glass where the browser can do it; plain colours stay as they were elsewhere. */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .modal-overlay { background:rgba(30,22,15,.32); -webkit-backdrop-filter:blur(6px) saturate(140%); backdrop-filter:blur(6px) saturate(140%); }
+  .tw-tabs { background:rgba(255,255,255,.8); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
+  .modal-foot { position:sticky; bottom:0; z-index:2; background:rgba(255,255,255,.82); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
+  #saveNote.busy, #saveNote.info { background:rgba(70,56,44,.82); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
+  #saveNote.ok { background:rgba(27,127,75,.9); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); }
+  #saveNote.bad { background:rgba(179,38,30,.92); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); }
+  @media (max-width:860px) {
+    .mobile-topbar { background:rgba(255,253,248,.78); -webkit-backdrop-filter:blur(18px) saturate(180%); backdrop-filter:blur(18px) saturate(180%); }
+    .sidebar { background:rgba(255,253,248,.9); -webkit-backdrop-filter:blur(22px) saturate(180%); backdrop-filter:blur(22px) saturate(180%); }
+    .sidebar-overlay.active { background:rgba(30,22,15,.28); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); }
+  }
+}
+
+/* Phones: windows open as a sheet from the bottom, with a grab handle; drag the top down to close. */
+@media (max-width:640px) {
+  .modal-overlay { align-items:flex-end; }
+  .modal-card { width:100% !important; max-width:100% !important; max-height:92vh; max-height:92dvh; border-radius:18px 18px 0 0 !important; padding-bottom:env(safe-area-inset-bottom, 0px); }
+  .modal-card::before { content:""; display:block; width:38px; height:5px; border-radius:3px; background:rgba(60,48,38,.2); margin:7px auto -2px; }
+  .modal-overlay.m-open .modal-card, .modal-overlay.m-card .modal-card { animation:mSheet .44s cubic-bezier(.32,.72,0,1) both; }
+  .modal-overlay.m-closing .modal-card { animation:mSheetOut .26s cubic-bezier(.4,0,1,1) forwards; }
+  .modal-card.m-drag { transition:none !important; }
+  .modal-head { touch-action:none; }
+}
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
+}

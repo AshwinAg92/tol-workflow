@@ -43,4 +43,8 @@ module.exports = [
     body: "B2B Contacts → ✏️ Edit rate card (also in Settings → Pricing & payments) lets you set the B2C and B2B price for each package and band size, add or remove rows, and change the wording on the PDF. Preview it before saving. B2B Contacts also has a search box: type a name, company or city." },
   { n: 19, date: "2026-12-22", for: ["admin"], title: "📄 Rate card: send to any number, and an “applicable up to” date",
     body: "B2B Contacts → 📄 Send rate card to a number sends the rate card to any WhatsApp number (and can save them as a B2B contact). In ✏️ Edit rate card, set “Applicable up to” — the date is printed on the card, and you're asked before sending once it has passed." },
+  { n: 20, date: "2026-12-25", for: ["admin", "manager"], title: "✨ Smoother, iPhone-style look",
+    body: "Windows now glide in and out, and on a phone they open as a sheet from the bottom: drag the top down to close it. The Save and Close buttons stay in view at the bottom of long windows, bars are frosted glass, and buttons give a soft press when tapped. A red “Not saved” note can be swiped away." },
+  { n: 21, date: "2026-12-25", for: ["artist", "social"], title: "✨ Smoother taps",
+    body: "Buttons now give a soft press when tapped, and a red “Not saved” note can be swiped away." },
 ];

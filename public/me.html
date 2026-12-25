@@ -110,7 +110,17 @@
     .cn-dnum{font-size:11px; color:#8A6A54;}
     .cn-marks{font-size:13px; line-height:1.2; word-break:break-all;}
     .cn-month-list{margin-top:10px; font-size:13px; line-height:1.6;}
-      </style>
+        /* iPhone-style feel: soft press, smooth colour changes, frosted pop-up note */
+    html { -webkit-tap-highlight-color:transparent; }
+    button, a, label, select { touch-action:manipulation; }
+    button, .tab, .card, .cth { transition:transform .2s cubic-bezier(.2,.8,.2,1), background-color .2s ease, border-color .2s ease, box-shadow .2s ease, color .2s ease, opacity .2s ease; }
+    button:active:not(:disabled), .tab:active { transform:scale(.96); }
+    .cth:active { background:#F7EFE3; transform:none; }
+    .tab.on { box-shadow:0 4px 14px rgba(199,64,30,.22); }
+    input:not([type=checkbox]):not([type=radio]), select, textarea { transition:border-color .2s ease, box-shadow .2s ease; }
+    input:not([type=checkbox]):not([type=radio]):focus-visible, select:focus-visible, textarea:focus-visible { outline:none; border-color:#C7401E !important; box-shadow:0 0 0 3px rgba(199,64,30,.14); }
+    @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
+  </style>
 </head>
 <body>
   <div class="wrap">

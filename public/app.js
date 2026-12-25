@@ -20499,3 +20499,72 @@ function startClientAlerts() {
     addBack(added);
   }).observe(root, { childList: true });
 })();
+
+// ---------- Window motion (iPhone feel) ----------
+// A window rises in (a sheet from the bottom on phones), glides sideways to the next window and back, and fades out
+// when closed. A window redrawing itself doesn't move. On phones, dragging the top of a sheet down closes it.
+(function modalMotion() {
+  const root = document.getElementById("modalRoot");
+  if (!root || window.MutationObserver === undefined) return;
+  const titleOf = (ov) => (ov && ov.querySelector(".modal-head h3")?.textContent || "").trim();
+  const scrolls = new WeakMap(); // last scroll position of each window, so its fade-out copy doesn't jump to the top
+  root.addEventListener("scroll", (e) => { const card = e.target.closest?.(".modal-card"); if (card) scrolls.set(card.closest(".modal-overlay"), card.scrollTop); }, true);
+  const seen = []; // titles of windows still underneath, to tell "next" from "back"
+  new MutationObserver((records) => {
+    let removed = null, added = null;
+    records.forEach((r) => {
+      r.removedNodes.forEach((n) => { if (n.nodeType === 1 && n.classList?.contains("modal-overlay")) removed = n; });
+      r.addedNodes.forEach((n) => { if (n.nodeType === 1 && n.classList?.contains("modal-overlay")) added = n; });
+    });
+    if (added) {
+      const t = titleOf(added);
+      added.classList.remove("m-open", "m-card", "m-push", "m-pop", "m-closing");
+      if (!removed) { seen.length = 0; added.classList.add("m-open"); }
+      else if (!titleOf(removed)) added.classList.add("m-card"); // a "Loading…" placeholder replaced by the real window
+      else if (titleOf(removed) !== t) {
+        const back = seen.lastIndexOf(t);
+        if (back >= 0) { seen.length = back; added.classList.add("m-pop"); } else { seen.push(titleOf(removed)); added.classList.add("m-push"); }
+      }
+      return;
+    }
+    if (removed && !root.querySelector(".modal-overlay")) {
+      seen.length = 0;
+      if (root.dataset.dragClosed) { delete root.dataset.dragClosed; return; } // already slid away by the finger
+      const ghost = removed.cloneNode(true);
+      ghost.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+      ghost.classList.remove("m-open", "m-push", "m-pop"); ghost.classList.add("m-closing"); ghost.removeAttribute("id");
+      document.body.appendChild(ghost);
+      const card = ghost.querySelector(".modal-card"); if (card) card.scrollTop = scrolls.get(removed) || 0;
+      setTimeout(() => ghost.remove(), 300);
+    }
+  }).observe(root, { childList: true });
+
+  // Drag a sheet down by its top to close it (phones only).
+  let drag = null;
+  root.addEventListener("pointerdown", (e) => {
+    if (!matchMedia("(max-width:640px)").matches || e.pointerType === "mouse") return;
+    const card = e.target.closest(".modal-card"); if (!card || card.scrollTop > 0) return;
+    const head = card.querySelector(".modal-head");
+    const onTop = e.target.closest(".modal-head") || e.clientY - card.getBoundingClientRect().top < 22;
+    if (!head || !onTop || e.target.closest("button, a, input, select, textarea")) return;
+    drag = { card, y: e.clientY, dy: 0, t: Date.now() };
+  });
+  root.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    drag.dy = Math.max(0, e.clientY - drag.y);
+    if (drag.dy > 4) { drag.card.classList.add("m-drag"); drag.card.style.transform = `translateY(${drag.dy}px)`; }
+  });
+  const release = () => {
+    if (!drag) return;
+    const { card, dy, t } = drag; drag = null;
+    const fast = dy > 40 && dy / Math.max(1, Date.now() - t) > 0.6;
+    card.classList.remove("m-drag");
+    if (dy > 110 || fast) {
+      const close = card.querySelector("#closeModal, .modal-head .icon-btn[aria-label=Close], .modal-head .icon-btn:last-child");
+      if (close) { card.style.transition = "transform .22s cubic-bezier(.4,0,1,1)"; card.style.transform = "translateY(100%)"; setTimeout(() => { root.dataset.dragClosed = "1"; close.click(); setTimeout(() => { delete root.dataset.dragClosed; card.style.transform = ""; card.style.transition = ""; }, 60); }, 180); return; }
+    }
+    card.style.transition = "transform .3s cubic-bezier(.32,.72,0,1)"; card.style.transform = "";
+    setTimeout(() => { card.style.transition = ""; }, 320);
+  };
+  root.addEventListener("pointerup", release); root.addEventListener("pointercancel", release);
+})();
