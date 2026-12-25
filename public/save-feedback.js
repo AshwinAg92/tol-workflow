@@ -11,20 +11,39 @@
 
   const css = document.createElement("style");
   css.textContent = `#saveNote{position:fixed;left:50%;top:max(14px,env(safe-area-inset-top));transform:translateX(-50%);z-index:100001;display:none;align-items:center;gap:9px;padding:12px 20px;border-radius:14px;color:#fff;font:600 16px/1.35 Inter,system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.28);max-width:calc(100vw - 32px);width:max-content;box-sizing:border-box;pointer-events:none}
+#saveNote .sn-x{display:none;margin-left:6px;opacity:.8;font-size:18px;line-height:1}#saveNote.bad .sn-x{display:inline}
+#saveNote.bad{touch-action:none;transition:transform .2s ease,opacity .2s ease}#saveNote.drag{transition:none}
 #saveNote.on{display:flex}#saveNote.busy{background:#5B4A3A}#saveNote.ok{background:#1B7F4B}#saveNote.bad{background:#B3261E;pointer-events:auto;cursor:pointer}#saveNote.info{background:#5B4A3A}
 button.save-ok,button.save-ok:disabled{background:#1B7F4B!important;color:#fff!important;border-color:#1B7F4B!important;opacity:1!important}
 button.save-ok::after{content:" ✓"}`;
   document.head.appendChild(css);
   let hideTimer = null;
+  function hide(el) { el.className = ""; el.style.transform = ""; el.style.opacity = ""; }
   function note(kind, text, ms) {
     let el = document.getElementById("saveNote");
     if (!el) {
       el = document.createElement("div"); el.id = "saveNote"; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
-      el.addEventListener("click", () => { el.className = ""; });
+      el.addEventListener("click", () => { if (!el.dataset.swiped) hide(el); });
+      // Swipe it away (up, left or right), like a notification on a phone.
+      let sx = 0, sy = 0, dx = 0, dy = 0, on = false;
+      const pos = (x, y, o) => { el.style.transform = `translate(calc(-50% + ${x}px), ${y}px)`; el.style.opacity = o; };
+      el.addEventListener("pointerdown", (e) => { if (!el.classList.contains("bad")) return; on = true; sx = e.clientX; sy = e.clientY; dx = dy = 0; delete el.dataset.swiped; el.classList.add("drag"); try { el.setPointerCapture(e.pointerId); } catch (err) { /* old browser */ } });
+      el.addEventListener("pointermove", (e) => { if (!on) return; dx = e.clientX - sx; dy = Math.min(0, e.clientY - sy); pos(dx, dy, Math.max(0.2, 1 - (Math.abs(dx) + Math.abs(dy)) / 220)); });
+      const end = () => {
+        if (!on) return; on = false; el.classList.remove("drag");
+        if (Math.abs(dx) > 50 || dy < -25) { el.dataset.swiped = "1"; pos(Math.abs(dx) > 50 ? Math.sign(dx) * window.innerWidth : 0, Math.abs(dx) > 50 ? 0 : -160, 0); setTimeout(() => hide(el), 200); }
+        else if (Math.abs(dx) > 6 || dy < -6) { el.dataset.swiped = "1"; pos(0, 0, 1); setTimeout(() => delete el.dataset.swiped, 50); }
+        else pos(0, 0, 1);
+      };
+      el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
       document.body.appendChild(el);
     }
     clearTimeout(hideTimer);
-    el.className = "on " + kind; el.textContent = text;
+    el.style.transform = ""; el.style.opacity = ""; delete el.dataset.swiped;
+    el.className = "on " + kind; el.textContent = "";
+    const t = document.createElement("span"); t.textContent = text; el.appendChild(t);
+    const x = document.createElement("span"); x.className = "sn-x"; x.setAttribute("aria-hidden", "true"); x.textContent = "✕"; el.appendChild(x);
+    if (kind === "bad") el.title = "Tap or swipe to close";
     if (ms) hideTimer = setTimeout(() => { el.className = ""; }, ms);
   }
 
