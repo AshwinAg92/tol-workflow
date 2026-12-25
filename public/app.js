@@ -9030,6 +9030,7 @@ function openRegistrationReviewModal(reg, onDone) {
         baseCity: root.querySelector("#rvCity").value, phone: root.querySelector("#rvPhone").value,
         ...extra, dropFiles: [...dropFiles],
       }) });
+      if (done.already) { alert(done.name ? `${done.name} is already in your Team (Team Manager → Artists).` : "They're already in your Team (Team Manager → Artists)."); close(); await onDone(); return; }
       if (wantSalary && done.teamId) await api(`/api/team/${done.teamId}/salary`, { method: "POST", body: JSON.stringify({ model: salPick === "fixed" ? "fixed" : "fixed_event", monthly: salMonthly, perEvent: salPerEvent, perEventOut: root.querySelector("#rvSalPerEventOut")?.value || "", from: root.querySelector("#rvSalFrom").value }) })
         .catch((e) => alert(`Added to the team, but the salary wasn't saved: ${e.message}. Set it under 💼 Salary & access on their card.`));
       close(); await onDone();

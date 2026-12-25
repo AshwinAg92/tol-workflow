@@ -10313,8 +10313,13 @@ app.get("/api/member-registrations/:id/file/:fid", requireAuth, requireAdmin, as
   res.send(d.file_data);
 });
 app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, async (req, res) => {
-  const reg = (await pool.query("SELECT * FROM member_registrations WHERE id = $1 AND status = 'pending'", [req.params.id])).rows[0];
-  if (!reg) return res.status(404).json({ error: "Already handled or not found" });
+  const reg = (await pool.query("SELECT * FROM member_registrations WHERE id = $1", [req.params.id])).rows[0];
+  if (!reg) return res.status(404).json({ error: "This registration isn't there any more — it may have been rejected. If they were added already, they're in Team Manager → Artists." });
+  // Tapped twice, or the first tap's answer never reached the phone: they're already in the team, so say so.
+  if (reg.status === "approved") {
+    const m = reg.team_id ? (await pool.query("SELECT id, name FROM team WHERE id = $1", [reg.team_id])).rows[0] : null;
+    return res.json({ teamId: m ? m.id : null, name: m ? m.name : null, already: true });
+  }
   const b = req.body || {};
   // The admin may correct any detail before approving; what they send replaces what was submitted.
   const d = JSON.parse(reg.data);
@@ -10336,21 +10341,36 @@ app.post("/api/member-registrations/:id/approve", requireAuth, requireAdmin, asy
   const notes = [d.fee ? `${social ? "Salary expectation" : "Fee expectation"}: ${d.fee}` : "", d.instagram ? `Instagram: ${d.instagram}` : "", regTeam !== "artist" && d.portfolio ? `Portfolio: ${d.portfolio}` : "", d.notes || ""].filter(Boolean).join(" \u00b7 ");
   const feeOk = !social && canSeeMoney(req.user);
   const lf = feeOk ? cleanFee(b.localFee) : null, of = feeOk ? cleanFee(b.outstationFee) : null;
-  await pool.query(`INSERT INTO team (id, name, role, phone, email, specialty, base_city, reg_details, kind, instruments, notes, local_fee, outstation_fee)
+  // All in one go: either they're added with their documents and the registration is closed, or nothing changes.
+  const db = await pool.connect();
+  try {
+  await db.query("BEGIN");
+  // Locks the registration, so two taps at once can't add the person twice.
+  const still = (await db.query("SELECT status FROM member_registrations WHERE id = $1 FOR UPDATE", [reg.id])).rows[0];
+  if (!still || still.status !== "pending") { await db.query("ROLLBACK"); return res.json({ teamId: null, already: true }); }
+  await db.query(`INSERT INTO team (id, name, role, phone, email, specialty, base_city, reg_details, kind, instruments, notes, local_fee, outstation_fee)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$11,$9,$10,$12,$13)`,
     [teamId, name, instruments || (social ? "Employee" : regTeam === "support" ? "Support team" : "Musician"), (b.phone ?? d.phone) || null, d.email || null, instruments || null,
      canon((b.baseCity ?? d.city) || "", knownCities) || null, JSON.stringify(details), instruments || null, notes || null, social ? "social" : regTeam === "support" ? "support" : "freelance", lf ?? null, of ?? null]);
   const drop = new Set(Array.isArray(b.dropFiles) ? b.dropFiles.map(String) : []);
-  const files = (await pool.query("SELECT * FROM member_registration_files WHERE registration_id = $1", [reg.id])).rows.filter((f) => !drop.has(f.id));
-  for (const f of files) {
-    await pool.query("INSERT INTO team_id_docs (id, team_id, label, original_name, mime_type, file_data, uploaded_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-      [uuid(), teamId, f.label, f.original_name, f.mime_type, f.file_data, new Date().toISOString()]);
+  // Documents are copied inside the database (no file bytes pass through the app), which keeps this quick.
+  const keepIds = (await db.query("SELECT id FROM member_registration_files WHERE registration_id = $1", [reg.id])).rows.map((r) => r.id).filter((id) => !drop.has(id));
+  for (const fid of keepIds) {
+    await db.query(`INSERT INTO team_id_docs (id, team_id, label, original_name, mime_type, file_data, uploaded_at)
+      SELECT $1, $2, label, original_name, mime_type, file_data, $3 FROM member_registration_files WHERE id = $4`, [uuid(), teamId, new Date().toISOString(), fid]);
   }
-  await pool.query("DELETE FROM member_registration_files WHERE registration_id = $1", [reg.id]);
-  await pool.query("UPDATE member_registrations SET status = 'approved', team_id = $1 WHERE id = $2", [teamId, reg.id]);
+  await db.query("DELETE FROM member_registration_files WHERE registration_id = $1", [reg.id]);
+  await db.query("UPDATE member_registrations SET status = 'approved', team_id = $1 WHERE id = $2", [teamId, reg.id]);
+  await db.query("COMMIT");
+  } catch (err) {
+    await db.query("ROLLBACK").catch(() => {});
+    console.error("Registration approve failed:", err);
+    return res.status(500).json({ error: "Couldn't add them — nothing was changed. Please try again." });
+  } finally { db.release(); }
   logActivity(req, `${REG_TEAMS[regTeam]} registration approved into Team: ${name}`, null);
-  const emailed = b.notify === false ? false : await sendRegistrationEmail("approved", { ...d, name, role: instruments || d.role }, { category: REG_TEAMS[regTeam] }).catch((e) => { console.error("Registration email failed:", e.message); return false; });
-  res.json({ teamId, emailed: !!emailed });
+  // Answer straight away; the welcome email goes out after (it can be slow, and the phone shouldn't wait for it).
+  res.json({ teamId, name, emailed: b.notify !== false && !!String(d.email || "").trim() });
+  if (b.notify !== false) sendRegistrationEmail("approved", { ...d, name, role: instruments || d.role }, { category: REG_TEAMS[regTeam] }).catch((e) => console.error("Registration email failed:", e.message));
 });
 app.post("/api/member-registrations/:id/reject", requireAuth, requireAdmin, async (req, res) => {
   const reg = (await pool.query("SELECT data FROM member_registrations WHERE id = $1 AND status = 'pending'", [req.params.id])).rows[0];
