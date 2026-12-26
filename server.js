@@ -411,6 +411,7 @@ app.use(cors());
 const _jsonSmall = express.json();
 // The confirmation-PDF upload carries a few hundred KB of base64, so it gets its own larger parser on the route itself.
 app.use((req, res, next) => (/\/confirmation-pdf$/.test(req.path) ? next() : _jsonSmall(req, res, next)));
+app.use((req, res, next) => { if (req.body) require("./whole-rupees").wholeRupees(req.body); next(); });
 app.use((req, res, next) => { if (req.method !== "GET" && PUBLIC_WRITE.test(req.path) && req.body) req.body = harmless(req.body); next(); });
 // The big lists (all leads, all quotes) are asked for on almost every screen. The app sends the fingerprint of the copy
 // it already has; when nothing changed the answer is one short line instead of half a megabyte.
