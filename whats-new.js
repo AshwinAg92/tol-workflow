@@ -65,4 +65,6 @@ module.exports = [
     body: "When a journey is set to “Team TOL books it”, you can enter the ticket price and which account paid. It becomes the event's expense by itself, so there's nothing to add again in the event. If you already added that cost, choose it from the list and it's tied to the journey instead." },
   { n: 30, date: "2026-12-26", for: ["admin", "manager"], title: "🎤 Declined artists leave the line-up",
     body: "Someone who declines no longer shows in the event’s line-up. They’re under ➕ Add people with a “Declined this event” tag, so you can tick them to ask again. Once someone else fills their place, the team counts as complete." },
+  { n: 31, date: "2026-12-26", for: ["admin", "manager"], title: "✈ Take someone off the travel in one tap",
+    body: "If someone leaves an event but is still on its journeys, their name is crossed out in the Travel tab, with a button to take them off all of them. Marking someone Declined now asks this straight away." },
 ];

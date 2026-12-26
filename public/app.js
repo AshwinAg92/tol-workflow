@@ -4760,11 +4760,56 @@ function eventCrewIds(lead, legsAll, assignments) {
 // The travel picture for an event, grouped the way you book it: one line per journey (date + sector),
 // with every traveller's name together, then the nights away grouped by date and city.
 function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
+  return `<div class="ev-travel" data-lead-id="${lead.id}">${eventTravelInner(lead, legsAll, assignments, opts)}</div>`;
+}
+// Takes people who left an event off its journeys and stays (every date of a combo), after asking.
+// Returns true when something changed.
+async function takeOffTravel(lead, teamIds) {
+  const own = new Set(comboDates(lead).map((x) => x.id).concat(lead.id));
+  const [legsAll, ctx] = await Promise.all([api("/api/travel-legs"), api("/api/travel-context")]);
+  // Never someone who still plays any date of this event.
+  const playing = new Set((ctx.assignments || []).filter((a) => own.has(a.lead_id) && a.status !== "declined").map((a) => a.team_id));
+  const ids = teamIds.filter((id) => !playing.has(id));
+  const legs = legsAll.filter((l) => own.has(l.lead_id) && (l.members || []).some((m) => ids.includes(m.teamId)));
+  if (!legs.length) return false;
+  const who = ids.filter((id) => legs.some((l) => l.members.some((m) => m.teamId === id))).map((id) => TEAM.find((m) => m.id === id)?.name || "Someone").join(" and ");
+  const lines = legs.map((l) => {
+    const booked = (l.status && l.status !== "not_booked") || l.members.some((m) => m.booked && ids.includes(m.teamId));
+    const what = l.mode === "stay" ? `Night stay in ${l.to_city || l.from_city || "?"}` : `${l.from_city || "?"} → ${l.to_city || "?"} (${TRAVEL_MODE_LABELS[l.mode] || "travel"})`;
+    const ct = booked && l.booked_by === "tol" ? cancelText(l) : "";
+    return `• ${l.departure_at ? fmtDate(String(l.departure_at).slice(0, 10)) : "date not set"} · ${what}${booked ? ` — already BOOKED, cancel the ticket separately${ct ? ` (${ct})` : ""}` : ""}`;
+  });
+  if (!confirm(`Take ${who} off this event's travel?\n\n${lines.join("\n")}\n\nEveryone else stays on these journeys.`)) return false;
+  for (const l of legs) {
+    await api(`/api/travel-legs/${l.id}`, { method: "PATCH", body: JSON.stringify({ teamIds: l.members.map((m) => m.teamId).filter((id) => !ids.includes(id)) }) });
+  }
+  return true;
+}
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest?.(".ev-off-travel");
+  if (!btn) return;
+  e.preventDefault();
+  const box = btn.closest(".ev-travel"), lead = LEADS.find((l) => l.id === box?.dataset.leadId);
+  if (!lead || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    if (await takeOffTravel(lead, btn.dataset.ids.split(","))) {
+      const [legs, ctx] = await Promise.all([api("/api/travel-legs"), api("/api/travel-context")]);
+      box.outerHTML = eventTravelHtml(lead, legs, ctx.assignments || []);
+    }
+  } catch (err) { alert(err.message); }
+  btn.disabled = false;
+});
+function eventTravelInner(lead, legsAll, assignments, opts = {}) {
   const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const ids = eventCrewIds(lead, legsAll, assignments);
   if (!ids.length) return `<p class="muted small">No crew allotted yet, so no travel to show.</p>`;
   const info = ids.map((id) => artistEventTravel(lead, id, legsAll));
   const nameOf = (a) => a.member?.name || "Unknown";
+  // A combo shares one travel plan, so anyone booked for any of its dates counts as on the line-up.
+  const comboIds = new Set(lead.combo_group_id ? LEADS.filter((x) => x.combo_group_id === lead.combo_group_id).map((x) => x.id) : [lead.id]);
+  const onTeam = new Set(assignments.filter((x) => comboIds.has(x.lead_id) && x.status !== "declined").map((x) => x.team_id));
+  const offIds = ids.filter((id) => !onTeam.has(id)), offTeam = offIds.map((id) => nameOf(info[ids.indexOf(id)]));
   const typeOrder = { going: 0, onward: 1, return: 2 };
 
   // 1. Journeys: same date + same sector + same mode = one line, all names together
@@ -4796,13 +4841,13 @@ function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
   const journeys = list.map((g) => {
     const route = [g.from, g.to].filter(Boolean).join(" → ") || "route not set";
     const sts = [...new Set(g.people.map((p) => p.status))];
-    const names = g.people.map((p) => esc(p.name)).join(", ");
+    const names = g.people.map((p) => (offTeam.includes(p.name) ? `<span style="color:#A6432B; font-weight:400;"><s>${esc(p.name)}</s> (not on the line-up)</span>` : esc(p.name))).join(", ");
     const statusLine = sts.length === 1
       ? statusHtml(sts[0])
       : sts.map((st) => `${statusHtml(st)}: ${esc(g.people.filter((p) => p.status === st).map((p) => p.name).join(", "))}`).join(" · ");
     return `<div style="padding:7px 0; border-bottom:1px solid var(--line, #E8E2D4);">
       <div class="small">${legTypeBadge(g.type)}<b>${dayShort(g.date)}</b> · <b>${esc(route)}</b> · ${esc(TRAVEL_MODE_LABELS[g.mode] || "mode not set")}${g.dep || g.arr ? ` · 🕒 ${[g.dep ? `Departs <b>${fmtTimeHM(g.dep)}</b>` : "", g.arr ? `Arrives <b>${fmtTimeHM(g.arr)}</b>` : ""].filter(Boolean).join(" · ")}` : ""}${g.forName ? ` · <span class="muted">for ${esc(g.forName)}</span>` : ""}</div>
-      <div style="margin-top:3px;">👥 <b>${names}</b> <span class="muted small">(${g.people.length})</span></div>
+      <div style="margin-top:3px;">👥 <b>${names}</b> <span class="muted small">(${g.people.filter((p) => !offTeam.includes(p.name)).length})</span></div>
       <div class="small" style="margin-top:2px;">${statusLine}</div>
       ${g.tickets.length ? `<div class="ev-tickets">${g.tickets.map((t) => `<a class="ev-ticket" href="${esc(t.url)}" target="_blank" rel="noopener" title="Open ticket">🎫 ${esc(t.original_name || "Ticket")}</a>`).join("")}</div>` : ""}
     </div>`;
@@ -4812,16 +4857,12 @@ function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
   const noGoing = info.filter((a) => !a.local && a.goingIn.length === 0).map(nameOf);
   const noBack = info.filter((a) => a.missingReturn).map(nameOf);
   const locals = info.filter((a) => a.local).map(nameOf);
-  // A combo shares one travel plan, so anyone booked for any of its dates counts as on the line-up.
-  const comboIds = new Set(lead.combo_group_id ? LEADS.filter((x) => x.combo_group_id === lead.combo_group_id).map((x) => x.id) : [lead.id]);
-  const onTeam = new Set(assignments.filter((x) => comboIds.has(x.lead_id) && x.status !== "declined").map((x) => x.team_id));
-  const offTeam = ids.filter((id) => !onTeam.has(id)).map((id) => nameOf(info[ids.indexOf(id)]));
   const dbl = travelDoubleBookings(legsAll);
   const mine = legsAll.filter((l) => dbl[l.id] && (l.lead_id === lead.id || l.to_lead_id === lead.id || l.from_lead_id === lead.id));
   const dblNames = [...new Set(mine.flatMap((l) => dbl[l.id]))];
   const flags = [
     dblNames.length ? `<div class="small" style="margin:5px 0; color:#A6432B;">⚠ <b>Two journeys on the same day that don't connect:</b> ${esc(dblNames.join(", "))} — check the Travel Calendar for a double booking.</div>` : "",
-    offTeam.length ? `<div class="small" style="margin:5px 0; color:#A6432B;">⚠ <b>Not on the line-up any more, but still on this travel:</b> ${esc(offTeam.join(", "))} — take them off in Manage travel (and cancel any booked ticket).</div>` : "",
+    offTeam.length ? `<div class="small" style="margin:5px 0; color:#A6432B;">⚠ <b>Not on the line-up any more, but still on this travel:</b> ${esc(offTeam.join(", "))} ${canAssignTeam() ? `<br><button type="button" class="btn-ghost ev-off-travel" data-ids="${esc(offIds.join(","))}" style="margin-top:6px; padding:7px 12px; font-size:13px; color:#A6432B;">✕ Take ${offTeam.length > 1 ? "them" : esc(offTeam[0].split(" ")[0])} off this travel</button>` : ""}</div>` : "",
     noGoing.length ? `<div class="small" style="margin:5px 0; color:#A6432B;">⚠ <b>Going not planned:</b> ${esc(noGoing.join(", "))}</div>` : "",
     noBack.length ? `<div class="small" style="margin:5px 0; color:#A6432B;">⚠ <b>No way back planned:</b> ${esc(noBack.join(", "))}</div>` : "",
     locals.length ? `<div class="small muted" style="margin:5px 0;">🏠 <b>Local, no travel:</b> ${esc(locals.join(", "))}</div>` : "",
@@ -8596,6 +8637,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
           method: "PATCH",
           body: JSON.stringify({ status: sel.value }),
         });
+        const said = assignments.find((x) => x.id === sel.dataset.assignmentId);
+        if (sel.value === "declined" && said) await takeOffTravel(lead, [said.team_id]);
         openAssignTeamModal(leadId);
       } catch (err) {
         alert(err.message);
@@ -8762,7 +8805,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       const comboIdsHere = new Set(comboDates(thisLead).map((x) => x.id).concat(leadId));
       const stillOnCombo = new Set((travelCtx.assignments || []).filter((a) => a.lead_id !== leadId && comboIdsHere.has(a.lead_id) && a.status !== "declined").map((a) => a.team_id));
       const reallyLeaving = leaving.filter((id) => !stillOnCombo.has(id));
-      const theirLegs = travelLegsAll.filter((l) => comboIdsHere.has(l.lead_id) && (l.members || []).some((m) => reallyLeaving.includes(m.teamId)));
+      const theirLegs = (reallyLeaving.length ? await api("/api/travel-legs") : []).filter((l) => comboIdsHere.has(l.lead_id) && (l.members || []).some((m) => reallyLeaving.includes(m.teamId)));
       let dropFromTravel = false;
       if (theirLegs.length) {
         const who = reallyLeaving.filter((id) => theirLegs.some((l) => (l.members || []).some((m) => m.teamId === id))).map((id) => TEAM.find((m) => m.id === id)?.name || "Someone");
