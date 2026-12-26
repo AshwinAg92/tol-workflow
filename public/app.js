@@ -231,6 +231,7 @@ function confirmDateClash(lead, onProceed) {
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="max-width:420px;">
         <div class="modal-head"><h3>Heads up — same date</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body modal-simple">
         <div style="background:#FFF4E5; color:#8A5A1F; padding:10px 12px; border-radius:6px; font-size:13.5px; margin-bottom:14px;">
           ⚠️ ${lead.name}'s date (${fmtDate(lead.date)}) is also taken by:
           <ul style="margin:6px 0 0 18px; padding:0;">${dateClashes(lead).map((o) => `<li><b>${o.name}</b> — ${dayLabelOf(o)}${sameDayWhy(lead, o) ? ` <i>(${sameDayWhy(lead, o)})</i>` : ""}</li>`).join("")}</ul>
@@ -238,6 +239,7 @@ function confirmDateClash(lead, onProceed) {
         <div style="display:flex; gap:8px;">
           <button class="btn-primary" id="clashGoBtn" style="flex:1;">Follow up anyway</button>
           <button class="btn-ghost" id="clashCancelBtn">Cancel</button>
+        </div>
         </div>
       </div>
     </div>`;
@@ -2404,11 +2406,12 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
   function renderStep() {
     if (index >= queue.length) {
       root.innerHTML = `
-        <div class="modal-overlay" id="overlay">
+        <div class="modal-overlay" id="overlay" data-no-back>
           <div class="modal-card" style="max-width:400px;">
             <div class="modal-head"><h3>Done</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-            <p style="margin:14px 0;">Followed up with ${sentCount} of ${queue.length}${skippedNoPhone > 0 ? ` (${skippedNoPhone} skipped — no phone number on file)` : ""}.</p>
-            <button class="btn-primary" id="bulkWaFinishBtn" style="width:100%;">Close</button>
+            <div class="modal-body modal-simple"><p>✅ Followed up with ${sentCount} of ${queue.length}${skippedNoPhone > 0 ? ` (${skippedNoPhone} skipped — no phone number on file)` : ""}.</p>
+            </div>
+            <div class="modal-foot"><button class="btn-primary" id="bulkWaFinishBtn" style="flex:1;">Done</button></div>
           </div>
         </div>
       `;
@@ -2431,12 +2434,13 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
       dateClause: lead.date ? ` on ${fmtDate(lead.date)}` : "",
     });
     root.innerHTML = `
-      <div class="modal-overlay" id="overlay">
+      <div class="modal-overlay" id="overlay" data-no-back>
         <div class="modal-card" style="max-width:420px;">
           <div class="modal-head">
             <h3>${lead.name}</h3>
             <button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button>
           </div>
+          <div class="modal-body modal-simple">
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
           ${(() => {
@@ -2448,6 +2452,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn-primary" id="bulkWaOpenBtn" style="flex:1;">💬 Open WhatsApp</button>
             <button class="btn-ghost" id="bulkWaSkipBtn">Skip</button>
+          </div>
           </div>
         </div>
       </div>
@@ -16169,11 +16174,12 @@ function openBulkThankYouModal(leadIds, main) {
   async function renderStep() {
     if (index >= queue.length) {
       root.innerHTML = `
-        <div class="modal-overlay" id="overlay">
+        <div class="modal-overlay" id="overlay" data-no-back>
           <div class="modal-card" style="max-width:400px;">
             <div class="modal-head"><h3>Done</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-            <p style="margin:14px 0;">Thanked ${sentCount} of ${queue.length}${skippedNoPhone > 0 ? ` (${skippedNoPhone} skipped — no phone number on file)` : ""}.</p>
-            <button class="btn-primary" id="bulkThanksFinishBtn" style="width:100%;">Close</button>
+            <div class="modal-body modal-simple"><p>✅ Thanked ${sentCount} of ${queue.length}${skippedNoPhone > 0 ? ` (${skippedNoPhone} skipped — no phone number on file)` : ""}.</p>
+            </div>
+            <div class="modal-foot"><button class="btn-primary" id="bulkThanksFinishBtn" style="flex:1;">Done</button></div>
           </div>
         </div>
       `;
@@ -16188,21 +16194,24 @@ function openBulkThankYouModal(leadIds, main) {
     }
     const lead = queue[index];
     root.innerHTML = `
-      <div class="modal-overlay" id="overlay">
+      <div class="modal-overlay" id="overlay" data-no-back>
         <div class="modal-card" style="max-width:420px;">
           <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-body modal-simple">
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
           <p class="muted small">Loading message…</p>
+          </div>
         </div>
       </div>
     `;
     const { message } = await buildThankYouMessage(lead);
     if (!root.querySelector(".modal-card") || queue[index] !== lead) return; // modal closed or moved on while loading
     root.innerHTML = `
-      <div class="modal-overlay" id="overlay">
+      <div class="modal-overlay" id="overlay" data-no-back>
         <div class="modal-card" style="max-width:420px;">
           <div class="modal-head"><h3>${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+          <div class="modal-body modal-simple">
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
           <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
           <img src="/thank-you-image.png?v=3" alt="Thank you" style="width:100%; max-width:160px; display:block; margin:0 auto 14px; border-radius:10px; border:1px solid #EAD9BE;" />
@@ -16211,6 +16220,7 @@ function openBulkThankYouModal(leadIds, main) {
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn-primary" id="bulkThanksOpenBtn" style="flex:1;">💬 Send on WhatsApp</button>
             <button class="btn-ghost" id="bulkThanksSkipBtn">Skip</button>
+          </div>
           </div>
         </div>
       </div>
@@ -20735,6 +20745,8 @@ function startClientAlerts() {
       r.addedNodes.forEach((n) => { if (n.nodeType === 1 && n.classList?.contains("modal-overlay")) added = n; });
     });
     if (restoring) { restoring = false; return; }
+    // A step in a queue, or its "Done": there's nothing sensible to go back to (the last one is already sent).
+    if (added && added.dataset.noBack !== undefined) { stack.length = 0; return; }
     if (!added) { if (!root.querySelector(".modal-overlay")) stack.length = 0; return; }
     // Coming back to a window already in the stack (e.g. a child that reopens its parent after saving): unwind to it.
     const back = stack.findIndex((o) => titleOf(o) && titleOf(o) === titleOf(added));

@@ -172,6 +172,10 @@ nav { display:flex; flex-direction:column; gap:2px; }
   position:absolute; right:8px; top:50%; transform:translateY(-50%);
   background:none; border:none; cursor:pointer; font-size:13px; color:var(--muted); padding:2px 4px;
 }
+.modal-simple { padding:14px 18px 18px; }
+.modal-simple > p { margin-top:0; }
+.modal-simple > p:last-child { margin-bottom:0; }
+.modal-simple .btn-primary, .modal-foot .btn-primary { justify-content:center; }
 .modal-foot { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; row-gap:10px; padding:14px 18px; border-top:1px solid var(--hairline); }
 
 .cal-month { font-size:17px; margin-bottom:12px; }
@@ -1128,10 +1132,15 @@ body:has(#modalRoot .modal-overlay) .float-cal-launcher { display:none; }
   }
 }
 
+:root { --home-bar:env(safe-area-inset-bottom, 0px); }
+@media (display-mode:standalone) { :root { --home-bar:max(env(safe-area-inset-bottom, 0px), 20px); } }
 /* Phones: windows open as a sheet from the bottom, with a grab handle; drag the top down to close. */
 @media (max-width:640px) {
   .modal-overlay { align-items:flex-end; }
-  .modal-card { width:100% !important; max-width:100% !important; max-height:92vh; max-height:92dvh; border-radius:18px 18px 0 0 !important; padding-bottom:env(safe-area-inset-bottom, 0px); }
+  .modal-card { width:100% !important; max-width:100% !important; max-height:92vh; max-height:92dvh; border-radius:18px 18px 0 0 !important; padding-bottom:var(--home-bar); }
+  /* Buttons at the bottom of a sheet stay clear of the iPhone's home bar. */
+  .modal-card:has(> .modal-foot) { padding-bottom:0; }
+  .modal-card > .modal-foot { padding-bottom:calc(14px + var(--home-bar)); }
   .modal-card::before { content:""; display:block; width:38px; height:5px; border-radius:3px; background:rgba(60,48,38,.2); margin:7px auto -2px; }
   .modal-overlay.m-open .modal-card, .modal-overlay.m-card .modal-card { animation:mSheet .44s cubic-bezier(.32,.72,0,1) both; }
   .modal-overlay.m-closing .modal-card { animation:mSheetOut .26s cubic-bezier(.4,0,1,1) forwards; }
