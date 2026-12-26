@@ -59,4 +59,6 @@ module.exports = [
     body: "In Team Manager → Pay, each unpaid reimbursement, amount owed or bonus now has ✏️ (change the amount or note) and 🗑 (delete it). Fees keep their amount box; anything already paid, even in part, is fixed." },
   { n: 27, date: "2026-12-25", for: ["admin"], title: "🧾 Payments made, one line per payment",
     body: "Team Manager → Payments made now lists every payment as Date · Name · Amount, newest first. Tap one to open it in that person's Payment history, with the events it covered shown and Edit already open." },
+  { n: 28, date: "2026-12-26", for: ["admin", "manager"], title: "🎫 Add the ticket while logging a journey",
+    body: "The travel form now has 🎫 Add ticket under the booking ref. Choose one or more PDFs or photos and they upload when you tap Save. It works for new journeys, edits, extra legs, night stays and the Travel Calendar." },
 ];

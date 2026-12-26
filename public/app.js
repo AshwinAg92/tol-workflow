@@ -308,6 +308,43 @@ const isDrummer = (m) => /drum/i.test((m && m.role) || "");
 // The line a drummer gets in their confirmation message.
 const drumLineFor = (m, lead) => (isDrummer(m) && lead.drums ? `\n\n🥁 ${{ v_drums: "Please carry your V-drums.", venue_kit: "A drum kit will be provided at the venue.", none: "No drums at this event." }[lead.drums]}` : "");
 const drumsSelectHtml = (id, cur) => `<select id="${id}"><option value="">Not decided</option>${Object.entries(DRUMS_LABELS).map(([k, v]) => `<option value="${k}" ${cur === k ? "selected" : ""}>${v}</option>`).join("")}</select>`;
+// Choose ticket files while the journey is being filled in; they're uploaded right after it saves.
+const ticketPickHtml = (have) => `<div class="tk-pick" style="margin-top:8px;">
+  <label>Ticket (PDF or photo, optional)</label>
+  ${(have || []).length ? `<div class="muted small" style="margin-bottom:4px;">Already attached: ${have.map((t) => escH(t.original_name)).join(", ")}</div>` : ""}
+  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+    <label class="btn-ghost" style="font-size:12px; padding:5px 10px; margin:0; cursor:pointer;">🎫 Add ticket<input type="file" class="tk-pick-input" accept="application/pdf,image/*" multiple style="display:none;" /></label>
+    <span class="tk-pick-names small"></span>
+  </div></div>`;
+const TICKET_MAX = 15 * 1024 * 1024;
+document.addEventListener("change", (e) => {
+  const input = e.target;
+  if (!input.classList || !input.classList.contains("tk-pick-input")) return;
+  const wrap = input.closest(".tk-pick"), names = wrap.querySelector(".tk-pick-names");
+  // Picking again adds to what's already chosen.
+  const all = [...(wrap._files || []), ...input.files], big = all.filter((f) => f.size > TICKET_MAX);
+  wrap._files = all.filter((f, i) => f.size <= TICKET_MAX && all.findIndex((x) => x.name === f.name && x.size === f.size) === i);
+  input.value = "";
+  const draw = () => {
+    names.innerHTML = wrap._files.map((f, i) => `<span style="display:inline-block; margin:2px 8px 2px 0;">📎 ${escH(f.name)} <button type="button" class="link small" style="background:none; border:0; padding:4px 6px; cursor:pointer; color:#A6432B;" data-tk-drop="${i}" aria-label="Remove ${escH(f.name)}">✕</button></span>`).join("");
+    names.querySelectorAll("[data-tk-drop]").forEach((b) => b.addEventListener("click", () => { wrap._files.splice(Number(b.dataset.tkDrop), 1); draw(); }));
+  };
+  draw();
+  if (big.length) alert(`${big.map((f) => f.name).join(", ")} is over 15 MB. Please choose a smaller file.`);
+});
+const pickedTickets = (el) => { const w = el && el.querySelector(".tk-pick"); return (w && w._files) || []; };
+// jobs: [{ legId, files }]. The journey is already saved, so a failed upload only says so.
+async function uploadPickedTickets(jobs) {
+  const failed = [];
+  for (const { legId, files } of jobs) for (const file of files) {
+    try {
+      const fd = new FormData(); fd.append("file", file);
+      const r = await fetch(`/api/travel-legs/${legId}/tickets`, { method: "POST", body: fd });
+      if (!r.ok) throw new Error("failed");
+    } catch { failed.push(file.name); }
+  }
+  if (failed.length) alert(`The journey is saved, but this ticket didn't upload: ${failed.join(", ")}.\n\nPlease add it again with “+ Add ticket” on the journey.`);
+}
 // Shared by both travel forms. `p` is the id prefix ("new", "edit" or "stl").
 function travelBookingFieldsHtml(p, leg) {
   const mode = leg?.mode || "";
@@ -5207,7 +5244,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
                 <label class="btn-ghost" style="font-size:12px; padding:3px 8px; cursor:pointer;">+ Add ticket<input type="file" id="stlTicketUpload" accept="application/pdf,image/*" style="display:none;" /></label>
                 <span class="muted small" id="stlTicketStatus"></span>
               </div>
-            ` : `<p class="muted small" style="margin-top:8px;">Save this trip first, then you can attach a ticket or booking file.</p>`}
+            ` : ticketPickHtml()}
           </div>
           <div class="modal-foot">
             ${leg ? `<button class="btn-ghost" id="stlDeleteBtn" style="color:#A6432B; margin-right:auto;">Delete</button>` : ""}
@@ -5264,6 +5301,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
           // Reopen in edit mode on the newly-created leg (rather than closing)
           // so a ticket/booking file can be attached right away if there is one.
           const created = await api("/api/travel-legs", { method: "POST", body: JSON.stringify(payload) });
+          await uploadPickedTickets([{ legId: created.id, files: pickedTickets(root) }]);
           if (onDone) onDone();
           openStandaloneTravelLegModal(created.id, onDone);
         }
@@ -9953,6 +9991,7 @@ async function openTravelPlanModal(leadId) {
         <div><label>Departure date</label><input type="date" id="nlDep" /></div>
         <div><label>Booking ref / PNR (optional)</label><input id="nlRef" /></div>
       </div>
+      ${ticketPickHtml()}
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn-primary" id="nlSave">Save leg</button><button class="btn-ghost" id="nlCancel">Cancel</button></div>
     </div>`;
   }
@@ -10002,6 +10041,7 @@ async function openTravelPlanModal(leadId) {
       <div class="row-2"><div><label>Rooms</label><input id="stRooms" type="number" min="1" inputmode="numeric" placeholder="${roomsNeeded(((edit || last).members || []).map((x) => x.teamId)) || ""} (double sharing${ownRoomNames(((edit || last).members || []).map((x) => x.teamId)).length ? `, own room: ${ownRoomNames(((edit || last).members || []).map((x) => x.teamId)).join(", ")}` : ""})" value="${e(edit ? edit.rooms : "")}" /></div>
         <div><label>Meals at the hotel</label><div class="st-meals">${["breakfast", "lunch", "dinner"].map((m) => `<label class="check-row"><input type="checkbox" class="st-meal" value="${m}" ${edit && String(edit.meals || "").split(",").includes(m) ? "checked" : ""} /> ${m[0].toUpperCase() + m.slice(1)}</label>`).join("")}</div></div></div>
       <label>Note for the client (optional)</label><input id="stNote" maxlength="300" placeholder="e.g. Early check-in needed, rooms near each other" value="${e(edit ? edit.stay_note : "")}" />
+      ${ticketPickHtml(edit && edit.tickets).replace("Ticket (PDF", "Hotel booking (PDF").replace("Add ticket", "Add booking")}
       <div style="display:flex; gap:8px; margin-top:10px;"><button class="btn-primary" id="stSave">${edit ? "Update stay" : "Save stay"}</button><button class="btn-ghost" id="nlCancel">Cancel</button></div>
     </div>`;
   }
@@ -10151,6 +10191,7 @@ async function openTravelPlanModal(leadId) {
         </div>
         <label>Booking ref / PNR (optional)</label>
         <input id="${prefix}BookingRef" value="${leg?.booking_ref || ""}" placeholder="e.g. PNR or booking number" />
+        <div id="${prefix}TicketPick">${ticketPickHtml(leg && leg.tickets)}</div>
         ${travelBookingFieldsHtml(prefix, leg)}
         ${isNew && !seed ? `<div id="newMultiWrap" style="display:none; margin-top:12px;">
           <div class="muted small" style="margin-bottom:6px;">The journey above is <b>Leg 1</b>. Add the legs that follow — each with its own mode, route, date and status.</div>
@@ -10292,7 +10333,7 @@ async function openTravelPlanModal(leadId) {
           <div class="row-2">
             <div><label>Departure date</label><input type="date" data-extra-dep /></div>
             <div><label>Booking ref / PNR (optional)</label><input data-extra-ref /></div>
-          </div>`;
+          </div>${ticketPickHtml()}`;
         box.appendChild(d);
         // This leg's "From" follows the previous leg's "To" until it is edited by hand.
         const prevToEl = [...box.querySelectorAll("[data-extra-to]")].slice(-2, -1)[0] || root.querySelector("#newToCity");
@@ -10345,6 +10386,7 @@ async function openTravelPlanModal(leadId) {
           stSave.disabled = true;
           try {
             await api(`/api/travel-legs/${editingStayId}`, { method: "PATCH", body: JSON.stringify({ fromCity: v2("#stCity"), toCity: v2("#stCity"), departureAt: inD2 || null, arrivalAt: outD2 || null, preferredService: v2("#stHotel") || null, bookingRef: v2("#stRef") || null, ...stayExtras(), status: root.querySelector("#stStatus").value }) });
+            await uploadPickedTickets([{ legId: editingStayId, files: pickedTickets(root.querySelector("#nextLegBox")) }]);
             editingStayId = null;
             const updated = await api(`/api/leads/${leadId}/travel-legs`); tcAllLegs = await api("/api/travel-legs").catch(() => tcAllLegs);
             legs.length = 0; legs.push(...updated); renderModal();
@@ -10364,7 +10406,8 @@ async function openTravelPlanModal(leadId) {
         if (issues.length && !confirm(`Please check this stay:\n\n${issues.map((x) => "• " + x).join("\n")}\n\nSave anyway?`)) return;
         stSave.disabled = true;
         try {
-          await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify(payload) });
+          const created = await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify(payload) });
+          await uploadPickedTickets([{ legId: created.id, files: pickedTickets(root.querySelector("#nextLegBox")) }]);
           nextLegFrom = null; nextLegKind = "leg";
           const updated = await api(`/api/leads/${leadId}/travel-legs`);
           tcAllLegs = await api("/api/travel-legs").catch(() => tcAllLegs);
@@ -10389,7 +10432,8 @@ async function openTravelPlanModal(leadId) {
         if (issues.length && !confirm(`Please check this journey:\n\n${issues.map((x) => "• " + x).join("\n")}\n\nSave anyway?`)) return;
         nlSave.disabled = true;
         try {
-          await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify(payload) });
+          const created = await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify(payload) });
+          await uploadPickedTickets([{ legId: created.id, files: pickedTickets(root.querySelector("#nextLegBox")) }]);
           nextLegFrom = null;
           const updated = await api(`/api/leads/${leadId}/travel-legs`);
           tcAllLegs = await api("/api/travel-legs").catch(() => tcAllLegs);
@@ -10605,23 +10649,27 @@ async function openTravelPlanModal(leadId) {
           if (isNew) {
             if (nextLegFrom) payload.groupWith = nextLegFrom.id;
             const created = await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify(payload) });
+            const jobs = [{ legId: created.id, files: pickedTickets(root.querySelector("#newTicketPick")) }];
             // Multi journey: the extra legs become part of the same trip.
             const extras = [...root.querySelectorAll("[data-extra-leg]")];
             if (extras.length) {
               let prevTo = payload.toCity;
               const base = payload.legType === "return" || payload.legType === "return_onward" ? "return" : "going";
               for (const d of extras) {
-                await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify({
+                const extraLeg = await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify({
                   teamIds, legType: base, mode: d.querySelector("[data-extra-mode]").value || null, status: d.querySelector("[data-extra-status]").value,
                   fromCity: d.querySelector("[data-extra-from]").value.trim() || prevTo || null, toCity: d.querySelector("[data-extra-to]").value.trim() || null,
                   departureAt: d.querySelector("[data-extra-dep]").value || null, bookingRef: d.querySelector("[data-extra-ref]").value.trim() || null,
                   managerNotes: payload.managerNotes, groupWith: created.id }) });
+                jobs.push({ legId: extraLeg.id, files: pickedTickets(d) });
                 prevTo = d.querySelector("[data-extra-to]").value.trim() || prevTo;
               }
             }
+            await uploadPickedTickets(jobs);
             addingNew = false; nextLegFrom = null;
           } else {
             await api(`/api/travel-legs/${btn.dataset.saveLeg}`, { method: "PATCH", body: JSON.stringify(payload) });
+            await uploadPickedTickets([{ legId: btn.dataset.saveLeg, files: pickedTickets(root.querySelector("#editTicketPick")) }]);
             editingLegId = null;
           }
           const updated = await api(`/api/leads/${leadId}/travel-legs`);
