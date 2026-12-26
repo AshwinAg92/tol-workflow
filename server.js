@@ -3483,7 +3483,7 @@ app.post("/api/leads/:id/assignments", requireAuth, requireCapability("assign_te
 });
 
 // "Team complete": fires ONE major alert when every member assigned to a Confirmed event has
-// accepted (nobody pending, declined or asking to cancel). If the line-up later stops being
+// accepted (nobody pending or asking to cancel). Someone who declined is off the line-up; the band size still has to be met. If the line-up later stops being
 // complete (someone added/declines), the flag resets so the alert fires again when it is.
 const DEFAULT_BAND_PCS = 5;
 // Support crew and employees on each event (not declined). They come on top of the band size: an event needs
@@ -3510,8 +3510,8 @@ async function checkTeamComplete(leadId) {
     const lead = (await pool.query("SELECT id, name, date, city, stage, pcs, event_type, team_complete_notified FROM leads WHERE id = $1", [leadId])).rows[0];
     if (!lead) return;
     const as = [
-      ...(await pool.query("SELECT status FROM event_assignments WHERE lead_id = $1", [leadId])).rows,
-      ...(await pool.query("SELECT status FROM temp_artists WHERE lead_id = $1 AND migrated_assignment_id IS NULL", [leadId])).rows,
+      ...(await pool.query("SELECT status FROM event_assignments WHERE lead_id = $1 AND status <> 'declined'", [leadId])).rows,
+      ...(await pool.query("SELECT status FROM temp_artists WHERE lead_id = $1 AND migrated_assignment_id IS NULL AND status <> 'declined'", [leadId])).rows,
     ];
     // Everyone assigned must have accepted AND the line-up must actually be full: a 4-piece booking
     // with only 3 chosen is not "complete" yet, however many of those 3 have said yes.
@@ -3586,6 +3586,7 @@ app.patch("/api/assignments/:id/mark-response", requireAuth, requireCapability("
   const member = (await pool.query("SELECT name FROM team WHERE id = $1", [a.team_id])).rows[0];
   if (lead) {
     logActivity(req, `Marked ${member ? member.name : "artist"} as ${status} for ${lead.name} (${lead.date})`, a.lead_id);
+    if (a.status === "declined" && status === "pending") await addTeamNotification(a.team_id, `You've been asked again for ${await artistEventPhrase(a.lead_id)} on ${lead.date}. Please accept or decline.`).catch(() => {});
   }
   res.json((await pool.query("SELECT * FROM event_assignments WHERE id = $1", [a.id])).rows[0]);
   await checkTeamComplete(a.lead_id);

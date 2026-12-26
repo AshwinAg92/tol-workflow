@@ -63,4 +63,6 @@ module.exports = [
     body: "The travel form now has 🎫 Add ticket under the booking ref. Choose one or more PDFs or photos and they upload when you tap Save. It works for new journeys, edits, extra legs, night stays and the Travel Calendar." },
   { n: 29, date: "2026-12-26", for: ["admin"], title: "💰 Ticket price goes straight to expenses",
     body: "When a journey is set to “Team TOL books it”, you can enter the ticket price and which account paid. It becomes the event's expense by itself, so there's nothing to add again in the event. If you already added that cost, choose it from the list and it's tied to the journey instead." },
+  { n: 30, date: "2026-12-26", for: ["admin", "manager"], title: "🎤 Declined artists leave the line-up",
+    body: "Someone who declines no longer shows in the event’s line-up. They’re under ➕ Add people with a “Declined this event” tag, so you can tick them to ask again. Once someone else fills their place, the team counts as complete." },
 ];
