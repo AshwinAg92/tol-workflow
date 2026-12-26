@@ -1724,6 +1724,9 @@ Warmly,
   await pool.query("ALTER TABLE payments ADD COLUMN IF NOT EXISTS account_id TEXT REFERENCES money_accounts(id) ON DELETE SET NULL");
   // What kind of cost (travel, stay, food…) — for the expense register and the quote reconciliation.
   await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS exp_type TEXT");
+  // The price of a journey we book: this expense is that journey's fare (one each). See leg-fare.js.
+  await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS travel_leg_id TEXT REFERENCES travel_legs(id) ON DELETE SET NULL");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_exp_travel_leg ON expenses(travel_leg_id) WHERE travel_leg_id IS NOT NULL");
   // How much of the final quote was set aside for what it includes (travel, stay, food, local transfers).
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS travel_budget INTEGER");
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS payment_chased_at TEXT"); // last time the client was reminded about the balance

@@ -345,6 +345,58 @@ async function uploadPickedTickets(jobs) {
   }
   if (failed.length) alert(`The journey is saved, but this ticket didn't upload: ${failed.join(", ")}.\n\nPlease add it again with “+ Add ticket” on the journey.`);
 }
+// Ticket price of a journey we book. It is the event's expense itself (one entry), so it's never typed twice.
+const canPriceTickets = () => CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess();
+const firstBank = () => (MONEY_ACCOUNTS.find((a) => a.active && a.type === "bank") || {}).id;
+const fareFromOptions = (f) => `${f && f.paid && !f.mode ? `<option value="Other|" selected>Paid (not noted how)</option>` : ""}${payFromOptions(f ? (f.paid ? f.mode : null) : "UPI", f ? (f.paid ? f.accountId : null) : firstBank(), { prefix: "We paid · " })}<option value="" ${f && !f.paid ? "selected" : ""}>Not paid yet</option>`;
+function fareBoxHtml(p, leg) {
+  if (!canPriceTickets()) return "";
+  if (leg?.fare_split) return `<div class="small" style="margin-top:8px;">💰 Fare ${inr(leg.fare_split)} is shared between events. Change it with “✎ Edit split” on the journey.</div>`;
+  const f = leg?.fare;
+  return `<div class="row-2" style="margin-top:8px;">
+      <div><label for="${p}FareAmt" style="margin-top:0;">Ticket price ₹ <span class="muted small">(total, optional)</span></label><input id="${p}FareAmt" type="number" min="0" inputmode="decimal" value="${f ? f.amount : ""}" placeholder="e.g. 12400" /></div>
+      <div id="${p}FareFromWrap"><label for="${p}FareFrom" style="margin-top:0;">Paid from</label><select id="${p}FareFrom">${fareFromOptions(f)}</select></div>
+    </div>
+    <div id="${p}FareUseWrap" style="display:none; margin-top:6px;"><label for="${p}FareUse">Already in this event's expenses?</label><select id="${p}FareUse"></select></div>
+    <div class="muted small" id="${p}FareHint" style="margin-top:4px;"></div>`;
+}
+function wireFareBox(root, p, leg, leadIdOf) {
+  const amt = root.querySelector(`#${p}FareAmt`); if (!amt) return;
+  const from = root.querySelector(`#${p}FareFrom`), use = root.querySelector(`#${p}FareUse`), useWrap = root.querySelector(`#${p}FareUseWrap`), hint = root.querySelector(`#${p}FareHint`);
+  const f = leg?.fare; let list = [], chosen = false;
+  const draw = () => {
+    const on = Number(amt.value) > 0;
+    root.querySelector(`#${p}FareFromWrap`).style.visibility = on ? "visible" : "hidden";
+    hint.textContent = f ? (on ? "This is the entry in the event's expenses. Change it here or there, it's the same one." : "Saving with this blank removes it from the event's expenses.")
+      : use.value ? "That expense will be tied to this journey. Nothing is added twice." : on ? "Saving adds this to the event's expenses. No need to enter it there." : "Fill this in and it goes to the event's expenses by itself.";
+  };
+  const pickUse = () => {
+    const e = list.find((x) => x.id === use.value);
+    if (e) { amt.value = e.amount; from.innerHTML = fareFromOptions(e); }
+    draw();
+  };
+  use.addEventListener("change", () => { chosen = true; pickUse(); });
+  amt.addEventListener("input", () => {
+    // Same amount as a cost already there: assume it's that one, unless told otherwise.
+    if (!f && !chosen) { const hits = list.filter((x) => x.amount === Math.round(Number(amt.value))); use.value = hits.length === 1 ? hits[0].id : ""; if (use.value) from.innerHTML = fareFromOptions(hits[0]); }
+    draw();
+  });
+  const load = async () => {
+    const id = leadIdOf(); list = f || !id ? [] : await api(`/api/leads/${id}/fare-expenses`).catch(() => []);
+    use.innerHTML = `<option value="">No, add it as new</option>${list.map((e) => `<option value="${e.id}">${escH(e.head)} · ${inr(e.amount)}${e.paid ? ` · ${escH(modeWithAccount(e.mode, e.accountId) || "paid")}` : " · not paid yet"}</option>`).join("")}`;
+    useWrap.style.display = list.length ? "block" : "none"; chosen = false; draw();
+  };
+  load(); draw();
+  if (p === "stl") root.querySelector("#stlLead")?.addEventListener("change", load);
+}
+// undefined = leave the price alone (someone else books it and there was never a price).
+function readFareBox(root, p) {
+  const amt = root.querySelector(`#${p}FareAmt`);
+  if (!amt || root.querySelector(`#${p}FareBox`).style.display === "none") return {};
+  const pf = splitPayFrom(root.querySelector(`#${p}FareFrom`).value);
+  return { fare: { amount: amt.value.trim() || null, mode: pf.mode, accountId: pf.accountId, useExpenseId: root.querySelector(`#${p}FareUse`).value || null } };
+}
+const fareSaved = (r) => { if (r && r.fareError) alert(r.fareError); };
 // Shared by both travel forms. `p` is the id prefix ("new", "edit" or "stl").
 function travelBookingFieldsHtml(p, leg) {
   const mode = leg?.mode || "";
@@ -372,6 +424,7 @@ function travelBookingFieldsHtml(p, leg) {
       </div>
       <input id="${p}CancelNote" value="${escH(leg?.cancel_note || "")}" placeholder="Charges / note (optional) — e.g. ₹1,200 per ticket" style="margin-top:6px;" />
     </div>
+    <div id="${p}FareBox" style="display:${leg?.booked_by === "tol" || leg?.fare ? "block" : "none"}; margin-top:8px; padding:8px 10px; background:#EFF6F3; border-radius:8px;">${fareBoxHtml(p, leg)}</div>
     <label style="margin-top:8px;">Which train / flight should the client book? <span class="muted small">(name &amp; number, optional)</span></label>
     <input id="${p}Service" value="${(leg?.preferred_service || "").replace(/"/g, "&quot;")}" placeholder="e.g. 12345 Kanchankanya Exp, or IndiGo 6E-123 (07:40)" />
     <div class="row-2" style="margin-top:8px;">
@@ -397,6 +450,10 @@ function wireTravelClassSuggestions(root, p) {
   // Cancellation terms only matter for tickets we book; the "until" box only when it can be cancelled.
   const bb = root.querySelector(`#${p}BookedBy`), cbox = root.querySelector(`#${p}CancelBox`);
   if (bb && cbox) bb.addEventListener("change", () => { cbox.style.display = bb.value === "tol" ? "block" : "none"; });
+  // The price box: only for tickets we book, or when a price is already there.
+  const fbox = root.querySelector(`#${p}FareBox`), priced = !!root.querySelector(`#${p}FareAmt`)?.value;
+  if (fbox && !fbox.innerHTML.trim()) fbox.style.display = "none";
+  else if (bb && fbox) bb.addEventListener("change", () => { fbox.style.display = bb.value === "tol" || priced ? "block" : "none"; });
   // Self-arranged (as the mode or the status) means the artist books it, and the other way round.
   const md = root.querySelector(`#${p}Mode`), st = root.querySelector(`#${p}Status`);
   const selfOn = () => (md && md.value === "self") || (st && st.value === "self_arranged");
@@ -423,6 +480,7 @@ function cancelText(l) {
   return `${CANCEL_LABELS[l.cancel_policy] || ""}${can && l.cancel_until ? ` until ${fmtCancelUntil(l.cancel_until)}` : ""}${l.cancel_note ? ` · ${l.cancel_note}` : ""}${closed ? " — window closed" : ""}`;
 }
 const readTravelBookingFields = (root, p) => ({
+  ...readFareBox(root, p),
   ...(root.querySelector(`#${p}CancelPolicy`) ? (() => {
     const ours = root.querySelector(`#${p}BookedBy`)?.value === "tol";
     const pol = ours ? root.querySelector(`#${p}CancelPolicy`).value || null : null;
@@ -5260,6 +5318,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
 
     wireTravelClassSuggestions(root, "stl");
+    wireFareBox(root, "stl", leg, () => root.querySelector("#stlLead").value);
     const deleteBtn = root.querySelector("#stlDeleteBtn");
     if (deleteBtn) {
       deleteBtn.addEventListener("click", async () => {
@@ -5294,13 +5353,14 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
       btn.disabled = true;
       try {
         if (leg) {
-          await api(`/api/travel-legs/${leg.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+          fareSaved(await api(`/api/travel-legs/${leg.id}`, { method: "PATCH", body: JSON.stringify(payload) }));
           close();
           if (onDone) onDone();
         } else {
           // Reopen in edit mode on the newly-created leg (rather than closing)
           // so a ticket/booking file can be attached right away if there is one.
           const created = await api("/api/travel-legs", { method: "POST", body: JSON.stringify(payload) });
+          fareSaved(created);
           await uploadPickedTickets([{ legId: created.id, files: pickedTickets(root) }]);
           if (onDone) onDone();
           openStandaloneTravelLegModal(created.id, onDone);
@@ -7900,7 +7960,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const claim = e.category === "reimbursement";
     return `<div class="ev-exp">
       <div class="tp-ev-row">
-        <span class="today-row-main"><b>${escH(claim ? (/^Bonus/.test(e.head || "") ? `Bonus${e.notes ? ` — ${e.notes}` : ""}` : e.notes || "Expense") : e.head)}</b><span class="muted small">${expenseStatusHtml(e)}</span>${e.notes && !claim ? `<span class="muted small">📝 ${escH(e.notes)}</span>` : ""}</span>
+        <span class="today-row-main"><b>${escH(claim ? (/^Bonus/.test(e.head || "") ? `Bonus${e.notes ? ` — ${e.notes}` : ""}` : e.notes || "Expense") : e.head)}</b><span class="muted small">${expenseStatusHtml(e)}</span>${e.travel_leg_id ? `<span class="muted small">🎫 From the travel plan</span>` : ""}${e.notes && !claim ? `<span class="muted small">📝 ${escH(e.notes)}</span>` : ""}</span>
         <b class="mono">${inr(e.amount)}</b>
         <span class="ev-exp-btns">${claim ? "" : `<button class="btn-ghost edit-expense-payment-btn" data-expense-id="${e.id}">${e.paid ? "Edit" : "Pay / edit"}</button>`}<button class="icon-btn remove-other-expense-btn" data-expense-id="${e.id}" aria-label="Remove ${escH(claim ? (e.notes || "expense") : e.head)}" title="Remove">🗑</button></span>
       </div>
@@ -8383,6 +8443,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       const head = root.querySelector("#otherExpenseHead").value.trim();
       const amount = root.querySelector("#otherExpenseAmount").value.trim();
       if (!head || !amount) return alert("Enter both a description and an amount.");
+      const twin = otherExpenses.find((e) => e.travel_leg_id && Number(e.amount) === Math.round(Number(amount)));
+      if (twin && !confirm(`${inr(twin.amount)} is already here from the travel plan (${twin.head}).\n\nAdd this as another expense?`)) return;
       addOtherExpenseBtn.disabled = true;
       try {
         const mode = root.querySelector("#otherExpenseMode")?.value || "";
@@ -9955,7 +10017,7 @@ async function openTravelPlanModal(leadId) {
     return `${editing ? "" : `<label class="fare-check"><input type="checkbox" data-fare-toggle="${leg.id}" /> 💰 Fare shared between events</label>`}
       <div class="fare-box" data-fare-box="${leg.id}"${editing ? "" : " hidden"}>
         ${editing ? `<div style="font-weight:600; margin-bottom:4px;">✎ Change the fare split</div>` : ""}
-        <label>Total fare (₹)<input type="number" min="1" inputmode="numeric" data-fare-total value="${editing ? split.total : ""}" /></label>
+        <label>Total fare (₹)<input type="number" min="1" inputmode="numeric" data-fare-total value="${editing ? split.total : leg.fare ? leg.fare.amount : ""}" /></label>
         ${parties.map((p, i) => `<label>${escH(p.name)}${p.place ? ` <span class="muted small">· ${escH(p.place)}</span>` : ""}<input type="number" min="0" inputmode="numeric" data-fare-part="${i}"${p.us ? " data-fare-us" : ""} value="${was(p)}" /></label>`).join("")}
         <label>Who paid the fare?<select data-fare-payer>
           <option value="">Choose who paid…</option>
@@ -10089,6 +10151,7 @@ async function openTravelPlanModal(leadId) {
         ${legWhenText(leg) ? `<div class="muted small" style="margin-top:6px;">${legWhenText(leg)}</div>` : ""}
         ${leg.booking_ref ? `<div class="muted small" style="margin-top:2px;">Ref: ${leg.booking_ref}</div>` : ""}
         ${leg.booked_by === "tol" ? `<div class="small" style="margin-top:4px;">🧾 Booked by Team TOL</div>` : leg.booked_by === "other" ? `<div class="small" style="margin-top:4px;">🧾 Booked by someone else</div>` : leg.booked_by === "artist" ? `<div class="small" style="margin-top:4px;">🧾 The artist arranges it</div>` : ""}
+        ${leg.fare ? `<div class="small" style="margin-top:2px;">💰 Ticket ${inr(leg.fare.amount)} · ${leg.fare.paid ? `paid${leg.fare.mode ? ` · ${escH(modeWithAccount(leg.fare.mode, leg.fare.accountId))}` : ""}` : `<span style="color:#B6752C;">not paid yet</span>`} <span class="muted">· in the event's expenses</span></div>` : ""}
         ${leg.booked_by === "tol" && cancelText(leg) ? `<div class="small" style="margin-top:2px; color:${leg.cancel_policy === "none" ? "#A6432B" : "#1C7A80"};">🎫 ${escH(cancelText(leg))}</div>` : ""}
         ${leg.mode !== "stay" && lead.drums === "v_drums" && (leg.members || []).some((m) => isDrummer(TEAM.find((t) => t.id === m.teamId))) ? `<div class="small" style="margin-top:2px;">🥁 Drummer carries V-drums — allow for extra baggage</div>` : ""}
         ${leg.mode !== "stay" && (leg.preferred_service || leg.travel_class || leg.food_included) ? `<div class="small" style="margin-top:4px;">🎟 ${[leg.preferred_service ? escH(leg.preferred_service) : "", leg.travel_class ? "Class " + escH(leg.travel_class) : "", leg.food_included ? "Food " + FOOD_LABELS[leg.food_included].toLowerCase() : ""].filter(Boolean).join(" · ")}</div>` : ""}${leg.mode !== "stay" && leg.arrival_at && leg.return_ticket ? `<div class="small" style="margin-top:2px;">↩ Return ${[leg.return_ticket.service ? escH(leg.return_ticket.service) : "", leg.return_ticket.dep ? fmtTimeHM(leg.return_ticket.dep) : "", leg.return_ticket.arr ? "arr " + fmtTimeHM(leg.return_ticket.arr) : "", leg.return_ticket.cls ? "Class " + escH(leg.return_ticket.cls) : ""].filter(Boolean).join(" · ")}</div>` : ""}
@@ -10298,6 +10361,7 @@ async function openTravelPlanModal(leadId) {
     root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
 
     wireTravelClassSuggestions(root, "new"); wireTravelClassSuggestions(root, "edit");
+    wireFareBox(root, "new", null, () => leadId); { const el = legs.find((x) => x.id === editingLegId); wireFareBox(root, "edit", el, () => (el && el.lead_id) || leadId); }
     ["new", "edit"].forEach((p) => {
       const typeSel = root.querySelector(`#${p}LegType`), wrapTo = root.querySelector(`#${p}ToLeadWrap`), wrapFrom = root.querySelector(`#${p}FromLeadWrap`);
       const toSel = root.querySelector(`#${p}ToLead`), fromSel = root.querySelector(`#${p}FromLead`);
@@ -10600,7 +10664,8 @@ async function openTravelPlanModal(leadId) {
     });
     root.querySelectorAll("[data-delete-leg]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        if (!confirm("Delete this travel entry? Any attached tickets go with it.")) return;
+        const gone = legs.find((l) => l.id === btn.dataset.deleteLeg)?.fare;
+        if (!confirm(`Delete this travel entry? Any attached tickets go with it.${gone ? gone.paid ? `\n\nIts ${inr(gone.amount)} ticket was paid, so it stays in the event's expenses. Remove it there if you got the money back.` : `\n\nIts unpaid ${inr(gone.amount)} ticket price is removed too.` : ""}`)) return;
         await api(`/api/travel-legs/${btn.dataset.deleteLeg}`, { method: "DELETE" });
         const idx = legs.findIndex((l) => l.id === btn.dataset.deleteLeg);
         if (idx !== -1) legs.splice(idx, 1);
@@ -10649,6 +10714,7 @@ async function openTravelPlanModal(leadId) {
           if (isNew) {
             if (nextLegFrom) payload.groupWith = nextLegFrom.id;
             const created = await api(`/api/leads/${leadId}/travel-legs`, { method: "POST", body: JSON.stringify(payload) });
+            fareSaved(created);
             const jobs = [{ legId: created.id, files: pickedTickets(root.querySelector("#newTicketPick")) }];
             // Multi journey: the extra legs become part of the same trip.
             const extras = [...root.querySelectorAll("[data-extra-leg]")];
@@ -10668,7 +10734,7 @@ async function openTravelPlanModal(leadId) {
             await uploadPickedTickets(jobs);
             addingNew = false; nextLegFrom = null;
           } else {
-            await api(`/api/travel-legs/${btn.dataset.saveLeg}`, { method: "PATCH", body: JSON.stringify(payload) });
+            fareSaved(await api(`/api/travel-legs/${btn.dataset.saveLeg}`, { method: "PATCH", body: JSON.stringify(payload) }));
             await uploadPickedTickets([{ legId: btn.dataset.saveLeg, files: pickedTickets(root.querySelector("#editTicketPick")) }]);
             editingLegId = null;
           }

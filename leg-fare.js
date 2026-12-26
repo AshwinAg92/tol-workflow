@@ -1,0 +1,76 @@
+// The price of a journey we book IS its expense: one row in `expenses`, tied by travel_leg_id. Nothing is stored twice,
+// so changing it on the journey or in the event's expenses changes the same entry.
+const { randomUUID } = require("crypto");
+const MODES = { flight: "Flight", train: "Train", bus: "Bus", car: "Car" };
+const fareHead = (l) => {
+  const route = [l.from_city, l.to_city].map((c) => String(c || "").trim()).filter(Boolean).join(" → ");
+  return [MODES[l.mode] || "Travel", route || String(l.label || "").trim()].filter(Boolean).join(" · ");
+};
+const today = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+
+// Adds `fare` (and `fare_split`, when the fare is shared between events) to each journey. Only for people who see money.
+async function attachFares(db, legs) {
+  const ids = legs.map((l) => l.id);
+  if (!ids.length) return legs;
+  const ex = (await db.query("SELECT id, travel_leg_id, amount, paid, payment_mode, account_id FROM expenses WHERE travel_leg_id = ANY($1)", [ids])).rows;
+  const sp = (await db.query("SELECT leg_id, total FROM shared_travel_costs WHERE leg_id = ANY($1)", [ids])).rows;
+  return legs.map((l) => {
+    const e = ex.find((x) => x.travel_leg_id === l.id), s = sp.find((x) => x.leg_id === l.id);
+    return { ...l, fare: e ? { expenseId: e.id, amount: Number(e.amount), paid: !!e.paid, mode: e.payment_mode, accountId: e.account_id } : null, fare_split: s ? Number(s.total) : null };
+  });
+}
+
+const OPEN_EXPENSE = `team_id IS NULL AND travel_leg_id IS NULL AND shared_cost_id IS NULL AND category = 'expense' AND approved = 1 AND denied_at IS NULL
+  AND COALESCE(exp_type, 'other') IN ('travel', 'local', 'other') AND NOT EXISTS (SELECT 1 FROM temp_artists t WHERE t.expense_id = expenses.id)
+  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.expense_id = expenses.id AND p.payment_mode = 'Adjusted against fee')`;
+// Costs already typed into the event that could be this ticket, so it can be tied to the journey instead of added again.
+async function fareCandidates(db, leadIds) {
+  return (await db.query(`SELECT id, head, amount, paid, payment_mode, account_id, payment_date FROM expenses WHERE lead_id = ANY($1) AND ${OPEN_EXPENSE} ORDER BY created_at DESC LIMIT 40`, [leadIds])).rows
+    .map((e) => ({ id: e.id, head: e.head, amount: Number(e.amount), paid: !!e.paid, mode: e.payment_mode, accountId: e.account_id, date: e.payment_date }));
+}
+
+// fare = { amount, mode, accountId, useExpenseId }. A blank amount removes the entry. Returns what happened, for the activity log.
+async function saveLegFare(db, legId, fare, { leadIds = [], before = null, accountOk = async (a) => a || null, unbill = async () => {} } = {}) {
+  if (!fare || typeof fare !== "object") return null;
+  const leg = (await db.query("SELECT * FROM travel_legs WHERE id = $1", [legId])).rows[0];
+  if (!leg) return null;
+  if ((await db.query("SELECT 1 FROM shared_travel_costs WHERE leg_id = $1", [legId])).rows.length) return null; // the split holds this fare
+  const have = (await db.query("SELECT * FROM expenses WHERE travel_leg_id = $1", [legId])).rows[0];
+  const amount = Math.round(Number(fare.amount) || 0);
+  if (amount < 0) return { error: "The ticket price can't be below zero." };
+  if (!amount) {
+    if (!have) return null;
+    await unbill(have.id);
+    await db.query("DELETE FROM expenses WHERE id = $1", [have.id]);
+    return { did: "removed", head: have.head, amount: Number(have.amount) };
+  }
+  const mode = fare.mode ? String(fare.mode).slice(0, 60) : null, paid = mode ? 1 : 0;
+  const account = paid ? await accountOk(fare.accountId) : null;
+  let row = have, did = "changed";
+  if (!row && fare.useExpenseId) {
+    row = (await db.query(`SELECT * FROM expenses WHERE id = $1 AND lead_id = ANY($2) AND ${OPEN_EXPENSE}`, [String(fare.useExpenseId), leadIds])).rows[0];
+    if (!row) return { error: "That expense can't be used for this journey any more. Open the journey and choose again." };
+    did = "linked";
+  }
+  if (!row) {
+    await db.query(`INSERT INTO expenses (id, lead_id, head, amount, paid, paid_amount, created_at, payment_date, payment_mode, account_id, category, exp_type, travel_leg_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'expense','travel',$11)`,
+      [randomUUID(), leg.lead_id, fareHead(leg), amount, paid, paid ? amount : 0, new Date().toISOString(), paid ? today() : null, mode, account, legId]);
+    return { did: "added", head: fareHead(leg), amount };
+  }
+  const head = have && before && have.head === fareHead(before) ? fareHead(leg) : row.head; // a name typed by hand is kept
+  const same = have && Number(row.amount) === amount && Number(row.paid) === paid && (row.payment_mode || null) === mode && (row.account_id || null) === account;
+  await db.query("UPDATE expenses SET head = $1, amount = $2, paid = $3, paid_amount = $4, payment_date = $5, payment_mode = $6, account_id = $7, travel_leg_id = $8, exp_type = CASE WHEN $10 THEN 'travel' ELSE exp_type END WHERE id = $9",
+    [head, amount, paid, paid ? amount : 0, paid ? row.payment_date || today() : null, mode, account, legId, row.id, did === "linked"]);
+  await db.query("UPDATE payments SET amount = $1 WHERE expense_id = $2 AND status = 'due'", [amount, row.id]);
+  return same ? null : { did, head, amount };
+}
+
+// Deleting a journey: a fare not paid yet goes with it; one already paid was really spent, so it stays in the event's expenses.
+async function dropUnpaidFare(db, legId, unbill) {
+  const e = (await db.query("SELECT id FROM expenses WHERE travel_leg_id = $1 AND paid = 0", [legId])).rows[0];
+  if (!e) return;
+  await unbill(e.id);
+  await db.query("DELETE FROM expenses WHERE id = $1", [e.id]);
+}
+module.exports = { fareHead, attachFares, fareCandidates, saveLegFare, dropUnpaidFare };

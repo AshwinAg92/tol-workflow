@@ -314,6 +314,17 @@ async function saveReturnTicket(id, body) {
   const t = { service: cleanText(r.service), cls: cleanText(r.cls, 60), dep: cleanTime(r.dep) || null, arr: cleanTime(r.arr) || null };
   await pool.query("UPDATE travel_legs SET return_ticket = $1 WHERE id = $2", [t.service || t.cls || t.dep || t.arr ? JSON.stringify(t) : null, id]);
 }
+// The ticket price on a journey we book is that event's expense (one entry, shown in both places). Admins only.
+const legFare = require("./leg-fare");
+async function saveFareFor(req, legId, before) {
+  if (req.body.fare === undefined || req.user.access_level !== "admin") return null;
+  try {
+    const leg = (await pool.query("SELECT lead_id FROM travel_legs WHERE id = $1", [legId])).rows[0];
+    const r = await legFare.saveLegFare(pool, legId, req.body.fare, { before, leadIds: leg && leg.lead_id ? await comboLeadIds(leg.lead_id) : [], accountOk: validPayAccount, unbill: unbillExpense });
+    if (r && r.did) logActivity(req, `Ticket price ${r.did === "linked" ? "tied to a journey" : r.did}: ${r.head} ₹${Number(r.amount).toLocaleString("en-IN")}`, leg.lead_id || null);
+    return r && r.error ? r.error : null;
+  } catch (err) { console.error("Ticket price not saved:", err.message); return "The journey is saved, but its ticket price didn't save. Open the journey and enter it again."; }
+}
 async function saveLegCancel(id, body) {
   if (body.cancelPolicy === undefined && body.cancelUntil === undefined && body.cancelNote === undefined) return;
   const pol = cleanCancelPolicy(body.cancelPolicy);
@@ -3968,11 +3979,17 @@ app.get("/api/leads/:id/travel-legs", requireAuth, async (req, res) => {
     pool.query(`SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name AS team_name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id = ANY($1)`, [legIds]),
     pool.query(`SELECT ${DOC_LIST_COLUMNS}, ARRAY(SELECT p.team_id FROM ticket_people p WHERE p.doc_id = documents.id) AS people FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds]),
   ]) : [{ rows: [] }, { rows: [] }];
-  res.json(await hideAdminTravel(req.user, orderLegs(legs).map((leg) => ({
+  const withFares = req.user.access_level === "admin" ? await legFare.attachFares(pool, orderLegs(legs)) : orderLegs(legs);
+  res.json(await hideAdminTravel(req.user, withFares.map((leg) => ({
     ...legForUser(leg, req.user),
     members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name, booked: !!m.booked })),
     tickets: tickets.rows.filter((t) => t.travel_leg_id === leg.id).map((t) => ({ ...t, url: `/api/documents/${t.id}/file` })),
   }))));
+});
+
+// Costs already added to an event that could be a journey's ticket.
+app.get("/api/leads/:id/fare-expenses", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
+  res.json(await legFare.fareCandidates(pool, await comboLeadIds(req.params.id)));
 });
 
 // Every travel leg across every event, plus any standalone (no lead) entries
@@ -4043,6 +4060,7 @@ app.get("/api/travel-legs", requireAuth, requireCapability("assign_team"), async
     pool.query(`SELECT travel_leg_members.leg_id, travel_leg_members.booked, team.id AS team_id, team.name AS team_name FROM travel_leg_members JOIN team ON team.id = travel_leg_members.team_id WHERE leg_id = ANY($1)`, [legIds]),
     pool.query(`SELECT ${DOC_LIST_COLUMNS}, ARRAY(SELECT p.team_id FROM ticket_people p WHERE p.doc_id = documents.id) AS people FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds]),
   ]) : [{ rows: [] }, { rows: [] }];
+  if (req.user.access_level === "admin") legs = await legFare.attachFares(pool, legs);
   res.json(await hideAdminTravel(req.user, legs.map((leg) => ({
     ...legForUser(leg, req.user),
     members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name, booked: !!m.booked })),
@@ -4161,7 +4179,7 @@ app.post("/api/travel-legs", requireAuth, requireCapability("assign_team"), asyn
   await saveReturnTicket(id, req.body);
   await saveStay(id, req.body);
   logActivity(req, `Travel logged manually: ${label.trim()}`, linkLeadId);
-  res.status(201).json({ id });
+  res.status(201).json({ id, fareError: await saveFareFor(req, id) });
 });
 
 // Booked tickets whose free/charged cancellation window closes within the next 3 days, on events where
@@ -4279,7 +4297,7 @@ app.post("/api/leads/:id/travel-legs", requireAuth, requireCapability("assign_te
   }
   const members = (await pool.query(`SELECT name FROM team WHERE id = ANY($1)`, [teamIds])).rows;
   if (mode !== "stay") await pool.query("UPDATE leads SET no_travel = FALSE WHERE no_travel AND id = ANY($1)", [await comboLeadIds(req.params.id)]); // travel turned out to be needed
-  res.status(201).json({ id });
+  res.status(201).json({ id, fareError: await saveFareFor(req, id) });
   if (members.length > 0) {
     logActivity(req, `Travel added for ${members.map((m) => m.name).join(", ")}: ${lead.name} (${lead.date})`, lead.id);
     for (const teamId of teamIds) {
@@ -4356,7 +4374,10 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
     if (newlyAdded.length || removed.length) await refreshLegBooking(req.params.id);
   }
 
-  res.json(legForUser((await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0], req.user));
+  // The journey moved to another event: its fare goes with it.
+  if (req.body.leadId !== undefined && (req.body.leadId || null) !== leg.lead_id) await pool.query("UPDATE expenses SET lead_id = $1 WHERE travel_leg_id = $2", [req.body.leadId || null, req.params.id]);
+  const fareError = await saveFareFor(req, req.params.id, leg);
+  res.json({ ...legForUser((await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0], req.user), fareError });
 
   const lead = (await pool.query("SELECT name, date, city FROM leads WHERE id = $1", [leg.lead_id])).rows[0];
   if (!lead) return;
@@ -4374,6 +4395,7 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
 
 app.delete("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"), async (req, res) => {
   if (isScopedManager(req.user)) { const lg = (await pool.query("SELECT lead_id FROM travel_legs WHERE id = $1", [req.params.id])).rows[0]; if (lg && !(await leadInManagerScope(req.user, lg.lead_id))) return scopeDeny(res); }
+  await legFare.dropUnpaidFare(pool, req.params.id, unbillExpense);
   await pool.query("DELETE FROM travel_legs WHERE id = $1", [req.params.id]);
   res.status(204).end();
 });
@@ -5551,6 +5573,10 @@ async function saveSharedTravel(req, res, replacing) {
     const taken = (await pool.query("SELECT 1 FROM shared_travel_costs WHERE leg_id = $1 AND id <> $2", [legId, replacing ? replacing.id : ""])).rows[0];
     if (taken) return res.status(409).json({ error: "This journey's fare is already split. Edit that split instead." });
   }
+  // A price already on this journey is replaced by the split (never counted twice); how it was paid carries over.
+  const priced = legId && !replacing ? (await pool.query("SELECT id, payment_mode, account_id FROM expenses WHERE travel_leg_id = $1", [legId])).rows[0] : null;
+  if (priced && (await pool.query("SELECT 1 FROM payments WHERE expense_id = $1 AND status <> 'due'", [priced.id])).rows.length) return res.status(400).json({ error: "A client has already paid this ticket back, so it can't be split now. Mark that payment due again first." });
+  const paidFrom = priced || (replacing && paidBy === "us" ? (await pool.query("SELECT payment_mode, account_id FROM expenses WHERE shared_cost_id = $1 AND payment_mode IS NOT NULL LIMIT 1", [replacing.id])).rows[0] : null);
   const nameOf = (id) => leads.find((l) => l.id === id).name;
   const shares = parts.map((p) => ({ leadId: p.leadId, name: nameOf(p.leadId), amount: p.amount }));
   const now = new Date().toISOString(), today = todayIST();
@@ -5563,6 +5589,10 @@ async function saveSharedTravel(req, res, replacing) {
       await client.query("DELETE FROM payments WHERE shared_cost_id = $1", [id]);
       await client.query("DELETE FROM expenses WHERE shared_cost_id = $1", [id]);
       await client.query("DELETE FROM shared_travel_costs WHERE id = $1", [id]);
+    }
+    if (priced) {
+      await client.query("DELETE FROM payments WHERE expense_id = $1 AND status = 'due'", [priced.id]);
+      await client.query("DELETE FROM expenses WHERE id = $1", [priced.id]);
     }
     await client.query(`INSERT INTO shared_travel_costs (id, description, travel_date, total, our_share, created_by, created_at, leg_id, paid_by, shares)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [id, description, travelDate, total, ourShare, await actorName(req.user), now, legId, paidBy, JSON.stringify(shares)]);
@@ -5582,6 +5612,7 @@ async function saveSharedTravel(req, res, replacing) {
         const theirs = parts.find((p) => p.leadId === leadId);
         await expense(leadId, amount, `Travel — ${description}${isOurs && !theirs ? " (our share)" : ""}`);
       }
+      if (paidFrom && paidFrom.payment_mode) await client.query("UPDATE expenses SET payment_mode = $1, account_id = $2 WHERE shared_cost_id = $3", [paidFrom.payment_mode, paidFrom.account_id, id]);
     } else {
       const payerShare = parts.find((p) => p.leadId === paidBy).amount;
       const credit = total - payerShare;
