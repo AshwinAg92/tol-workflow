@@ -67,4 +67,6 @@ module.exports = [
     body: "Someone who declines no longer shows in the event’s line-up. They’re under ➕ Add people with a “Declined this event” tag, so you can tick them to ask again. Once someone else fills their place, the team counts as complete." },
   { n: 31, date: "2026-12-26", for: ["admin", "manager"], title: "✈ Take someone off the travel in one tap",
     body: "If someone leaves an event but is still on its journeys, their name is crossed out in the Travel tab, with a button to take them off all of them. Marking someone Declined now asks this straight away." },
+  { n: 32, date: "2026-12-27", for: ["admin", "manager"], title: "🎛 Tech rider as a PDF, and a safer-looking client link",
+    body: "“Send tech rider separately (PDF)” in the confirmation window sends the rider as a file, so sound vendors don't need to open a link. It's also next to each on-site contact. On the client's page, the riders have their own tab, and the page and message now show the client that the link is genuine." },
 ];

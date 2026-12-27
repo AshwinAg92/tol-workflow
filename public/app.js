@@ -8080,6 +8080,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
         <button class="btn-ghost contact-call-btn" type="button" style="font-size:12px; padding:4px 10px;">📞 Call</button>
         <button class="btn-ghost contact-wa-btn" type="button" style="font-size:12px; padding:4px 10px;">💬 WhatsApp</button>
         ${riderDocs.map((d, i) => `<button class="btn-ghost contact-rider-btn" type="button" data-rider="${i}" style="font-size:12px; padding:4px 10px;">📎 Send ${(d.notes || d.original_name).replace(/</g, "&lt;")}</button>`).join("")}
+        <button class="btn-ghost contact-rider-pdf" type="button" style="font-size:12px; padding:4px 10px;">🎛 Tech rider PDF</button>
       </div>
     </div>`;
 
@@ -8410,6 +8411,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
       if (!phone) return alert("Add a phone number first.");
       goWhatsApp(`https://wa.me/${phone}?text=${encodeURIComponent(tplText("contact_hello", { nameClause: name ? ` ${name.split(" ")[0]}` : "", experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: eventWhere() ? ` at ${eventWhere()}` : "" }))}`);
     });
+    row.querySelector(".contact-rider-pdf").addEventListener("click", (e) => openRiderPdfModal(lead, rowInfo(e.currentTarget)).catch((err) => alert(err.message)));
     row.querySelectorAll(".contact-rider-btn").forEach((btn) => btn.addEventListener("click", () => {
       const { name, phone } = rowInfo(btn);
       if (!phone) return alert("Add a phone number first.");
@@ -9277,14 +9279,14 @@ async function openClientPageModal(leadId) {
   lead = comboMain(lead); leadId = lead.id;
   let dates = comboDates(lead); // refreshed after every save — old copies would redraw (and then save back) old times
   const root = document.getElementById("modalRoot");
-  let info, thread = { messages: [], files: [] }, draft = "";
+  let info, thread = { messages: [], files: [] }, draft = "", linkNote = "";
   const load = async () => {
-    [info, thread] = await Promise.all([api(`/api/leads/${leadId}/client-page`), api(`/api/leads/${leadId}/client-thread`).catch(() => ({ messages: [], files: [] }))]);
+    [info, thread, linkNote] = await Promise.all([api(`/api/leads/${leadId}/client-page`), api(`/api/leads/${leadId}/client-thread`).catch(() => ({ messages: [], files: [] })), linkNoteText()]);
   };
   try { await load(); } catch (err) { return alert(err.message); }
   const when = (iso) => { try { return new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
   const url = () => (info.token ? `${location.origin}/event/${info.token}` : "");
-  const waText = () => tplText("client_page", { firstName: leadFirstName(lead), events: dates.map((d) => `${packageName(d.event_type)} on ${fmtDate(d.date)}`).join(" and "), link: url() });
+  const waText = () => addLinkNote(tplText("client_page", { firstName: leadFirstName(lead), events: dates.map((d) => `${packageName(d.event_type)} on ${fmtDate(d.date)}`).join(" and "), link: url(), linkNote }), url(), linkNote);
   const people = () => Agreement.gather([lead, ...dates.filter((d) => d.id !== lead.id)]);
   const clientContact = () => Agreement.clientOf(people());
   const close = () => { root.innerHTML = ""; };
@@ -15591,6 +15593,7 @@ async function openConfirmationMessageModal(lead) {
     if (tok) { eventLink = `${window.location.origin}/event/${tok}`; pageOpts = cur.options || {}; }
   } catch (err) { eventLink = null; }
   const docsAsked = api("/api/documents").catch(() => []);
+  const linkNote = eventLink ? await linkNoteText() : "";
   const riderAsked = api(`/api/leads/${lead.id}/tech-rider`).then((r) => r.token || null).catch(() => null);
   const firstName = leadFirstName(lead) || "there";
   const ml = comboMain(lead) || lead; // a combo's price and payments sit on its main date
@@ -15606,6 +15609,7 @@ async function openConfirmationMessageModal(lead) {
   const buildMessage = (pdfLink) => {
   let message = fillTemplate(eventLink || pdfLink ? tpl : (MESSAGE_TEMPLATES.confirmed ? tpl : TEMPLATE_META.confirmed.longDefault), {
     eventLink: eventLink || "",
+    linkNote,
     pdfLink: pdfLink || "",
     firstName,
     clientName: lead.name || "",
@@ -15663,7 +15667,7 @@ async function openConfirmationMessageModal(lead) {
   const introBlock = `🎤 Stage introduction — please have your host or emcee announce this just before we come on stage:\n${stageIntroLink(lead)}`;
   const introAt = message.match(/\n(We look forward|Warm regards,)/);
   if (stageIntroFor(lead) && !eventLink) message = introAt ? message.slice(0, introAt.index).replace(/\s+$/, "") + `\n\n${introBlock}\n` + message.slice(introAt.index) : `${message}\n\n${introBlock}`;
-  return message;
+  return addLinkNote(message, eventLink, linkNote);
   };
   const firstDraft = buildMessage(PDF_PENDING);
   const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
@@ -15684,6 +15688,7 @@ async function openConfirmationMessageModal(lead) {
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
               <button class="btn-ghost" id="cardDlBtn" style="font-size:12px; padding:4px 10px;">⬇ Download card</button>
               ${hasBankQr ? `<button class="btn-ghost" id="qrBtn" style="font-size:12px; padding:4px 10px;">💳 Send payment QR separately</button>` : ""}
+              <button class="btn-ghost" id="ceRiderBtn" style="font-size:12px; padding:4px 10px;">🎛 Send tech rider separately (PDF)</button>
             </div>
           </div>
           ${eventLink ? `<p class="muted small" style="margin-top:14px;">💰 The fee, payments received, balance and your bank/UPI details are on the event page's Commercials tab.</p>` : ""}
@@ -15761,7 +15766,7 @@ async function openConfirmationMessageModal(lead) {
   async function savePageOptions() {
     if (!eventLink) return;
     const picked = Array.from(root.querySelectorAll(".confirm-doc-checkbox:checked")).map((cb) => cb.dataset.docId);
-    try { await api(`/api/leads/${lead.id}/client-page/options`, { method: "POST", body: JSON.stringify({ docs: picked, bank: !!root.querySelector("#confirmBankDetailsCheckbox")?.checked }) }); } catch (err) { console.error("event page options:", err); }
+    try { await api(`/api/leads/${lead.id}/client-page/options`, { method: "POST", body: JSON.stringify({ docs: picked, bank: !!root.querySelector("#confirmBankDetailsCheckbox")?.checked, ...(cardLink ? { card: cardLink.split("/").pop() } : {}) }) }); } catch (err) { console.error("event page options:", err); }
   }
   function finalMessage() {
     let base = root.querySelector("#ceMessage").value;
@@ -15797,6 +15802,7 @@ async function openConfirmationMessageModal(lead) {
   root.querySelector("#cardDlBtn").addEventListener("click", async () => { await cardReady; if (cardBlob) downloadBlob(cardBlob, `confirmed-${(lead.name || "client").split(" ")[0]}.png`); });
   const qrBtn = root.querySelector("#qrBtn");
   if (qrBtn) qrBtn.addEventListener("click", () => shareImageOrOpen(`/api/documents/${MESSAGE_TEMPLATES.bank_qr_document_id}/file`, "payment-qr.png", "Payment QR code for your booking — Together, Out Loud"));
+  root.querySelector("#ceRiderBtn").addEventListener("click", () => openRiderPdfModal(lead).catch((err) => alert(err.message)));
   let cardLink = null;
   if (waLink) root.querySelector("#waBtn").addEventListener("click", async (e) => {
     const btn = e.currentTarget; if (btn.disabled) return;
@@ -15811,7 +15817,8 @@ async function openConfirmationMessageModal(lead) {
     btn.disabled = false; btn.textContent = label;
     if (!here()) return;
     const text = finalMessage();
-    const full = cardLink ? withCardLinkAtEnd(text, cardLink) : text;
+    // The event page shows the card as its own preview, so the client gets one link, not two.
+    const full = cardLink && !(eventLink && text.includes(eventLink)) ? withCardLinkAtEnd(text, cardLink) : text;
     goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(full)}`);
   });
   if (mailLink) root.querySelector("#mailBtn").addEventListener("click", async () => {
@@ -15869,6 +15876,156 @@ async function buildThankYouMessage(lead) {
     imageLink: `${window.location.origin}/thank-you.html`,
     reviewAsk,
   }), hasFeedbackLink: !!feedbackLink };
+}
+
+// ---------- Tech rider as a PDF file ----------
+// Many sound vendors won't open a link, so the rider also goes as a real PDF: the rider page is laid out at A4 width
+// off-screen and cut into pages between sections, never through a row or the stage plan.
+function loadHtml2canvas() {
+  if (window.html2canvas) return Promise.resolve();
+  return new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
+    s.integrity = "sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==";
+    s.crossOrigin = "anonymous";
+    s.onload = ok; s.onerror = () => { s.remove(); no(new Error("Couldn't load the PDF maker. Check your internet and try again.")); };
+    document.head.appendChild(s);
+  });
+}
+async function pagePdfBlob(url) {
+  const [resp] = await Promise.all([fetch(url), loadHtml2canvas()]);
+  if (!resp.ok) throw new Error("Couldn't open the rider.");
+  const W = 710, PW = 186, PH = 269, H = Math.floor((W * PH) / PW); // the A4 area inside 12 mm margins
+  const fr = document.createElement("iframe");
+  fr.setAttribute("aria-hidden", "true");
+  fr.style.cssText = `position:fixed; left:-9999px; top:0; width:${W}px; height:${H}px; border:0;`;
+  const html = (await resp.text()).replace("</head>", `<style>html{overflow:hidden!important}.cards{grid-template-columns:repeat(3,1fr)!important}html,body{background:#fff!important;padding:0!important;margin:0!important}.toolbar,.noprint{display:none!important}.sheet,.w{max-width:none!important;margin:0!important;padding:0!important;box-shadow:none!important}</style></head>`);
+  try {
+    await new Promise((ok) => { fr.onload = ok; fr.srcdoc = html; document.body.appendChild(fr); });
+    const d = fr.contentDocument, box = d.querySelector(".sheet, .w");
+    if (!box) throw new Error("Couldn't read the rider.");
+    const top0 = box.getBoundingClientRect().top, topOf = (el) => Math.floor(el.getBoundingClientRect().top - top0), total = Math.ceil(box.getBoundingClientRect().height);
+    const heading = (el) => el && /^H[1-6]$/.test(el.tagName);
+    const forced = [...box.querySelectorAll(".pb, .layout, .plot")].map(topOf);
+    const good = [...box.children].filter((el) => !heading(el.previousElementSibling) && el.getBoundingClientRect().height).map(topOf);
+    const rows = [...box.querySelectorAll("tr")].map(topOf);
+    const pages = [];
+    for (let y = 0; y < total - 4;) {
+      const stop = Math.min(total, ...forced.filter((f) => f > y + 4));
+      let end = stop;
+      if (stop - y > H * 1.18) { // too long for one page (a little over is shrunk to fit)
+        const lim = y + H, last = (list, min) => Math.max(0, ...list.filter((t) => t > min && t <= lim));
+        end = last(good, y + H * 0.5) || last(rows, y + 40) || lim;
+      }
+      pages.push([y, end]); y = end;
+    }
+    const { jsPDF } = window.jspdf, doc = new jsPDF({ compress: true });
+    for (let i = 0; i < pages.length; i++) {
+      const [y, end] = pages[i], h = end - y;
+      const c = await window.html2canvas(box, { x: 0, y, width: W, height: h, windowWidth: W, scale: 2.2, backgroundColor: "#ffffff", logging: false,
+        ignoreElements: (el) => el.parentNode === box && topOf(el) >= end }); // later pages (the heavy stage plan) are left out
+      const k = Math.min(1, (PH * W) / (PW * h)), w = PW * k;
+      if (i) doc.addPage();
+      doc.addImage(c.toDataURL("image/jpeg", 0.86), "JPEG", 12 + (PW - w) / 2, 12, w, (w * h) / W);
+      c.width = c.height = 0; // frees the memory on phones
+    }
+    doc.setFontSize(8); doc.setTextColor(120);
+    for (let i = 1; i <= pages.length; i++) { doc.setPage(i); doc.text(`Together, Out Loud · togetheroutloud.in · page ${i} of ${pages.length}`, 105, 290, { align: "center" }); }
+    return { blob: doc.output("blob"), pages: pages.length };
+  } finally { fr.remove(); }
+}
+// The riders that suit an event, best first: its own uploaded one, its custom-built one, then the standard one for its band size.
+async function ridersFor(lead) {
+  const [docs, own] = await Promise.all([api("/api/documents").catch(() => []), api(`/api/leads/${lead.id}/tech-rider`).catch(() => ({}))]);
+  const tech = docs.filter((x) => /tech.*rider/i.test(x.notes || x.original_name || "")), pcs = Number(lead.pcs) || 0, out = [];
+  tech.filter((x) => x.lead_id === lead.id).forEach((x) => out.push({ label: `${x.notes || x.original_name} (this event)`, file: x.url }));
+  if (own.token) out.push({ label: "Rider built for this event", page: `/rider/${own.token}` });
+  if ([5, 6, 7].includes(pcs)) out.push({ label: `Standard rider — ${pcs} pcs`, page: `/tech-rider/${pcs}` });
+  else tech.filter((x) => !x.lead_id && /\d+\s*pcs/i.test(x.notes || "") && pcs && riderFitsBand(x, lead)).forEach((x) => out.push({ label: x.notes, file: x.url }));
+  if (!out.length) [5, 6, 7].forEach((n) => out.push({ label: `Standard rider — ${n} pcs`, page: `/tech-rider/${n}` }));
+  return out;
+}
+// to = { name, phone }: the one person it's for (an on-site contact). Without it: the client and the sound vendor.
+async function openRiderPdfModal(lead, to) {
+  const root = document.getElementById("modalRoot");
+  const list = await ridersFor(lead);
+  const vendor = Agreement.logistics(Agreement.gather([lead])).sound || {};
+  const people = (to ? [{ ...to, who: to.name || "this contact" }] : [
+    { who: "the client", name: leadFirstName(lead), phone: lead.whatsapp_number || lead.phone },
+    { who: vendor.name ? `${vendor.name} (sound vendor)` : "the sound vendor", name: vendor.name, phone: vendor.phone },
+  ]).map((p) => ({ ...p, digits: phoneDigits(p.phone || "") })).filter((p) => p.digits);
+  const where = lead.venue || lead.city || "";
+  const words = (name) => tplText("rider_pdf", { nameClause: name ? ` ${String(name).trim().split(/\s+/)[0]}` : "", experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: where ? ` at ${where}` : "", soundcheckClause: lead.soundcheck_time ? ` Sound check is at ${fmtTimeHM(lead.soundcheck_time)}.` : "" });
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:520px;">
+      <div class="modal-head"><h3>🎛 Tech rider PDF — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-body">
+        <p class="muted small" style="margin:0 0 10px;">A real PDF file that opens straight in WhatsApp — no link to tap. Send it to the client to pass on, or directly to the sound vendor.</p>
+        ${list.length > 1 ? `<label style="margin-top:0;">Which rider</label><select id="rpPick">${list.map((r, i) => `<option value="${i}">${escH(r.label)}</option>`).join("")}</select>` : `<div><b>${escH(list[0].label)}</b></div>`}
+        <div id="rpState" class="small" role="status" style="margin:10px 0;"></div>
+        <label>Message with it</label>
+        <textarea id="rpMsg" rows="7" style="width:100%; font-size:16px;">${escH(words(to ? to.name : ""))}</textarea>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+          <button class="btn-primary" id="rpShare" disabled style="flex:1 1 100%;">📤 Send the PDF</button>
+          <button class="btn-ghost" id="rpDl" disabled>⬇ Download PDF</button>
+          ${people.map((p, i) => `<button class="btn-ghost rp-chat" data-i="${i}">💬 Open chat with ${escH(p.who)}</button>`).join("")}
+        </div>
+        <p class="muted small" style="margin:10px 0 0;"><b>On the phone:</b> tap Send the PDF, choose WhatsApp, then the person.<br><b>On the laptop:</b> download it, open the chat and attach the file.</p>
+      </div></div></div>`;
+  const q = (s) => root.querySelector(s), state = q("#rpState"), close = () => { root.innerHTML = ""; };
+  q("#closeModal").addEventListener("click", close);
+  q("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  let file = null, turn = 0;
+  // Made as soon as the window opens: phones only allow sharing straight after a tap, so it has to be ready by then.
+  const make = async () => {
+    const mine = ++turn, r = list[Number(q("#rpPick")?.value || 0)];
+    file = null; q("#rpShare").disabled = q("#rpDl").disabled = true;
+    state.style.color = ""; state.textContent = "⏳ Preparing the PDF…";
+    try {
+      let blob, note = "";
+      if (r.file) { const x = await fetch(r.file); if (!x.ok) throw new Error("Couldn't open that file."); blob = await x.blob(); }
+      else { const p = await pagePdfBlob(r.page); blob = p.blob; note = ` · ${p.pages} pages`; }
+      if (mine !== turn || !state.isConnected) return;
+      const ext = r.file && !/pdf/i.test(blob.type) ? (blob.type.split("/")[1] || "pdf") : "pdf";
+      file = new File([blob], `TOL Tech Rider${lead.pcs ? ` - ${lead.pcs} pcs` : ""}.${ext}`, { type: blob.type || "application/pdf" });
+      state.style.color = "#1C7A80"; state.textContent = `✓ Ready${note} · ${(blob.size / 1048576).toFixed(1)} MB`;
+      q("#rpShare").disabled = q("#rpDl").disabled = false;
+    } catch (err) {
+      if (mine !== turn || !state.isConnected) return;
+      state.style.color = "#A6432B"; state.innerHTML = `⚠ ${escH(err.message || "Couldn't make the PDF.")} <a href="#" id="rpRetry">Try again</a>`;
+      q("#rpRetry").addEventListener("click", (e) => { e.preventDefault(); make(); });
+    }
+  };
+  q("#rpPick")?.addEventListener("change", make);
+  q("#rpDl").addEventListener("click", () => { if (file) downloadBlob(file, file.name); });
+  q("#rpShare").addEventListener("click", async () => {
+    if (!file) return;
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], text: q("#rpMsg").value }); return; } catch (err) { if (err && err.name === "AbortError") return; }
+    }
+    downloadBlob(file, file.name);
+    alert("The PDF is downloaded. Open the chat below and attach it.");
+  });
+  root.querySelectorAll(".rp-chat").forEach((b) => b.addEventListener("click", () => {
+    const p = people[Number(b.dataset.i)], ta = q("#rpMsg"), txt = ta.value === words("") ? words(p.name) : ta.value;
+    goWhatsApp(`https://wa.me/${p.digits}?text=${encodeURIComponent(txt)}`);
+  }));
+  make();
+}
+
+// ---------- "Is this link safe?" note that goes with the client's event page link ----------
+async function linkNoteText() {
+  const c = await fetch("/api/public/site-content/contact").then((r) => r.json()).catch(() => ({}));
+  const n = String((c && (c.phone || c.whatsapp)) || "").replace(/\D/g, "");
+  return tplText("link_note", { callClause: n ? ` on +${n}` : "" });
+}
+// Right after the paragraph with the link, so the link keeps its preview. A template can place {linkNote} itself.
+function addLinkNote(text, link, note) {
+  if (!note || !link || text.includes(note)) return text;
+  const at = text.indexOf(link);
+  if (at < 0) return text;
+  const end = text.indexOf("\n", at);
+  return end < 0 ? `${text}\n\n${note}` : `${text.slice(0, end)}\n\n${note}${text.slice(end)}`;
 }
 
 // ---------- Tech rider builder: pick the instruments, the whole rider follows ----------
@@ -15938,6 +16095,7 @@ async function openTechRiderModal(lead) {
           <div id="trErr" class="small" style="color:#A6432B; margin-top:8px;"></div>
           <div style="position:sticky; bottom:-1px; background:#fff; padding:10px 0 2px; margin-top:12px; border-top:1px solid #E6DFD0; display:flex; gap:6px; flex-wrap:wrap;">
             <button class="btn-primary" id="trSend" style="flex:1 1 100%;">💬 Save & send on WhatsApp</button>
+            <button class="btn-ghost" id="trPdf">📄 Save & send as PDF</button>
             <button class="btn-ghost" id="trSave">Save</button>
             <button class="btn-ghost" id="trOpen">👁 Open page</button>
             <button class="btn-ghost" id="trCopy">🔗 Copy link</button>
@@ -16085,6 +16243,7 @@ async function openTechRiderModal(lead) {
     const msg = fillTemplate(tpl, { firstName: leadFirstName(lead) || "there", experience: packageName(lead.event_type), date: fmtDate(lead.date), link: link() });
     goWhatsApp(digits ? `https://wa.me/${digits}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`);
   });
+  q("#trPdf").addEventListener("click", async () => { if (await save()) openRiderPdfModal(lead).catch((err) => alert(err.message)); });
   q("#trRemove")?.addEventListener("click", async () => {
     if (!confirm("Remove this rider? The link you sent will stop working.")) return;
     await api(`/api/leads/${lead.id}/tech-rider`, { method: "DELETE" });
@@ -16837,6 +16996,18 @@ const TEMPLATE_META = {
     placeholders: ["firstName", "experience", "date", "link"],
     default: "Hi {firstName}, here is the technical rider for your {experience} on {date}:\n{link}\n\nIt has the stage plan, channel list and what we need from the venue. Please share it with your sound and stage team — if anything can't be arranged, let us know early and we'll adapt.\n\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
   },
+  rider_pdf: {
+    label: "Tech rider PDF message",
+    description: "Goes with the tech rider when it's sent as a PDF file, to the client or straight to the sound vendor.",
+    placeholders: ["nameClause", "experience", "date", "whereClause", "soundcheckClause"],
+    default: "Hi{nameClause}, attached is our technical rider (PDF) for the {experience} on {date}{whereClause}.{soundcheckClause}\n\nIt has the stage plan, sound, mics, monitors and power we need. Please share it with your sound vendor and event manager, and tell us early if anything can't be arranged.\n\nTogether, Out Loud",
+  },
+  link_note: {
+    label: "Client — \"this link is safe\" note",
+    description: "Added under the event page link in the confirmation and event page messages, so the client knows it's genuine. {callClause} is your number from Website → Contact numbers.",
+    placeholders: ["callClause"],
+    default: "🔒 *This link is safe.* It opens our own website, togetheroutloud.in — the same one you'll find on our Instagram, @togetheroutloudclub. There's nothing to install, and we never ask for an OTP, PIN, password or card details. If you have any doubt, please call us{callClause} before opening it.",
+  },
   cancellation_confirmation: {
     label: "Cancellation confirmation",
     description: "Sent from the \"📩 Cancellation msg\" button on a cancelled lead. {moneyClause} is filled in automatically from the refund / cancellation-fee settlement (empty until it's settled).",
@@ -16852,7 +17023,7 @@ const TEMPLATE_META = {
   confirmed: {
     label: "Confirmed client message",
     description: "Short message sent when you confirm an event — the basics only. The full details (client's notes, fees, inclusions, terms) are in a contract-style PDF linked via {pdfLink}. You can still tweak the message per-send. Location, Set, Duration, Fee, Advance, Outstanding, and what the client needs to arrange are pulled automatically from the lead.",
-    placeholders: ["firstName", "clientName", "experience", "date", "eventTime", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "eventLink", "pdfLink"],
+    placeholders: ["firstName", "clientName", "experience", "date", "eventTime", "cityClause", "amountLine", "location", "occasion", "notesLine", "pieces", "duration", "performanceFee", "advance", "outstanding", "clientArrangements", "rateTermsBlock", "eventLink", "linkNote", "pdfLink"],
     default: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) is now confirmed! 🎉\n\n📅 Date: {date}\n📍 Location: {location}\n🎉 Occasion: {occasion}\n\n" + EVENT_LINK_BLOCK + "\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
     longDefault: "Hi {firstName}, wonderful news — your event with Together, Out Loud ({experience}) on {date}{cityClause} is now confirmed!{amountLine}\n\nWe are pleased to confirm our booking for: {clientName}\nLocation: {location}\nDate: {date}\nOccasion: {occasion}{notesLine}\nSet: {pieces} Pieces\nDuration: {duration}\nPerformance Fee: ₹{performanceFee}/-\nAdvance: ₹{advance}/-\nOutstanding: ₹{outstanding}\n\n{rateTermsBlock}\n\nWe look forward to creating a soulful and memorable musical experience with you and your guests.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
   },
@@ -16943,7 +17114,7 @@ const TEMPLATE_META = {
   client_page: {
     label: "Client — event page link",
     description: "Sent with \"💬 Send to client on WhatsApp\" in the event's Client page window.",
-    placeholders: ["firstName", "events", "link"],
+    placeholders: ["firstName", "events", "link", "linkNote"],
     default: "Hi {firstName},\n\nHere's your event page for *{events}*:\n{link}\n\nIt has your event details and our tech rider. Please fill in the venue, timings and an on-site contact there — and message us any time on the same page.\n\nTogether, Out Loud",
   },
   bank_details_message: {

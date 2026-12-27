@@ -8156,7 +8156,11 @@ app.post("/api/leads/:id/client-page/options", requireAuth, requireAdmin, async 
   const main = await comboMainId(req.params.id);
   const docs = (Array.isArray(req.body?.docs) ? req.body.docs : []).map(String).slice(0, 30);
   const ok = docs.length ? (await pool.query("SELECT id FROM documents WHERE id = ANY($1)", [docs])).rows.map((r) => r.id) : [];
-  const r = await pool.query("UPDATE client_pages SET options = $1 WHERE lead_id = $2 AND revoked = 0", [JSON.stringify({ docs: ok, bank: !!req.body?.bank }), main]);
+  // The confirmation card becomes the page's preview in WhatsApp; kept when a later save doesn't send one.
+  const cur = (await pool.query("SELECT options FROM client_pages WHERE lead_id = $1 AND revoked = 0 LIMIT 1", [main])).rows[0];
+  let card = null; try { card = (JSON.parse(cur?.options || "{}") || {}).card || null; } catch { /* none */ }
+  if (req.body?.card && (await pool.query("SELECT 1 FROM event_cards WHERE token = $1", [String(req.body.card)])).rows.length) card = String(req.body.card);
+  const r = await pool.query("UPDATE client_pages SET options = $1 WHERE lead_id = $2 AND revoked = 0", [JSON.stringify({ docs: ok, bank: !!req.body?.bank, ...(card ? { card } : {}) }), main]);
   if (!r.rowCount) return res.status(404).json({ error: "No event page yet" });
   res.json({ ok: true });
 });
@@ -8288,7 +8292,7 @@ app.post("/event/:token/money", async (req, res) => {
 app.get("/event/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
-  const shell = (body) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Your event — Together, Out Loud</title>
+  const shell = (body, head = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Your event — Together, Out Loud</title><link rel="icon" href="/logo-icon.png">${head}
 <style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}.r{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed #EFE6D6;font-size:15px}.r:last-child{border-bottom:0}.r span:first-child{color:#7A6A58;min-width:110px}label{display:block;font-size:13px;color:#7A6A58;margin:10px 0 4px}.f{width:100%;box-sizing:border-box;padding:10px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.two{display:flex;gap:10px;align-items:flex-end}.two>div{flex:1}.btn{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:15px;cursor:pointer;text-decoration:none}
 .tabs{position:sticky;top:0;z-index:5;background:#FBF6EC;display:flex;flex-wrap:wrap;gap:6px;padding:10px 0;margin:12px 0 4px;border-bottom:1px solid #E9DFCF}
 .tabs button{border:1px solid #E6DDCB;background:#fff;color:#6B5B48;border-radius:999px;padding:8px 13px;font:inherit;font-size:14px;cursor:pointer}
@@ -8359,9 +8363,27 @@ app.get("/event/:token", async (req, res) => {
     stageIntro ? docLink(`/stage-intro/${encodeURIComponent(lead.event_type || "")}`, "🎤", "Stage introduction", "For your host or emcee to read before we come on") : "",
     ...pickedDocs.map((d) => docLink(`/api/documents/${encodeURIComponent(d.id)}/file`, "📎", escHtml(d.notes || String(d.original_name || "Document").replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[_-]+/g, " ")), "")),
   ].filter(Boolean).join("");
-  res.send(shell(`<h1>Your event with Together, Out Loud</h1>
+  // What WhatsApp shows under the link: our name, the event and the confirmation card, so it doesn't look like a stranger's link.
+  const host = `https://${req.headers["x-forwarded-host"] || req.get("host")}`;
+  const ogImg = opts.card ? `${host}/card/${encodeURIComponent(opts.card)}/wide.png` : `${host}/og-image.png?v=3`;
+  const ogDesc = `${packageName(lead.event_type)}${lead.date ? ` on ${fmtWall(String(lead.date).slice(0, 10))}` : ""}${lead.city ? ` in ${lead.city}` : ""} — your contract, riders, payments and chat, on our own website.`;
+  const ogHead = `<meta property="og:type" content="website"><meta property="og:site_name" content="Together, Out Loud"><meta property="og:title" content="Your official event page — Together, Out Loud"><meta property="og:description" content="${escHtml(ogDesc)}"><meta property="og:image" content="${ogImg}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">`;
+  const contact = ((await pool.query("SELECT value FROM site_content WHERE key = 'contact'")).rows[0] || {}).value || SITE_CONTENT_DEFAULTS.contact;
+  const num = (x) => String(x || "").replace(/\D/g, ""), pretty = (d) => (d.length === 12 && d.startsWith("91") ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : `+${d}`);
+  const callNo = num(contact.phone) || num(contact.whatsapp), waNo = num(contact.whatsapp);
+  const riderTab = !!(rider || riderHref || hospPdf || drumsLine);
+  res.send(shell(`<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px"><img src="/logo-icon.png" alt="" style="width:54px;height:54px;border:0;margin:0;border-radius:12px"><div><b style="font-size:17px">Together, Out Loud</b><div class="m">Prakriti Modi &amp; Ashwin Agarwal</div><div style="font-size:13px;color:#1C7A80"><b>✓ Official event page</b></div></div></div>
+    <h1>Your event with Together, Out Loud</h1>
     <div class="m">Hi ${escHtml(first)} — everything about your event in one place. Fill in the few details below and message us any time; we see it straight away.</div>
-    ${(() => { const tabs = [["home", "📝 Your event"], ["money", "💰 Commercials"], ...(rider || riderHref || drumsLine || stageIntro ? [["show", "🎤 About TOL"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
+    <details class="c" style="margin:12px 0 0"><summary style="cursor:pointer"><b>🔒 Is this page genuine?</b> <span class="m">Yes. Here's how to check</span></summary>
+      <div style="margin-top:8px;font-size:15px;line-height:1.5">
+        <div>• The address at the top of your browser starts with <b>https://www.togetheroutloud.in/</b>, our own website.</div>
+        <div>• The same website is on our Instagram, <a href="https://www.instagram.com/togetheroutloudclub" target="_blank" rel="noopener">@togetheroutloudclub</a>.</div>
+        <div>• We never ask for an OTP, UPI PIN, password or card details, here or on the phone.</div>
+        <div>• There is no app to install.</div>
+        ${callNo ? `<div>• Any doubt, or before you make a payment, please call us on <a href="tel:+${callNo}">${escHtml(pretty(callNo))}</a>${waNo ? ` or <a href="https://wa.me/${waNo}" target="_blank" rel="noopener">WhatsApp us</a>` : ""}.</div>` : ""}
+      </div></details>
+    ${(() => { const tabs = [["home", "📝 Your event"], ["money", "💰 Commercials"], ...(riderTab ? [["riders", "🎛 Tech & Hospitality rider"]] : []), ...(stageIntro ? [["show", "🎤 About TOL"]] : []), ...(parts || tStat.legs.length ? [["travel", "✈️ Travel"]] : []), ["messages", "💬 Chat & Documents"]];
       return `<nav class="tabs" id="tabs">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`; })()}
     <section class="tp" data-tab="home">
     <h2>Event</h2>
@@ -8369,7 +8391,7 @@ app.get("/event/:token", async (req, res) => {
       <div class="m" style="margin-top:8px">Something not right? Tell us in the 💬 Chat &amp; Documents tab.</div></div>
     </section>
     <section class="tp" data-tab="money"><div id="moneyBody">${moneyPin(lead) ? `<h2>Commercials</h2><form class="c" id="pinForm" onsubmit="return false">
-      <div>🔒 For your privacy, please enter the <b>last 4 digits of your phone number</b> to see the amounts.</div>
+      <div>🔒 For your privacy, please enter the <b>last 4 digits of your phone number</b> to see the amounts. <span class="m">This is not an OTP. It only keeps the amounts hidden if you forward this link.</span></div>
       <div class="two" style="margin-top:10px"><div><input class="f" id="pinIn" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="• • • •" style="letter-spacing:.4em;text-align:center;font-size:20px"></div><div><button class="btn" id="pinGo" type="submit" style="width:100%">Show</button></div></div>
       <div class="m" id="pinMsg" style="margin-top:8px"></div></form>` : await eventMoneyHtml(s, lead, comboIds)}</div></section>
     <section class="tp" data-tab="home">
@@ -8404,8 +8426,11 @@ app.get("/event/:token", async (req, res) => {
       return mine.length ? `<h2 id="whoarranges">What you arrange</h2><div class="c">${mine.map((r) => `<div style="padding:8px 0;border-bottom:1px solid #F0E6D6"><div style="display:flex;justify-content:space-between;gap:10px"><b>${escHtml(r.item)}</b>${tag(r)[0].startsWith("✓") || / of /.test(tag(r)[0]) ? `<span style="white-space:nowrap;color:${tag(r)[1]}"><b>${escHtml(tag(r)[0])}</b></span>` : ""}</div><div class="m">${said(r)}</div></div>`).join("")}</div>` : ""; })()}
     ${docRows ? `<h2>Your documents</h2><div class="c" style="padding-top:4px;padding-bottom:4px">${docRows}</div>` : ""}
     </section>
+    ${riderTab ? `<section class="tp" data-tab="riders">
+    ${rider || riderHref || drumsLine ? `<h2>Tech rider</h2><div class="c">${riderHref ? `<div>Everything we need on the day: stage, drums, power, sound and lights. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="${riderHref}" target="_blank" rel="noopener">📄 Open the tech rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderHref ? 14 : 0}px">${riderHref ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"}, <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderHref ? "Sound sheet for this event" : "Open the tech rider"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderHref ? 12 : 0}px">${drumsLine}</div>` : ""}${rider || riderHref ? `<div class="m" style="margin-top:12px">Would your sound vendor prefer a PDF on WhatsApp? Ask us in 💬 Chat &amp; Documents and we'll send it.</div>` : ""}</div>` : ""}
+    ${hospPdf ? `<h2>Hospitality rider</h2><div class="c"><div>Stay, food and travel for the team. <b>Please share it with whoever is arranging the hotel and food.</b></div><div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(hospPdf.id)}/file" target="_blank" rel="noopener">🏨 Open the hospitality rider</a></div></div>` : ""}
+    </section>` : ""}
     <section class="tp" data-tab="show">
-    ${rider || riderHref || drumsLine ? `<h2>${rider || riderHref ? "Tech rider" : "Sound setup"}</h2><div class="c">${riderHref ? `<div>Everything we need on the day — stage, drums, power, sound, lights, hotel and travel. <b>Please share it with your event manager and your sound vendor.</b></div><div style="margin-top:10px"><a class="btn" href="${riderHref}" target="_blank" rel="noopener">📄 Technical rider</a></div>` : ""}${rider ? `<div style="margin-top:${riderHref ? 14 : 0}px">${riderHref ? "This event's own sound sheet (exact channel list for this line-up)" : "Sound, mics and monitors"} — <b>for your sound vendor</b>.</div><div style="margin-top:10px"><a class="btn" href="/rider/${encodeURIComponent(rider.token)}" target="_blank" rel="noopener">🎛 ${riderPdf ? "Sound sheet for this event" : "Technical rider (sound vendor)"}</a></div>` : ""}${drumsLine ? `<div style="margin-top:${rider || riderPdf ? 12 : 0}px">${drumsLine}</div>` : ""}</div>` : ""}
     ${stageIntro ? `<h2>Stage introduction</h2><div class="c"><div>Please have your host or emcee <b>read this aloud just before we come on stage</b>.</div>
       <div style="margin-top:10px;white-space:pre-wrap">${escHtml(stageIntro)}</div>
       <div style="margin-top:10px"><a class="btn" href="/stage-intro/${encodeURIComponent(lead.event_type || "")}" target="_blank" rel="noopener">Open to copy or print</a></div></div>` : ""}
@@ -8469,7 +8494,7 @@ app.get("/event/:token", async (req, res) => {
       .then(function(){$("cpSave").disabled=false;});
   };
 })();
-</script>`));
+</script>`, ogHead));
 });
 
 // ---------- Artist "my events" link — a no-login mini CRM for every artist and freelancer ----------
