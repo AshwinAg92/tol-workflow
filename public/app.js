@@ -236,8 +236,9 @@ function confirmDateClash(lead, onProceed) {
           ⚠️ ${lead.name}'s date (${fmtDate(lead.date)}) is also taken by:
           <ul style="margin:6px 0 0 18px; padding:0;">${dateClashes(lead).map((o) => `<li><b>${o.name}</b> — ${dayLabelOf(o)}${sameDayWhy(lead, o) ? ` <i>(${sameDayWhy(lead, o)})</i>` : ""}</li>`).join("")}</ul>
         </div>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn-primary" id="clashGoBtn" style="flex:1;">Follow up anyway</button>
+          ${OPEN_STAGES.includes(lead.stage) ? `<button class="btn-ghost" id="clashDownBtn">🙏 Turn down</button>` : ""}
           <button class="btn-ghost" id="clashCancelBtn">Cancel</button>
         </div>
         </div>
@@ -248,6 +249,7 @@ function confirmDateClash(lead, onProceed) {
   root.querySelector("#clashCancelBtn").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
   root.querySelector("#clashGoBtn").addEventListener("click", () => { close(); onProceed(); });
+  root.querySelector("#clashDownBtn")?.addEventListener("click", () => openTurnDownModal(lead));
 }
 let leadsSelected = new Set();
 // Phones draw lead cards in batches and show them short until "More" is tapped.
@@ -1048,6 +1050,102 @@ function openNotInterestedReasonModal(leadName) {
       finish(reason);
     });
   });
+}
+
+// ---------- Turning an enquiry down (date taken, travelling, …) with a message to the client ----------
+// The reasons and what each one says come from Settings → Messages, one per line: "Reason | what the client reads".
+const TURNED_DOWN = "We turned down — ";
+const wasTurnedDown = (l) => l.stage === "Not Interested" && String(l.not_interested_reason || "").startsWith(TURNED_DOWN);
+function turnDownReasons() {
+  const list = tplText("turn_down_reasons", {}).split("\n").map((x) => x.trim()).filter(Boolean).map((x) => {
+    const i = x.indexOf("|");
+    return i < 0 ? { label: x, line: "" } : { label: x.slice(0, i).trim(), line: x.slice(i + 1).trim() };
+  }).filter((r) => r.label && r.label !== "Other");
+  return [...list, { label: "Other", line: "Unfortunately, we won't be able to take up this event." }];
+}
+// What the CRM already knows about the date picks the likely reason.
+function guessTurnDownReason(lead, reasons) {
+  const find = (re) => reasons.findIndex((r) => re.test(r.label));
+  const taken = !!blockedOn(lead.date) || dateClashes(lead).some((o) => ["Confirmed", "Tentative"].includes(o.stage));
+  const i = travelClashText(lead) && !taken ? find(/travel/i) : find(/date/i);
+  return i < 0 ? 0 : i;
+}
+function turnDownMessage(lead, reason) {
+  return tplText("turn_down", {
+    firstName: leadFirstName(lead) || "there", experience: packageName(lead.event_type),
+    dateClause: lead.date ? ` on ${fmtDate(lead.date)}` : "", cityClause: lead.city ? ` in ${lead.city}` : "",
+    reasonLine: reason.line,
+  }).replace(/\n{3,}/g, "\n\n");
+}
+function openTurnDownModal(lead) {
+  const root = document.getElementById("modalRoot");
+  const already = wasTurnedDown(lead);
+  const reasons = turnDownReasons();
+  const savedLabel = already ? lead.not_interested_reason.slice(TURNED_DOWN.length) : "";
+  let pick = already ? reasons.findIndex((r) => r.label === savedLabel) : guessTurnDownReason(lead, reasons);
+  if (pick < 0) pick = reasons.length - 1;
+  const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
+  const why = already ? [] : dateWarningLines(lead);
+  const held = hasAccountsAccess() ? (lead.received || 0) - (lead.refund_paid || 0) : 0;
+  root.innerHTML = `
+    <div class="modal-overlay" id="overlay">
+      <div class="modal-card" style="max-width:520px;">
+        <div class="modal-head"><h3>🙏 Turn down — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          <p class="muted small" style="margin-top:0;">${escH([packageName(lead.event_type), lead.city, lead.date ? fmtDate(lead.date) : ""].filter(Boolean).join(" · "))}</p>
+          ${why.length ? `<div style="background:#FFF4E5; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin-bottom:10px;">${why.map((x) => "⚠️ " + escH(x)).join("<br>")}<br><span class="muted">Only you see this. It isn't in the message.</span></div>` : ""}
+          ${held > 0 && !already ? `<div style="background:#F7E4DF; color:#A6432B; padding:6px 10px; border-radius:6px; font-size:12.5px; margin-bottom:10px;">You're holding ${inr(held)} from this client. To settle the refund too, change the status to Cancelled instead.</div>` : ""}
+          <label for="tdReason">Why?</label>
+          <select id="tdReason">${reasons.map((r, i) => `<option value="${i}"${i === pick ? " selected" : ""}>${escH(r.label)}</option>`).join("")}</select>
+          <div id="tdOtherWrap" style="display:none; margin-top:8px;"><label for="tdOther">Reason for your records <span class="muted small">(the client doesn't see this)</span></label><input id="tdOther" maxlength="120" value="${already && reasons[pick].label === "Other" && savedLabel !== "Other" ? escH(savedLabel) : ""}" /></div>
+          <label for="tdMsg" style="margin-top:10px;">Message to the client</label>
+          <textarea id="tdMsg" rows="11" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
+          <p class="muted small" style="margin:6px 0 0;">${already ? "This enquiry is already turned down. You can send the message again." : "Sending it also moves the enquiry to Not Interested, so its follow-ups stop."} The wording and reasons can be changed in Settings → Messages.</p>
+        </div>
+        <div class="modal-foot" style="flex-wrap:wrap;">
+          <button class="btn-ghost" id="tdCopy">📋 Copy</button>
+          ${already ? "" : `<button class="btn-ghost" id="tdOnly">Turn down, no message</button>`}
+          ${lead.email ? `<button class="${digits ? "btn-ghost" : "btn-primary"}" id="tdMail">✉️ ${already ? "Email" : "Turn down & email"}</button>` : ""}
+          ${digits ? `<button class="btn-primary" id="tdWa">💬 ${already ? "WhatsApp" : "Turn down & WhatsApp"}</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+  const sel = root.querySelector("#tdReason"), msg = root.querySelector("#tdMsg"), other = root.querySelector("#tdOther");
+  let filled = "";
+  const fill = () => {
+    const r = reasons[Number(sel.value)];
+    root.querySelector("#tdOtherWrap").style.display = r.label === "Other" ? "" : "none";
+    if (msg.value !== filled && !confirm("Replace the message you've edited with the one for this reason?")) return;
+    msg.value = filled = turnDownMessage(lead, r);
+  };
+  fill();
+  sel.addEventListener("change", fill);
+  const close = () => { root.innerHTML = ""; renderMain(); };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  root.querySelector("#tdCopy").addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(msg.value); b.textContent = "Copied ✓"; } catch { msg.focus(); msg.select(); b.textContent = "Press Ctrl+C"; }
+  });
+  // The enquiry is moved first; the message only opens once that is saved.
+  const act = async (then) => {
+    const text = msg.value.trim();
+    if (then && !text) return alert("The message is empty.");
+    if (!already) {
+      const label = reasons[Number(sel.value)].label;
+      const btns = [...root.querySelectorAll(".modal-foot button")];
+      btns.forEach((b) => (b.disabled = true));
+      try {
+        await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ stage: "Not Interested", notInterestedReason: TURNED_DOWN + (label === "Other" ? other.value.trim() || "Other" : label) }) });
+      } catch (err) { btns.forEach((b) => (b.disabled = false)); return alert(err.message); }
+      await refreshLeads().catch(() => {});
+    }
+    close();
+    if (then) then(text);
+  };
+  root.querySelector("#tdOnly")?.addEventListener("click", () => act());
+  root.querySelector("#tdWa")?.addEventListener("click", () => act((t) => goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(t)}`)));
+  root.querySelector("#tdMail")?.addEventListener("click", () => act((t) => emailClient(lead, `Your enquiry${lead.date ? ` for ${fmtDate(lead.date)}` : ""} — Together, Out Loud`, t)));
 }
 
 function openContactMenu(anchorEl, phone) {
@@ -3043,6 +3141,7 @@ async function renderLeadsLog(main, skipRefresh) {
               <textarea class="lead-note-input" data-lead-id="${l.id}" rows="2" placeholder="Quick note for this lead…" style="width:100%; padding:6px 8px; border:1px solid #E0CE8A; border-radius:5px; font-family:inherit; font-size:16px; background:#FFFDF6; resize:vertical;">${l.notes || ""}</textarea>
             </div>
           ` : (l.notes ? `<div class="muted small" style="margin-top:4px; padding:6px 8px; background:#FBEFD9; border-radius:4px;">📝 ${l.notes}</div>` : "")}
+          ${wasTurnedDown(l) ? `<div class="muted small" style="margin-top:4px; padding:6px 8px; background:#F3EFE9; border-radius:4px;">🙏 ${escH(l.not_interested_reason)}</div>` : ""}
           ${l.stage === "Cancelled" && l.cancellation_reason ? `<div class="muted small" style="margin-top:4px; padding:6px 8px; background:#F7E4DF; border-radius:4px; color:#A6432B;">❌ Cancelled${l.cancelled_by === "client" ? " by client" : l.cancelled_by === "us" ? " by us" : ""}: ${escH(l.cancellation_reason)}</div>` : ""}
           ${l.stage === "Cancelled" && hasAccountsAccess() && (l.received || l.refund_due || l.refund_paid) ? (() => {
             const heldC = (l.received || 0) - (l.refund_paid || 0);
@@ -3066,6 +3165,7 @@ async function renderLeadsLog(main, skipRefresh) {
             ${hub ? `<button class="btn-primary open-event-btn" data-lead-id="${l.id}">📂 Open event</button>` : `<button class="btn-ghost lead-detail-btn" data-lead-id="${l.id}">📋 Details</button>`}
             ${hasAccountsAccess() && (l.stage === "New" || l.stage === "Follow-up" || l.stage === "Interested" || l.stage === "Tentative") ? `<button class="btn-ghost quote-lead-btn" data-lead-id="${l.id}">Quote</button>` : ""}
             ${(l.stage === "New" || l.stage === "Follow-up" || l.stage === "Interested" || l.stage === "Tentative" || l.stage === "Not Interested") && l.phone ? `<button class="btn-ghost followup-btn" data-lead-id="${l.id}">💬 Follow up</button>` : ""}
+            ${hasLeadsAccess() && (OPEN_STAGES.includes(l.stage) || (wasTurnedDown(l) && (l.phone || l.email))) ? `<button class="btn-ghost turn-down-btn" data-lead-id="${l.id}">🙏 ${wasTurnedDown(l) ? "Turn-down message" : "Turn down"}</button>` : ""}
             ${l.stage === "Tentative" && hasLeadsAccess() && hasAccountsAccess() ? `<button class="btn-ghost tentative-confirm-info-btn" data-lead-id="${l.id}">📨 Send confirm details</button>` : ""}
             ${l.phone ? `<button class="btn-ghost contact-lead-btn" data-phone="${l.phone}">📞 Contact</button>` : ""}
             ${!hub && isConfirmedOrDone && hasAccountsAccess() ? `<button class="btn-ghost payments-btn" data-lead-id="${l.id}">💰 Payments</button>` : ""}
@@ -3324,6 +3424,9 @@ async function renderLeadsLog(main, skipRefresh) {
     });
   });
 
+  main.querySelectorAll(".turn-down-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openTurnDownModal(LEADS.find((l) => l.id === btn.dataset.leadId)));
+  });
   main.querySelectorAll(".cancel-msg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const lead = LEADS.find((l) => l.id === btn.dataset.leadId);
@@ -16990,6 +17093,18 @@ const TEMPLATE_META = {
     placeholders: ["firstName", "experience", "date"],
     default: "Hi {firstName}, thank you for your interest in {experience} on {date} with Together, Out Loud. Unfortunately that date has now been booked for another event, so we won't be able to hold it. If you have a flexible or alternate date, we'd love to make it work \u2014 just let us know!\n\n\uD83D\uDCF7 instagram.com/togetheroutloudclub | \uD83C\uDF10 togetheroutloud.in",
   },
+  turn_down: {
+    label: "Turn down an enquiry",
+    description: "Opens from 🙏 Turn down on a lead. {reasonLine} is the sentence for the reason you pick, from the list in \"Turn down — reasons\".",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "reasonLine"],
+    default: "Hi {firstName} 🙏\n\nThank you for thinking of Together, Out Loud for your {experience}{dateClause}{cityClause}.\n\n{reasonLine}\n\nWe're grateful you reached out, and we hope to be part of another celebration of yours.\n\nWarm regards,\nTogether, Out Loud\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
+  },
+  turn_down_reasons: {
+    label: "Turn down — reasons",
+    description: "One reason per line: the name you pick, then |, then what the client reads. Add, change or remove lines. \"Other\" is always there.",
+    placeholders: [],
+    default: "Date not available | Unfortunately, we're not available on this date. If your date is flexible, please share another one and we'll gladly check it for you.\nTravelling for another event | Unfortunately, our team will be travelling for another event around this date, so we won't be able to make it. If your date is flexible, please share another one and we'll gladly check it for you.\nToo short notice | Unfortunately, there isn't enough time left for us to prepare and travel for this event the way we'd like to. For a later date, we'd love to hear from you.\nLocation too far | Unfortunately, we won't be able to travel to this location for your event.\nNot our kind of event | Unfortunately, this isn't a format we perform, and we wouldn't want to give you anything less than our best.",
+  },
   tech_rider_message: {
     label: "Tech rider message",
     description: "Sent from the \"🎛 Tech rider\" button — the link opens the stage plan, channel list and venue requirements for this event.",
@@ -17985,7 +18100,7 @@ function openNotInterestedReportModal() {
               <p class="muted small" style="margin-top:-6px; margin-bottom:10px;">${notInterested.length} lead${notInterested.length === 1 ? "" : "s"} total.</p>
               ${sorted.map(([reason, count]) => `
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #EFE9DC;">
-                  <span>${reason}</span>
+                  <span>${escH(reason)}</span>
                   <span class="mono" style="font-weight:600;">${count} <span class="muted small" style="font-weight:400;">(${Math.round((count / notInterested.length) * 100)}%)</span></span>
                 </div>
               `).join("")}
@@ -18452,7 +18567,7 @@ async function renderSettings(main) {
     <details class="card" style="margin-bottom:12px;">
       <summary style="cursor:pointer; font-weight:600;">${meta.label}</summary>
       <p class="muted small" style="margin-top:8px;">${meta.description}</p>
-      <p class="muted small">Placeholders you can use: ${meta.placeholders.map((p) => `<code>{${p}}</code>`).join(", ")}</p>
+      ${meta.placeholders.length ? `<p class="muted small">Placeholders you can use: ${meta.placeholders.map((p) => `<code>{${p}}</code>`).join(", ")}</p>` : ""}
       <textarea id="tpl-${key}" rows="4" style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;">${MESSAGE_TEMPLATES[key] || meta.default}</textarea>
       <div style="display:flex; gap:8px; align-items:center; margin-top:8px;">
         <button class="btn-primary" data-save-template="${key}">Save</button>

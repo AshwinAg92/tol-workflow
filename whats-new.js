@@ -69,4 +69,6 @@ module.exports = [
     body: "If someone leaves an event but is still on its journeys, their name is crossed out in the Travel tab, with a button to take them off all of them. Marking someone Declined now asks this straight away." },
   { n: 32, date: "2026-12-27", for: ["admin", "manager"], title: "🎛 Tech rider as a PDF, and a safer-looking client link",
     body: "“Send tech rider separately (PDF)” in the confirmation window sends the rider as a file, so sound vendors don't need to open a link. It's also next to each on-site contact. On the client's page, the riders have their own tab, and the page and message now show the client that the link is genuine." },
+  { n: 33, date: "2026-12-27", for: ["admin", "manager"], title: "🙏 Turn down an enquiry politely",
+    body: "Every open lead has a “Turn down” button. Pick a reason (date not available, travelling for another event…), check the message and send it on WhatsApp or email. The enquiry moves to Not Interested with your reason. Admins can change the reasons and wording in Settings → Messages." },
 ];

@@ -3288,7 +3288,7 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
         VALUES ($1, $2, NULL, $3)
       `, [uuid(), `New event confirmed: ${escHtml(lead.name)} on ${lead.date}${lead.city ? ` in ${escHtml(lead.city)}` : ""} — needs staffing.`, new Date().toISOString()]).catch(() => {});
     } else {
-      const reasonSuffix = req.body.stage === "Cancelled" && req.body.cancellation_reason ? ` — ${req.body.cancellation_reason}` : "";
+      const reasonSuffix = req.body.stage === "Cancelled" && req.body.cancellation_reason ? ` — ${req.body.cancellation_reason}` : req.body.stage === "Not Interested" && req.body.notInterestedReason ? ` — ${String(req.body.notInterestedReason).slice(0, 200)}` : "";
       logActivity(req, `${lead.name}: ${lead.stage} → ${req.body.stage}${reasonSuffix}`, lead.id);
     }
   } else if (req.body.advance !== undefined && Number(req.body.advance) !== Number(lead.advance || 0)) {
