@@ -16039,26 +16039,28 @@ async function pagePdfBlob(url) {
 }
 // The riders that suit an event, best first: its own uploaded one, its custom-built one, then the standard one for its band size.
 async function ridersFor(lead) {
+  if (lead.ready) return [{ label: lead.name, page: lead.page }]; // a ready rider, no event
   const [docs, own] = await Promise.all([api("/api/documents").catch(() => []), api(`/api/leads/${lead.id}/tech-rider`).catch(() => ({}))]);
   const tech = docs.filter((x) => /tech.*rider/i.test(x.notes || x.original_name || "")), pcs = Number(lead.pcs) || 0, out = [];
   tech.filter((x) => x.lead_id === lead.id).forEach((x) => out.push({ label: `${x.notes || x.original_name} (this event)`, file: x.url }));
-  if (own.token) out.push({ label: "Rider built for this event", page: `/rider/${own.token}` });
-  if ([5, 6, 7].includes(pcs)) out.push({ label: `Standard rider — ${pcs} pcs`, page: `/tech-rider/${pcs}` });
+  if (own.token) out.push({ label: "This event's rider", page: `/rider/${own.token}` });
+  if (pcs >= 2 && pcs <= 8) out.push({ label: `Standard rider — ${pcs} pcs`, page: `/tech-rider/${pcs}` });
   else tech.filter((x) => !x.lead_id && /\d+\s*pcs/i.test(x.notes || "") && pcs && riderFitsBand(x, lead)).forEach((x) => out.push({ label: x.notes, file: x.url }));
   if (!out.length) [5, 6, 7].forEach((n) => out.push({ label: `Standard rider — ${n} pcs`, page: `/tech-rider/${n}` }));
   return out;
 }
 // to = { name, phone }: the one person it's for (an on-site contact). Without it: the client and the sound vendor.
-async function openRiderPdfModal(lead, to) {
+async function openRiderPdfModal(lead, to, own) {
   const root = document.getElementById("modalRoot");
-  const list = await ridersFor(lead);
-  const vendor = Agreement.logistics(Agreement.gather([lead])).sound || {};
+  let list = await ridersFor(lead);
+  if (own) list = [...list.filter((r) => /^\/rider\//.test(r.page || "")), ...list.filter((r) => !/^\/rider\//.test(r.page || ""))]; // straight from the rider window: that one first
+  const vendor = lead.ready ? {} : Agreement.logistics(Agreement.gather([lead])).sound || {};
   const people = (to ? [{ ...to, who: to.name || "this contact" }] : [
     { who: "the client", name: leadFirstName(lead), phone: lead.whatsapp_number || lead.phone },
     { who: vendor.name ? `${vendor.name} (sound vendor)` : "the sound vendor", name: vendor.name, phone: vendor.phone },
   ]).map((p) => ({ ...p, digits: phoneDigits(p.phone || "") })).filter((p) => p.digits);
   const where = lead.venue || lead.city || "";
-  const words = (name) => tplText("rider_pdf", { nameClause: name ? ` ${String(name).trim().split(/\s+/)[0]}` : "", experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: where ? ` at ${where}` : "", soundcheckClause: lead.soundcheck_time ? ` Sound check is at ${fmtTimeHM(lead.soundcheck_time)}.` : "" });
+  const words = (name) => lead.ready ? tplText("rider_pdf_ready", { title: lead.name }) : tplText("rider_pdf", { nameClause: name ? ` ${String(name).trim().split(/\s+/)[0]}` : "", experience: packageName(lead.event_type), date: fmtDate(lead.date), whereClause: where ? ` at ${where}` : "", soundcheckClause: lead.soundcheck_time ? ` Sound check is at ${fmtTimeHM(lead.soundcheck_time)}.` : "" });
   root.innerHTML = `
     <div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:520px;">
       <div class="modal-head"><h3>🎛 Tech rider PDF — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
@@ -16090,7 +16092,7 @@ async function openRiderPdfModal(lead, to) {
       else { const p = await pagePdfBlob(r.page); blob = p.blob; note = ` · ${p.pages} pages`; }
       if (mine !== turn || !state.isConnected) return;
       const ext = r.file && !/pdf/i.test(blob.type) ? (blob.type.split("/")[1] || "pdf") : "pdf";
-      file = new File([blob], `TOL Tech Rider${lead.pcs ? ` - ${lead.pcs} pcs` : ""}.${ext}`, { type: blob.type || "application/pdf" });
+      file = new File([blob], `TOL Tech Rider${lead.ready ? ` - ${lead.name.replace(/[^\w &-]+/g, " ").trim()}` : lead.pcs ? ` - ${lead.pcs} pcs` : ""}.${ext}`, { type: blob.type || "application/pdf" });
       state.style.color = "#1C7A80"; state.textContent = `✓ Ready${note} · ${(blob.size / 1048576).toFixed(1)} MB`;
       q("#rpShare").disabled = q("#rpDl").disabled = false;
     } catch (err) {
@@ -16107,7 +16109,7 @@ async function openRiderPdfModal(lead, to) {
       try { await navigator.share({ files: [file], text: q("#rpMsg").value }); return; } catch (err) { if (err && err.name === "AbortError") return; }
     }
     downloadBlob(file, file.name);
-    alert("The PDF is downloaded. Open the chat below and attach it.");
+    alert(people.length ? "The PDF is downloaded. Open the chat below and attach it." : "The PDF is downloaded. Attach it in WhatsApp or email.");
   });
   root.querySelectorAll(".rp-chat").forEach((b) => b.addEventListener("click", () => {
     const p = people[Number(b.dataset.i)], ta = q("#rpMsg"), txt = ta.value === words("") ? words(p.name) : ta.value;
@@ -16131,225 +16133,149 @@ function addLinkNote(text, link, note) {
   return end < 0 ? `${text}\n\n${note}` : `${text.slice(0, end)}\n\n${note}${text.slice(end)}`;
 }
 
-// ---------- Tech rider builder: pick the instruments, the whole rider follows ----------
-async function openTechRiderModal(lead) {
+// ---------- Tech rider for one event: tick who's playing, change what's different, send ----------
+// It's the standard rider (Settings → 🎛 Tech rider) fitted to this event. Server: rider-event.js.
+// Without an event it's a ready rider with its own title (Settings → 🎛 Tech rider → My tech riders): openTechRiderModal(null, set).
+async function openTechRiderModal(lead, set) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `<div class="modal-overlay"><div class="modal-card"><div class="modal-body"><p class="muted">Loading…</p></div></div></div>`;
-  let cat, cur;
-  try { [cat, cur] = await Promise.all([api("/api/rider-catalog"), api(`/api/leads/${lead.id}/tech-rider`)]); }
+  let cur;
+  try {
+    if (lead) cur = await api(`/api/leads/${lead.id}/tech-rider`);
+    else { cur = await api("/api/rider-sets"); cur.data = set ? cur.sets.find((x) => x.id === set.id)?.data : null; cur.token = set?.token; }
+  }
   catch (e) { root.innerHTML = ""; alert(e.message || "Couldn't open the rider"); return; }
-  const byId = Object.fromEntries(cat.catalog.map((c) => [c.id, c]));
-  const fromCat = (id) => ({ id, label: byId[id].label, player: "", lines: byId[id].lines.map((l) => ({ ...l })) });
-  const d0 = cur.data;
-  const startPcs = Math.min(8, Math.max(2, Number(lead.pcs || cur.defaults.pcs) || 5));
-  const S = d0 ? JSON.parse(JSON.stringify(d0)) : {
-    instruments: (cat.presets[startPcs] || cat.presets[5]).map(fromCat), soundBy: "venue", monitoring: "iem", spare: true, stageW: "", stageD: "",
-    arrival: "", soundcheck: cur.defaults.soundcheck ? fmtTimeHM(cur.defaults.soundcheck) : "", showTime: cur.defaults.showTime ? fmtTimeHM(cur.defaults.showTime) : "",
-    contacts: cat.contacts.map((x) => ({ ...x })), general: null, lighting: null, stageNotes: null, notes: "",
-  };
-  let token = cur.token, autoGeneral = [];
-  const a = (v) => escH(v);
+  const times = !lead ? { soundcheck: "", showTime: "" } : { soundcheck: lead.soundcheck_time ? fmtTimeHM(lead.soundcheck_time) : "", showTime: lead.event_time ? fmtTimeHM(lead.event_time) : "" };
+  const home = (lead?.city || "").trim().toLowerCase() === "siliguri";
+  const pkg = lead ? packageName(lead.event_type) || "" : "", sets = lead ? cur.sets || [] : [];
+  const fresh = { v: 2, title: pkg, players: [...cur.standard], guitar: cur.standard.includes("male"), custom: [], stageW: null, stageD: null, led: true, monitors: "iem", stay: !home, loadIn: "", ...times, notes: "" };
+  const fromSet = (x) => ({ ...x.data, custom: [...x.data.custom], loadIn: "", ...times, ...(home ? { stay: false } : {}) });
+  // A ready rider with the event's own name ("Musical Pheras") is the starting point by itself.
+  const match = !cur.data && sets.find((x) => x.data.title.toLowerCase() === pkg.toLowerCase());
+  const S = cur.data ? { ...cur.data, custom: [...cur.data.custom] } : match ? fromSet(match) : fresh;
+  let token = cur.token, saved = "", problem = "";
+  const seg = (id, label, opts) => `<div><label style="margin-top:0;">${label}</label><div class="tr-seg" data-k="${id}">${opts.map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join("")}</div></div>`;
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
-      <div class="modal-card" style="width:700px; max-width:98vw;">
-        <div class="modal-head"><h3>🎛 Tech rider — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-        <div class="modal-body" style="max-height:74vh; overflow:auto;">
-          <div class="section-label">1 · The band <span id="trCount" class="muted small" style="font-weight:400;"></span></div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-            <span class="muted small">Start from a standard</span>
-            ${[2, 3, 4, 5, 6, 7, 8].map((n) => `<button class="btn-ghost tr-preset" data-n="${n}" style="font-size:12.5px; padding:4px 10px;">${n} pcs</button>`).join("")}
+      <div class="modal-card" style="width:620px; max-width:98vw;">
+        <div class="modal-head"><h3>🎛 ${lead ? `Tech rider — ${escH(lead.name)}` : set ? "Edit tech rider" : "New tech rider"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-body">
+          ${cur.old ? `<div style="background:#FFF4E5; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin-bottom:10px;">This event had a rider from the old builder. Its line-up is filled in below as closely as possible. Please check it; sending or saving replaces the old one.</div>` : ""}
+          ${sets.length ? `<label for="trFrom" style="margin-top:0;">Start from</label><select id="trFrom"><option value="">${cur.data ? "This event's rider" : "Standard rider"}</option>${sets.map((x) => `<option value="${escH(x.id)}" ${x === match ? "selected" : ""}>${escH(x.data.title)}</option>`).join("")}</select>` : ""}
+          <label for="trTitle" ${sets.length ? "" : 'style="margin-top:0;"'}>Title <span class="muted small">(in big letters at the top)</span></label>
+          <input id="trTitle" maxlength="60" placeholder="e.g. Musical Pheras" value="${escH(S.title || "")}" />
+          <div class="section-label" style="margin-top:16px;">Who's playing? <span id="trCount" style="text-transform:none; letter-spacing:0;"></span></div>
+          <div id="trWho" class="tr-chips"></div>
+          <div class="section-label" style="margin-top:18px;">Anything different this time?</div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px;">
+            ${seg("led", "LED wall", [["1", "Yes"], ["", "Not this time"]])}
+            ${seg("monitors", "How the band hears itself", [["iem", "In-ears"], ["wedge", "Floor speakers"]])}
+            ${seg("stay", "Hotel and travel in the rider", [["1", "Yes"], ["", "Leave out"]])}
+            <div><label style="margin-top:0;">Stage size in feet <span class="muted small">(blank = standard)</span></label><div style="display:flex; gap:6px; align-items:center;"><input id="trSW" type="number" min="6" max="100" inputmode="numeric" aria-label="Stage width in feet" value="${S.stageW || ""}" /><span>×</span><input id="trSD" type="number" min="6" max="100" inputmode="numeric" aria-label="Stage depth in feet" value="${S.stageD || ""}" /></div></div>
           </div>
-          <p class="muted small" style="margin:6px 0 0;">One person playing two instruments (e.g. lead singer on guitar)? Type the <b>same name</b> in "Played by" on both — they count as <b>one</b> pc and share one spot on the stage plot. Tap an instrument to edit its channels.</p>
-          <datalist id="trPlayers"></datalist>
-          <div id="trRows" style="margin-top:8px;"></div>
-          <select id="trAdd" style="padding:8px; margin-top:8px;"><option value="">+ Add an instrument…</option>${cat.catalog.map((c) => `<option value="${c.id}">${escH(c.label)}</option>`).join("")}<option value="custom">Other (type your own)…</option></select>
-
-          <div class="section-label" style="margin-top:16px;">2 · Event details</div>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px;">
-            <div><label>Sound system</label><select id="trSoundBy"><option value="venue">Venue / client provides</option><option value="tol">We bring our own</option></select></div>
-            <div><label>Monitoring</label><select id="trMon"><option value="iem">In-ear (IEM) per performer</option><option value="wedge">Stage wedges</option></select></div>
-            <div><label>Arrival / load-in</label><input id="trArrival" value="${a(S.arrival)}" placeholder="e.g. 3:00 PM" /></div>
-            <div><label>Soundcheck</label><input id="trCheck" value="${a(S.soundcheck)}" placeholder="e.g. 5:00 PM" /></div>
-            <div><label>Show time</label><input id="trShow" value="${a(S.showTime)}" placeholder="e.g. 8:00 PM" /></div>
-            <div><label>Stage width (ft)</label><input id="trSW" value="${a(S.stageW)}" placeholder="auto" /></div>
-            <div><label>Stage depth (ft)</label><input id="trSD" value="${a(S.stageD)}" placeholder="auto" /></div>
-            <div style="display:flex; align-items:flex-end;"><label style="font-weight:400;"><input id="trSpare" type="checkbox" ${S.spare !== false ? "checked" : ""}/> Include a spare channel</label></div>
+          <div style="display:${lead ? "grid" : "none"}; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:12px;">
+            <div><label style="margin-top:0;">Load-in</label><input id="trIn" maxlength="30" placeholder="e.g. 3 PM" value="${escH(S.loadIn)}" /></div>
+            <div><label style="margin-top:0;">Soundcheck</label><input id="trCheck" maxlength="30" placeholder="e.g. 5 PM" value="${escH(S.soundcheck)}" /></div>
+            <div><label style="margin-top:0;">Show</label><input id="trShow" maxlength="30" placeholder="e.g. 8 PM" value="${escH(S.showTime)}" /></div>
           </div>
-
-          <div class="section-label" style="margin-top:16px;">3 · Contacts</div>
-          <div id="trContacts"></div>
-          <button class="btn-ghost" id="trAddContact" type="button" style="font-size:12.5px; padding:3px 10px;">+ Add contact</button>
-
-          <div class="section-label" style="margin-top:16px;">4 · General technical requirements <button class="btn-ghost tr-reset" data-k="general" type="button" style="font-size:12px; padding:2px 8px; margin-left:8px; display:none;">Reset to auto</button></div>
-          <p class="muted small" style="margin:0 0 6px;">Written automatically from the band above — edit any row.</p>
-          <div id="trGeneral"></div>
-
-          <div class="section-label" style="margin-top:16px;">5 · Lighting, LED &amp; SFX <button class="btn-ghost tr-reset" data-k="lighting" type="button" style="font-size:12px; padding:2px 8px; margin-left:8px; display:none;">Reset</button></div>
-          <div id="trLighting"></div>
-
-          <div class="section-label" style="margin-top:16px;">6 · Stage notes <button class="btn-ghost tr-reset" data-k="stageNotes" type="button" style="font-size:12px; padding:2px 8px; margin-left:8px; display:none;">Reset</button></div>
-          <textarea id="trStageNotes" rows="6" style="width:100%; font-size:15px;"></textarea>
-          <p class="muted small" style="margin:2px 0 0;">One per line.</p>
-
-          <div class="section-label" style="margin-top:16px;">7 · Extra note <span class="muted small" style="font-weight:400;">(optional — shown under Monitor Mixes)</span></div>
-          <textarea id="trNotes" rows="2" style="width:100%; font-size:15px;" placeholder="e.g. Channel 12 varies by show — confirm before the advance">${a(S.notes)}</textarea>
-
-          <details id="trPrev" style="margin-top:16px;"><summary class="section-label" style="cursor:pointer;">Preview the rider</summary><iframe id="trFrame" sandbox style="width:100%; height:460px; border:1px solid #E6DFD0; border-radius:8px; margin-top:8px; background:#fff;"></iframe></details>
-          <div id="trErr" class="small" style="color:#A6432B; margin-top:8px;"></div>
-          <div style="position:sticky; bottom:-1px; background:#fff; padding:10px 0 2px; margin-top:12px; border-top:1px solid #E6DFD0; display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="btn-primary" id="trSend" style="flex:1 1 100%;">💬 Save & send on WhatsApp</button>
-            <button class="btn-ghost" id="trPdf">📄 Save & send as PDF</button>
-            <button class="btn-ghost" id="trSave">Save</button>
-            <button class="btn-ghost" id="trOpen">👁 Open page</button>
-            <button class="btn-ghost" id="trCopy">🔗 Copy link</button>
-            ${cur.token ? `<button class="btn-ghost" id="trRemove" style="color:#A6432B;">Remove</button>` : ""}
-          </div>
+          <label style="margin-top:12px;">Special notes <span class="muted small">(one per line, shown in a box at the top)</span></label>
+          <textarea id="trNotes" rows="3" maxlength="1500" style="width:100%; font-size:16px;" placeholder="e.g. Stage is on the first floor, please keep two helpers for the gear">${escH(S.notes)}</textarea>
+          <details id="trPrev" style="margin-top:12px;"><summary style="cursor:pointer; font-weight:600;">👁 See the rider</summary><iframe id="trFrame" title="Rider preview" sandbox style="width:100%; height:480px; border:1px solid #E6DFD0; border-radius:8px; margin-top:8px; background:#fff;"></iframe></details>
+          <p id="trErr" class="small" role="status" style="color:#A6432B; margin:8px 0 0;"></p>
+          <p class="muted small" style="margin:8px 0 0;">Everything else (mics, power, lights, food…) is filled in for this line-up.${lead ? ` <a href="#" id="trKeep">⭐ Keep this as a ready rider</a> to use again for other events.` : ""}${CURRENT_USER?.accessLevel === "admin" ? " Its standard wording is in Settings → 🎛 Tech rider." : ""}</p>
+        </div>
+        <div class="modal-foot" style="flex-wrap:wrap;">
+          ${token && lead ? `<button class="btn-ghost" id="trRemove" style="color:#A6432B;">Remove</button>` : ""}
+          <button class="btn-ghost" id="trSave">Save</button>
+          <button class="btn-ghost" id="trSend">🔗 ${lead ? "Send" : "Copy"} link</button>
+          <button class="btn-primary" id="trPdf">📄 Send as PDF</button>
         </div>
       </div>
     </div>`;
   const q = (sel) => root.querySelector(sel);
-  q("#trSoundBy").value = S.soundBy || "venue"; q("#trMon").value = S.monitoring || "iem";
-  const close = () => { root.innerHTML = ""; renderMain(); };
-  q("#closeModal").addEventListener("click", close);
-  q("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  const collect = () => ({ ...S, title: q("#trTitle").value.trim(), stageW: q("#trSW").value, stageD: q("#trSD").value, loadIn: q("#trIn").value.trim(), soundcheck: q("#trCheck").value.trim(), showTime: q("#trShow").value.trim(), notes: q("#trNotes").value });
+  const dirty0 = JSON.stringify(collect());
+  const close = () => { root.innerHTML = ""; if (lead) renderMain(); else drawRiderSets(); };
+  const tryClose = () => { if (JSON.stringify(collect()) === (saved || dirty0) || confirm("Close without saving this rider?")) close(); };
+  q("#closeModal").addEventListener("click", tryClose);
+  q("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") tryClose(); });
 
-  const collect = () => ({
-    instruments: S.instruments, soundBy: q("#trSoundBy").value, monitoring: q("#trMon").value, spare: q("#trSpare").checked,
-    stageW: q("#trSW").value.trim(), stageD: q("#trSD").value.trim(),
-    arrival: q("#trArrival").value.trim(), soundcheck: q("#trCheck").value.trim(), showTime: q("#trShow").value.trim(),
-    contacts: S.contacts, general: S.general, lighting: S.lighting, stageNotes: S.stageNotes, notes: q("#trNotes").value,
-  });
-  let timer = null;
+  // The check (does everyone fit on the stage?) and the preview come from the same page the client gets.
+  let timer = null, turn = 0;
   const refresh = () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
+      const mine = ++turn;
       try {
-        const r = await api("/api/tech-rider/auto", { method: "POST", body: JSON.stringify({ data: collect(), leadId: lead.id }) });
-        autoGeneral = r.general;
-        drawGeneral();
-        const n = r.summary.pcs, mism = lead.pcs && Number(lead.pcs) !== n;
-        q("#trCount").innerHTML = `— ${n} pcs${r.summary.instruments !== n ? ` (${r.summary.instruments} instruments)` : ""} · ${r.summary.channels} channels · stage ${escH(r.summary.stage)}${mism ? ` <span style="color:#B6752C;">(this event is booked as ${lead.pcs} pcs)</span>` : ""}`;
-        if (q("#trPrev").open) q("#trFrame").srcdoc = r.html || "<p style='font-family:sans-serif;padding:12px'>Add an instrument to see the rider.</p>";
-      } catch (e) { /* preview is best-effort */ }
-    }, 300);
+        const r = await api("/api/tech-rider/preview", { method: "POST", body: JSON.stringify({ data: collect(), leadId: lead?.id }) });
+        if (mine !== turn || !q("#trErr")) return;
+        problem = r.problem || ""; q("#trErr").textContent = problem;
+        q("#trCount").textContent = `— ${r.pcs} pcs${lead?.pcs && Number(lead.pcs) !== r.pcs ? ` (this event is booked as ${lead.pcs})` : ""}`;
+        if (q("#trPrev").open) q("#trFrame").srcdoc = r.html;
+      } catch (e) { if (mine === turn && q("#trErr")) q("#trErr").textContent = e.message; }
+    }, 250);
   };
-  q("#trPrev").addEventListener("toggle", refresh);
-
-  const showResets = () => root.querySelectorAll(".tr-reset").forEach((b) => { b.style.display = S[b.dataset.k] ? "inline-block" : "none"; });
-  const tinyInput = (cls, attrs, val, ph, style) => `<input class="${cls}" ${attrs} value="${a(val)}" placeholder="${ph}" style="${style || ""}" />`;
-
-  // --- instruments, each with editable channel lines ---
-  const drawRows = () => {
-    q("#trRows").innerHTML = S.instruments.map((e, i) => `
-      <details class="tr-inst" ${e.id === "custom" && !e.label ? "open" : ""} style="border:1px solid #E6DFD0; border-radius:8px; padding:6px 8px; margin-bottom:6px;">
-        <summary style="cursor:pointer; display:flex; gap:6px; align-items:center;"><b style="flex:1;">${a(e.label || "New instrument")}</b><span class="muted small">${e.lines.reduce((t, l) => t + (Number(l.ch) || 0), 0)} ch${e.player ? " · " + a(e.player) : ""}</span></summary>
-        <div style="display:grid; grid-template-columns:1fr 1fr 32px; gap:6px; margin-top:8px;">
-          ${tinyInput("tr-e", `data-i="${i}" data-k="label"`, e.label, "Instrument", "font-weight:700;")}
-          ${tinyInput("tr-e", `data-i="${i}" data-k="player" list="trPlayers"`, e.player || "", "Played by (optional)")}
-          <button class="btn-ghost tr-del" data-i="${i}" title="Remove instrument" style="padding:2px;">✕</button>
-        </div>
-        ${e.lines.map((l, k) => `
-          <div style="border-top:1px dashed #E6DFD0; margin-top:8px; padding-top:8px; display:grid; grid-template-columns:1fr 64px 32px; gap:6px;">
-            ${tinyInput("tr-l", `data-i="${i}" data-k="${k}" data-f="source"`, l.source, "Source — e.g. Lead Vocal")}
-            ${tinyInput("tr-l", `data-i="${i}" data-k="${k}" data-f="ch" type="number" min="0" max="12"`, l.ch, "Ch", "")}
-            <button class="btn-ghost tr-ldel" data-i="${i}" data-k="${k}" title="Remove channel" style="padding:2px;">✕</button>
-            ${tinyInput("tr-l", `data-i="${i}" data-k="${k}" data-f="mic"`, l.mic, "Mic / DI", "grid-column:1 / 4;")}
-            ${tinyInput("tr-l", `data-i="${i}" data-k="${k}" data-f="mount"`, l.mount, "Mount / stand", "grid-column:1 / 3;")}
-            <span></span>
-            ${tinyInput("tr-l", `data-i="${i}" data-k="${k}" data-f="notes"`, l.notes, "Notes", "grid-column:1 / 4;")}
-          </div>`).join("")}
-        <button class="btn-ghost tr-ladd" data-i="${i}" type="button" style="font-size:12px; padding:3px 9px; margin-top:8px;">+ Add a channel</button>
-      </details>`).join("") || `<p class="muted small">No instruments yet — pick a standard band above or add one.</p>`;
-    q("#trRows").querySelectorAll(".tr-e").forEach((inp) => inp.addEventListener("input", () => {
-      const e = S.instruments[Number(inp.dataset.i)]; e[inp.dataset.k] = inp.value;
-      if (inp.dataset.k === "player") q("#trPlayers").innerHTML = [...new Set(S.instruments.map((x) => (x.player || "").trim()).filter(Boolean))].map((n) => `<option value="${a(n)}">`).join("");
-      refresh();
-    }));
-    q("#trRows").querySelectorAll(".tr-l").forEach((inp) => inp.addEventListener("input", () => {
-      const l = S.instruments[Number(inp.dataset.i)].lines[Number(inp.dataset.k)];
-      l[inp.dataset.f] = inp.dataset.f === "ch" ? Math.max(0, Math.min(12, Number(inp.value) || 0)) : inp.value;
-      refresh();
-    }));
-    q("#trRows").querySelectorAll(".tr-del").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); S.instruments.splice(Number(b.dataset.i), 1); drawRows(); refresh(); }));
-    q("#trRows").querySelectorAll(".tr-ldel").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); S.instruments[Number(b.dataset.i)].lines.splice(Number(b.dataset.k), 1); keepOpen(b.dataset.i); refresh(); }));
-    q("#trRows").querySelectorAll(".tr-ladd").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); S.instruments[Number(b.dataset.i)].lines.push({ source: "", mic: "", mount: "—", notes: "", ch: 1 }); keepOpen(b.dataset.i); refresh(); }));
-    refresh();
+  const drawWho = () => {
+    const chip = (attrs, on, text) => `<button type="button" class="tr-chip${on ? " on" : ""}" aria-pressed="${on}" ${attrs}>${on ? "✓ " : ""}${escH(text)}</button>`;
+    q("#trWho").innerHTML = cur.players.map((p) => chip(`data-p="${p.id}"`, S.players.includes(p.id), p.label) + (p.id === "male" && S.players.includes("male") ? chip(`data-gtr="1"`, S.guitar, "with guitar") : "")).join("")
+      + S.custom.map((c, i) => chip(`data-c="${i}" title="Tap to remove"`, true, c)).join("")
+      + (S.custom.length < 3 ? `<button type="button" class="tr-chip" id="trOther">+ Someone else</button>` : "");
   };
-  const keepOpen = (i) => { drawRows(); const d = q("#trRows").querySelectorAll(".tr-inst")[Number(i)]; if (d) d.open = true; };
-  root.querySelectorAll(".tr-preset").forEach((b) => b.addEventListener("click", () => {
-    if (S.instruments.length && !confirm(`Replace the current band with the standard ${b.dataset.n}-piece set-up?`)) return;
-    S.instruments = (cat.presets[b.dataset.n] || []).map(fromCat); drawRows();
-  }));
-  q("#trAdd").addEventListener("change", (e) => {
-    const v = e.target.value; e.target.value = "";
-    if (!v) return;
-    S.instruments.push(v === "custom" ? { id: "custom", label: "", player: "", row: "front", lines: [{ source: "", mic: "Mic or DI — please confirm with us", mount: "—", notes: "", ch: 1 }] } : fromCat(v));
-    drawRows(); const ds = q("#trRows").querySelectorAll(".tr-inst"); if (ds.length) ds[ds.length - 1].open = true;
+  q("#trWho").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.p) {
+      const id = b.dataset.p, on = S.players.includes(id);
+      S.players = on ? S.players.filter((x) => x !== id) : [...S.players, id];
+      if (id === "male") S.guitar = !on;
+    } else if (b.dataset.gtr) S.guitar = !S.guitar;
+    else if (b.dataset.c) S.custom.splice(Number(b.dataset.c), 1);
+    else { const v = (prompt("Which instrument? (e.g. Saxophone)") || "").trim().slice(0, 24); if (!v) return; S.custom.push(v); }
+    drawWho(); refresh();
   });
-
-  // --- contacts ---
-  const drawContacts = () => {
-    q("#trContacts").innerHTML = S.contacts.map((c, i) => `<div style="display:grid; grid-template-columns:1fr 1fr 32px; gap:6px; margin-bottom:6px;">
-      ${tinyInput("tr-c", `data-i="${i}" data-k="role"`, c.role, "Role")}${tinyInput("tr-c", `data-i="${i}" data-k="contact"`, c.contact, "Phone / contact")}<button class="btn-ghost tr-cdel" data-i="${i}" style="padding:2px;">✕</button></div>`).join("");
-    q("#trContacts").querySelectorAll(".tr-c").forEach((inp) => inp.addEventListener("input", () => { S.contacts[Number(inp.dataset.i)][inp.dataset.k] = inp.value; refresh(); }));
-    q("#trContacts").querySelectorAll(".tr-cdel").forEach((b) => b.addEventListener("click", () => { S.contacts.splice(Number(b.dataset.i), 1); drawContacts(); refresh(); }));
-  };
-  q("#trAddContact").addEventListener("click", () => { S.contacts.push({ role: "", contact: "" }); drawContacts(); });
-
-  // --- general requirements (auto until edited) ---
-  const drawGeneral = () => {
-    const rows = S.general || autoGeneral;
-    const active = document.activeElement;
-    if (active && q("#trGeneral").contains(active)) return; // never redraw under the cursor
-    q("#trGeneral").innerHTML = rows.map((r, i) => `<div style="border:1px solid #EFE6D2; border-radius:6px; padding:6px; margin-bottom:6px;">
-      ${tinyInput("tr-g", `data-i="${i}" data-k="cat"`, r.cat, "Category", "font-weight:700; margin-bottom:4px;")}
-      <textarea class="tr-g" data-i="${i}" data-k="req" rows="2" style="width:100%; font-size:14px;">${a(r.req)}</textarea></div>`).join("");
-    q("#trGeneral").querySelectorAll(".tr-g").forEach((inp) => inp.addEventListener("input", () => {
-      if (!S.general) S.general = autoGeneral.map((x) => ({ ...x }));
-      S.general[Number(inp.dataset.i)][inp.dataset.k] = inp.value; showResets(); refresh();
-    }));
-    showResets();
-  };
-  const drawLighting = () => {
-    const rows = S.lighting || cat.lighting;
-    q("#trLighting").innerHTML = rows.map((r, i) => `<div style="border:1px solid #EFE6D2; border-radius:6px; padding:6px; margin-bottom:6px;">
-      ${tinyInput("tr-lt", `data-i="${i}" data-k="item"`, r.item, "Item", "font-weight:700; margin-bottom:4px;")}
-      <textarea class="tr-lt" data-i="${i}" data-k="spec" rows="2" style="width:100%; font-size:14px;">${a(r.spec)}</textarea></div>`).join("");
-    q("#trLighting").querySelectorAll(".tr-lt").forEach((inp) => inp.addEventListener("input", () => {
-      if (!S.lighting) S.lighting = cat.lighting.map((x) => ({ ...x }));
-      S.lighting[Number(inp.dataset.i)][inp.dataset.k] = inp.value; showResets(); refresh();
-    }));
-  };
-  const drawNotes = () => { q("#trStageNotes").value = (S.stageNotes || cat.stageNotes).join("\n"); };
-  q("#trStageNotes").addEventListener("input", () => { S.stageNotes = q("#trStageNotes").value.split("\n").map((x) => x.trim()).filter(Boolean); showResets(); refresh(); });
-  root.querySelectorAll(".tr-reset").forEach((b) => b.addEventListener("click", () => {
-    S[b.dataset.k] = null;
-    if (b.dataset.k === "general") drawGeneral(); else if (b.dataset.k === "lighting") drawLighting(); else drawNotes();
-    showResets(); refresh();
+  const drawSegs = () => root.querySelectorAll(".tr-seg").forEach((s) => s.querySelectorAll("button").forEach((b) => {
+    const k = s.dataset.k, on = k === "monitors" ? S.monitors === b.dataset.v : !!S[k] === !!b.dataset.v;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
   }));
-  ["#trSoundBy", "#trMon", "#trSW", "#trSD", "#trNotes", "#trArrival", "#trCheck", "#trShow", "#trSpare"].forEach((s2) => { q(s2).addEventListener("input", refresh); q(s2).addEventListener("change", refresh); });
-  drawContacts(); drawLighting(); drawNotes(); drawRows();
+  root.querySelectorAll(".tr-seg").forEach((s) => s.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    S[s.dataset.k] = s.dataset.k === "monitors" ? b.dataset.v : !!b.dataset.v; drawSegs(); refresh();
+  }));
+  ["#trTitle", "#trSW", "#trSD", "#trIn", "#trCheck", "#trShow", "#trNotes"].forEach((x) => q(x).addEventListener("input", refresh));
+  q("#trPrev").addEventListener("toggle", refresh);
+  drawWho(); drawSegs(); refresh();
+  q("#trFrom")?.addEventListener("change", (e) => {
+    const x = sets.find((y) => y.id === e.target.value);
+    Object.assign(S, x ? fromSet(x) : cur.data ? { ...cur.data, custom: [...cur.data.custom] } : { ...fresh, players: [...fresh.players], custom: [] });
+    q("#trTitle").value = S.title || ""; q("#trSW").value = S.stageW || ""; q("#trSD").value = S.stageD || ""; q("#trNotes").value = S.notes || "";
+    drawWho(); drawSegs(); refresh();
+  });
+  q("#trKeep")?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    try { const x = await api("/api/rider-sets", { method: "POST", body: JSON.stringify({ data: collect() }) }); alert(`"${x.data.title}" is now a ready rider. Pick it under "Start from" on other events; it's also in Settings → 🎛 Tech rider.`); }
+    catch (err) { q("#trErr").textContent = err.message; }
+  });
 
   const save = async () => {
+    const d = collect();
+    if (!!d.stageW !== !!d.stageD) { q("#trErr").textContent = "Enter both the stage width and depth, or leave both blank."; return false; }
     q("#trErr").textContent = "";
-    try { const r = await api(`/api/leads/${lead.id}/tech-rider`, { method: "PUT", body: JSON.stringify({ data: collect() }) }); token = r.token; return true; }
+    try { const r = lead ? await api(`/api/leads/${lead.id}/tech-rider`, { method: "PUT", body: JSON.stringify({ data: d }) }) : await api("/api/rider-sets", { method: "POST", body: JSON.stringify({ id: set?.id, data: d }) });
+      if (!lead) set = r;
+      token = r.token; saved = JSON.stringify(d); return true; }
     catch (e) { q("#trErr").textContent = e.message || "Couldn't save"; return false; }
   };
-  const link = () => `${window.location.origin}/rider/${token}`;
-  q("#trSave").addEventListener("click", async () => { if (await save()) { q("#trSave").textContent = "Saved ✓"; setTimeout(() => (q("#trSave").textContent = "Save"), 1500); } });
-  q("#trOpen").addEventListener("click", async () => { if (await save()) window.open(link(), "_blank"); });
-  q("#trCopy").addEventListener("click", async () => { if (await save()) { try { await navigator.clipboard.writeText(link()); } catch {} q("#trCopy").textContent = "Copied ✓"; setTimeout(() => (q("#trCopy").textContent = "🔗 Copy link"), 1500); } });
+  q("#trSave").addEventListener("click", async () => { if (await save()) { q("#trSave").textContent = "Saved ✓"; setTimeout(() => { if (q("#trSave")) q("#trSave").textContent = "Save"; }, 1500); } });
+  q("#trPdf").addEventListener("click", async () => { if (await save()) openRiderPdfModal(lead || { ready: true, name: collect().title, page: `/rider/${token}` }, null, true).catch((err) => alert(err.message)); });
   q("#trSend").addEventListener("click", async () => {
     if (!(await save())) return;
+    if (!lead) { const link = `${window.location.origin}/rider/${token}`; try { await navigator.clipboard.writeText(link); q("#trSend").textContent = "Copied ✓"; } catch (e) { prompt("Copy this link:", link); } return; }
     const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
-    const tpl = MESSAGE_TEMPLATES.tech_rider_message || TEMPLATE_META.tech_rider_message.default;
-    const msg = fillTemplate(tpl, { firstName: leadFirstName(lead) || "there", experience: packageName(lead.event_type), date: fmtDate(lead.date), link: link() });
-    goWhatsApp(digits ? `https://wa.me/${digits}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`);
+    const msg = tplText("tech_rider_message", { firstName: leadFirstName(lead) || "there", experience: packageName(lead.event_type), date: fmtDate(lead.date), link: `${window.location.origin}/rider/${token}` });
+    goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(msg)}`);
   });
-  q("#trPdf").addEventListener("click", async () => { if (await save()) openRiderPdfModal(lead).catch((err) => alert(err.message)); });
   q("#trRemove")?.addEventListener("click", async () => {
-    if (!confirm("Remove this rider? The link you sent will stop working.")) return;
-    await api(`/api/leads/${lead.id}/tech-rider`, { method: "DELETE" });
+    if (!confirm("Remove this event's own rider? A link you've sent stops working, and the client's page goes back to the standard rider.")) return;
+    try { await api(`/api/leads/${lead.id}/tech-rider`, { method: "DELETE" }); } catch (e) { return alert(e.message); }
     close();
   });
 }
@@ -17116,6 +17042,12 @@ const TEMPLATE_META = {
     description: "Goes with the tech rider when it's sent as a PDF file, to the client or straight to the sound vendor.",
     placeholders: ["nameClause", "experience", "date", "whereClause", "soundcheckClause"],
     default: "Hi{nameClause}, attached is our technical rider (PDF) for the {experience} on {date}{whereClause}.{soundcheckClause}\n\nIt has the stage plan, sound, mics, monitors and power we need. Please share it with your sound vendor and event manager, and tell us early if anything can't be arranged.\n\nTogether, Out Loud",
+  },
+  rider_pdf_ready: {
+    label: "Ready tech rider PDF message",
+    description: "Goes with a ready tech rider (Settings → 🎛 Tech rider → My tech riders) when it's sent without an event.",
+    placeholders: ["title"],
+    default: "Hi, attached is our technical rider (PDF) for {title}.\n\nIt has the stage plan, sound, mics, monitors and power we need. Please share it with your sound vendor and event manager, and tell us early if anything can't be arranged.\n\nTogether, Out Loud",
   },
   link_note: {
     label: "Client — \"this link is safe\" note",
@@ -18130,6 +18062,12 @@ function openNotInterestedReportModal() {
 // ---------- Settings → 🎛 Tech rider: one editable template makes the 5 / 6 / 7 pcs riders (/tech-rider/:pcs) ----------
 function riderTemplateCardHtml() {
   return `
+    <div class="card" style="margin-bottom:16px;">
+      <div class="section-label">My tech riders</div>
+      <p class="muted small" style="margin-top:-4px;">Make one for each kind of show, e.g. <b>Musical Pheras</b>: write the title, tick the musicians, change what's different. The rest stays as in the template below. A rider named after an experience is filled in by itself when you open the Tech rider of such an event.</p>
+      <div id="riderSets"><p class="muted small">Loading…</p></div>
+      <button class="btn-primary" type="button" id="riderSetNew" style="margin-top:10px;">+ New tech rider</button>
+    </div>
     <div class="card" style="margin-bottom:16px;" id="riderTplCard">
       <div class="section-label">Tech rider template</div>
       <p class="muted small" style="margin-top:-4px;">One template makes the <b>5, 6 and 7 pcs</b> riders. Clients' event pages link to the live rider for their band size, so a saved change shows everywhere straight away.
@@ -18147,7 +18085,29 @@ function riderTemplateCardHtml() {
     </div>`;
 }
 
+async function drawRiderSets() {
+  const box = document.getElementById("riderSets");
+  if (!box) return;
+  let r; try { r = await api("/api/rider-sets"); } catch (e) { box.textContent = e.message; return; }
+  const name = Object.fromEntries(r.players.map((p) => [p.id, p.label]));
+  box.innerHTML = r.sets.map((x) => `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 0; border-top:1px solid #EFE6D6;" data-set="${escH(x.id)}">
+      <div style="flex:1 1 200px; min-width:0;"><b>${escH(x.data.title)}</b><div class="muted small">${x.data.players.length + x.data.custom.length} pcs · ${escH([...x.data.players.map((p) => name[p] || p), ...x.data.custom].join(", "))}</div></div>
+      <button class="btn-ghost" type="button" data-rs="edit">✏️ Edit</button><button class="btn-ghost" type="button" data-rs="pdf">📄 PDF</button><button class="btn-ghost" type="button" data-rs="del" aria-label="Delete ${escH(x.data.title)}">🗑</button>
+    </div>`).join("") || `<p class="muted small" style="margin:0;">None yet.</p>`;
+  box.onclick = async (e) => {
+    const b = e.target.closest("[data-rs]"); if (!b) return;
+    const x = r.sets.find((y) => y.id === b.closest("[data-set]").dataset.set);
+    if (b.dataset.rs === "edit") return openTechRiderModal(null, x);
+    if (b.dataset.rs === "pdf") return openRiderPdfModal({ ready: true, name: x.data.title, page: `/rider/${x.token}` }, null, true).catch((err) => alert(err.message));
+    if (!confirm(`Delete the "${x.data.title}" rider? A link you've sent stops working. Events already using it keep theirs.`)) return;
+    try { await api(`/api/rider-sets/${x.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
+    drawRiderSets();
+  };
+}
+
 function wireRiderTemplateEditor(main) {
+  main.querySelector("#riderSetNew")?.addEventListener("click", () => openTechRiderModal(null));
+  drawRiderSets();
   const card = main.querySelector("#riderTplCard");
   if (!card) return;
   if (!document.getElementById("rtStyle")) {
@@ -18370,7 +18330,7 @@ const SETTINGS_GROUPS = [
   ["money", "💰 Pricing & payments", /^(Pricing|Rate card|Quotation wording|Bank \/ UPI)/],
   ["clients", "🤝 Clients", /^(Follow-up behavior|Thank-you|Client feedback|Not Interested)/],
   ["team", "🎤 Team & events", /^(Our tech manager|Support team|Emails to the team|Check-in penalties)/],
-  ["rider", "🎛 Tech rider", /^Tech rider template/],
+  ["rider", "🎛 Tech rider", /^(My tech riders|Tech rider template)/],
   ["data", "🔗 Connections & data", /^(Google|Data backup|Activity history)/],
 ];
 let SETTINGS_TAB = "messages";

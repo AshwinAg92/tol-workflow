@@ -8305,14 +8305,17 @@ app.get("/event/:token", async (req, res) => {
   const comboIds = await comboLeadIds(s.lead_id);
   const dates = (await pool.query("SELECT id, date, event_type, pcs, duration, event_time, soundcheck_time FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled' ORDER BY date ASC", [comboIds])).rows;
   const isCombo = dates.length > 1;
-  const rider = (await pool.query("SELECT token FROM tech_riders WHERE lead_id = ANY($1) ORDER BY (lead_id = $2) DESC LIMIT 1", [comboIds, s.lead_id])).rows[0];
+  let rider = (await pool.query("SELECT token, data FROM tech_riders WHERE lead_id = ANY($1) ORDER BY (lead_id = $2) DESC LIMIT 1", [comboIds, s.lead_id])).rows[0];
   // The event-manager Technical Rider PDF for this band size: the event's own copy first, else the library one.
   const riderPdf = (await pool.query(`SELECT id, notes, lead_id FROM documents WHERE notes ILIKE '%tech%rider%' AND (lead_id = $1 OR lead_id IS NULL)
     AND (notes !~* '[0-9]+\\s*pcs' OR $2::int IS NULL OR substring(notes from '([0-9]+)\\s*pcs')::int = $2::int)
     ORDER BY (lead_id IS NOT NULL) DESC, uploaded_at DESC LIMIT 1`, [s.lead_id, /^\d+$/.test(String(lead.pcs || "").trim()) ? Number(lead.pcs) : null])).rows[0];
   // Standard band sizes use the live rider built from Settings → 🎛 Tech rider; an event's own uploaded rider still wins.
   const riderPcs = /^\d+$/.test(String(lead.pcs || "").trim()) ? Number(lead.pcs) : null;
-  const riderHref = riderPcs && riderDoc.SIZES.includes(riderPcs) && !(riderPdf && riderPdf.lead_id) ? `/tech-rider/${riderPcs}`
+  // The event's own rider is the complete document, so it replaces the standard one (riders from the old builder were only a sound sheet).
+  const ownRider = rider && !(riderPdf && riderPdf.lead_id) && isEventRider(rider.data) ? `/rider/${encodeURIComponent(rider.token)}` : "";
+  if (ownRider) rider = null;
+  const riderHref = ownRider ? ownRider : riderPcs && riderEvent.STANDARD[riderPcs] && !(riderPdf && riderPdf.lead_id) ? `/tech-rider/${riderPcs}`
     : riderPdf ? `/api/documents/${encodeURIComponent(riderPdf.id)}/file` : "";
   const share = (await pool.query("SELECT * FROM travel_shares WHERE lead_id = ANY($1) AND revoked = 0 AND expires_at > $2 ORDER BY created_at DESC LIMIT 1", [comboIds, new Date().toISOString()])).rows[0];
   const parts = share ? await tripPartsHtml(share) : null;
@@ -9876,7 +9879,7 @@ app.get("/api/leads/:id/prep", requireAuth, requireAdmin, async (req, res) => {
   let tech = saved || { name: "", phone: "" };
   if (!saved) {
     let c = riderLib.DEFAULT_CONTACTS;
-    if (rider.rows[0]) { try { c = riderLib.sanitize(JSON.parse(rider.rows[0].data)).contacts || c; } catch { /* default */ } }
+    if (rider.rows[0] && !isEventRider(rider.rows[0].data)) { try { c = riderLib.sanitize(JSON.parse(rider.rows[0].data)).contacts || c; } catch { /* default */ } }
     if (c[0]) tech = { name: "", phone: c[0].contact };
   }
   res.json({ travel: { tickets: t.tickets, booked: t.booked, all: t.all, stayBooked: t.stayBooked, stay: t.stay, line: travelLine(t),
@@ -10674,6 +10677,8 @@ app.put("/api/my/sticky-note", requireAuth, async (req, res) => {
 
 // ---------- Tech rider (5 / 6 / 7 pcs) from the editable template in Settings → 🎛 Tech rider ----------
 const riderDoc = require("./rider-doc");
+const riderEvent = require("./rider-event");
+const isEventRider = (data) => { try { return JSON.parse(data).v === 2; } catch (e) { return false; } };
 async function riderTemplate() {
   let row = (await pool.query("SELECT template, updated_at FROM message_templates WHERE key = 'tech_rider_template'")).rows[0];
   // A saved template still asking for one stage size and 3 wedges for every band size: switch those lines to the per-size wording.
@@ -10712,52 +10717,74 @@ app.post("/api/tech-rider-template/preview/:pcs", requireAuth, requireAdmin, asy
 // The rider itself: public (shared with organisers and sound vendors), nothing private in it.
 app.get("/tech-rider/:pcs", async (req, res) => {
   const n = Number(req.params.pcs);
-  if (!riderDoc.SIZES.includes(n)) return res.redirect("/tech-rider/7");
+  if (!riderEvent.STANDARD[n]) return res.redirect("/tech-rider/7");
   const { template } = await riderTemplate();
   res.set("Cache-Control", "no-cache").type("html").send(riderDoc.renderRiderPage(template, n));
 });
 
-// ---------- Tech rider builder ----------
+// ---------- Tech rider for one event (rider-event.js) — riders made in the old builder (rider.js) still open from their links ----------
 const riderLib = require("./rider");
 const canBuildRider = (user) => userHasSection(user, "leads") && !isScopedManager(user);
-app.get("/api/rider-catalog", requireAuth, async (req, res) => {
+const riderEventLine = (lead) => ({ date: lead && lead.date ? new Date(lead.date + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "", place: lead ? [lead.venue, lead.city].filter(Boolean).join(", ").slice(0, 160) : "" });
+app.post("/api/tech-rider/preview", requireAuth, async (req, res) => {
   if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
-  const tm = await savedTechManager(), line = tm ? [tm.name, tm.phone].filter(Boolean).join(", ") : "";
-  res.json({
-    catalog: riderLib.CATALOG.map((c) => ({ id: c.id, label: c.label, row: c.row, lines: c.lines })), presets: riderLib.PRESETS,
-    lighting: riderLib.DEFAULT_LIGHTING, stageNotes: riderLib.DEFAULT_STAGE_NOTES, contacts: line ? [{ role: riderLib.DEFAULT_CONTACTS[0].role, contact: line }] : riderLib.DEFAULT_CONTACTS,
-  });
+  const data = riderEvent.clean(req.body && req.body.data), problem = riderEvent.problem(data), pcs = data.players.length + data.custom.length;
+  const lead = req.body && req.body.leadId ? (await pool.query("SELECT date, city, venue FROM leads WHERE id = $1", [req.body.leadId])).rows[0] : null;
+  res.json({ pcs, problem, html: problem ? "" : riderDoc.renderEventRider((await riderTemplate()).template, data, riderEventLine(lead), { toolbar: false }) });
 });
-// Live recompute for the builder: the auto-written requirements table, summary, and a full page preview.
-app.post("/api/tech-rider/auto", requireAuth, async (req, res) => {
+// Ready riders with their own title (e.g. "Musical Pheras"), made once: sent on their own, or picked as the start of an event's rider.
+async function riderSets() {
+  const row = (await pool.query("SELECT template FROM message_templates WHERE key = 'rider_sets'")).rows[0];
+  try { const l = JSON.parse(row.template); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+}
+const saveRiderSets = (list) => pool.query("INSERT INTO message_templates (key, template, updated_at) VALUES ('rider_sets', $1, $2) ON CONFLICT (key) DO UPDATE SET template = $1, updated_at = $2", [JSON.stringify(list), new Date().toISOString()]);
+app.get("/api/rider-sets", requireAuth, async (req, res) => {
   if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
-  const data = riderLib.sanitize(req.body && req.body.data);
-  const lead = req.body && req.body.leadId ? (await pool.query("SELECT name, date, city, venue, event_type, occasion FROM leads WHERE id = $1", [req.body.leadId])).rows[0] : null;
-  res.json({
-    general: riderLib.autoGeneral(data), summary: riderLib.summarize(data),
-    html: data.instruments.length ? riderLib.renderRiderPage({ lead: lead || {}, data }) : "",
-  });
+  res.json({ sets: await riderSets(), players: riderEvent.PLAYERS.map((p) => ({ id: p.id, label: p.label })), standard: riderEvent.standardData(5).players });
+});
+app.post("/api/rider-sets", requireAuth, async (req, res) => {
+  if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
+  const data = { ...riderEvent.clean(req.body && req.body.data), loadIn: "", soundcheck: "", showTime: "" }, problem = riderEvent.problem(data);
+  if (!data.title) return res.status(400).json({ error: "Give the rider a title, e.g. Musical Pheras." });
+  if (problem) return res.status(400).json({ error: problem });
+  const list = await riderSets(), id = req.body.id || null, twin = list.find((x) => x.id !== id && x.data.title.toLowerCase() === data.title.toLowerCase());
+  if (twin) return res.status(400).json({ error: `You already have a ready rider called "${twin.data.title}". Use another title, or edit that one in Settings → 🎛 Tech rider.` });
+  let set = list.find((x) => x.id === id);
+  if (id && !set) return res.status(404).json({ error: "That rider was deleted" });
+  if (set) set.data = data;
+  else { if (list.length >= 30) return res.status(400).json({ error: "That's 30 ready riders. Please delete one first." }); set = { id: uuid(), token: crypto.randomBytes(18).toString("base64url"), data }; list.push(set); }
+  await saveRiderSets(list);
+  logActivity(req, `Ready tech rider "${data.title}" ${id ? "updated" : "created"}`);
+  res.json(set);
+});
+app.delete("/api/rider-sets/:id", requireAuth, async (req, res) => {
+  if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
+  const list = await riderSets(), set = list.find((x) => x.id === req.params.id);
+  if (set) { await saveRiderSets(list.filter((x) => x !== set)); logActivity(req, `Ready tech rider "${set.data.title}" deleted`); }
+  res.json({ ok: true });
 });
 app.get("/api/leads/:id/tech-rider", requireAuth, async (req, res) => {
   if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
-  const lead = (await pool.query("SELECT pcs, soundcheck_time, event_time, sound_manager_name, sound_manager_phone FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  const lead = (await pool.query("SELECT pcs FROM leads WHERE id = $1", [req.params.id])).rows[0];
   if (!lead) return res.status(404).json({ error: "Lead not found" });
+  const sets = await riderSets();
   const row = (await pool.query("SELECT token, data, updated_at FROM tech_riders WHERE lead_id = $1", [req.params.id])).rows[0];
-  res.json({ token: row?.token || null, data: row ? riderLib.sanitize(JSON.parse(row.data)) : null, updatedAt: row?.updated_at || null,
-    defaults: { pcs: lead.pcs || null, soundcheck: lead.soundcheck_time || "", showTime: lead.event_time || "" } });
+  const old = !!row && !isEventRider(row.data);
+  res.json({ sets, token: row?.token || null, old, updatedAt: row?.updated_at || null, data: !row ? null : old ? riderEvent.fromOld(riderLib.sanitize(JSON.parse(row.data))) : riderEvent.clean(JSON.parse(row.data)),
+    players: riderEvent.PLAYERS.map((p) => ({ id: p.id, label: p.label })), standard: riderEvent.standardData(lead.pcs).players });
 });
 app.put("/api/leads/:id/tech-rider", requireAuth, async (req, res) => {
   if (!canBuildRider(req.user)) return res.status(403).json({ error: "You don't have access to leads" });
   const lead = (await pool.query("SELECT id, name FROM leads WHERE id = $1", [req.params.id])).rows[0];
   if (!lead) return res.status(404).json({ error: "Lead not found" });
-  const data = riderLib.sanitize(req.body && req.body.data);
-  if (data.instruments.length === 0) return res.status(400).json({ error: "Pick at least one instrument" });
+  const data = riderEvent.clean(req.body && req.body.data), problem = riderEvent.problem(data);
+  if (problem) return res.status(400).json({ error: problem });
   const now = new Date().toISOString();
   const existing = (await pool.query("SELECT token FROM tech_riders WHERE lead_id = $1", [lead.id])).rows[0];
   const token = existing?.token || crypto.randomBytes(18).toString("base64url");
   await pool.query(`INSERT INTO tech_riders (id, lead_id, token, data, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$5)
     ON CONFLICT (lead_id) DO UPDATE SET data = $4, updated_at = $5`, [uuid(), lead.id, token, JSON.stringify(data), now]);
-  logActivity(req, `Tech rider ${existing ? "updated" : "created"} for ${lead.name} (${data.instruments.length} pcs)`, lead.id);
+  logActivity(req, `Tech rider ${existing ? "updated" : "created"} for ${lead.name} (${data.players.length + data.custom.length} pcs)`, lead.id);
   res.json({ token });
 });
 app.delete("/api/leads/:id/tech-rider", requireAuth, async (req, res) => {
@@ -10769,8 +10796,11 @@ app.get("/rider/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   const row = (await pool.query("SELECT lead_id, data FROM tech_riders WHERE token = $1", [req.params.token])).rows[0];
+  const set = row ? null : (await riderSets()).find((x) => x.token === req.params.token);
+  if (set) return res.send(riderDoc.renderEventRider((await riderTemplate()).template, set.data));
   if (!row) return res.status(404).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:Georgia,serif;padding:24px;background:#FBF6EC;color:#3A2A1A"><h2>This rider link is no longer available</h2><p>Please ask Together, Out Loud for a fresh link.</p></body>`);
   const lead = (await pool.query("SELECT name, date, city, venue, event_type, occasion FROM leads WHERE id = $1", [row.lead_id])).rows[0];
+  if (isEventRider(row.data)) return res.send(riderDoc.renderEventRider((await riderTemplate()).template, JSON.parse(row.data), riderEventLine(lead)));
   res.send(riderLib.renderRiderPage({ lead: lead || {}, data: riderLib.sanitize(JSON.parse(row.data)) }));
 });
 

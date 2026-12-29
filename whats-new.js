@@ -71,4 +71,6 @@ module.exports = [
     body: "“Send tech rider separately (PDF)” in the confirmation window sends the rider as a file, so sound vendors don't need to open a link. It's also next to each on-site contact. On the client's page, the riders have their own tab, and the page and message now show the client that the link is genuine." },
   { n: 33, date: "2026-12-27", for: ["admin", "manager"], title: "🙏 Turn down an enquiry politely",
     body: "Every open lead has a “Turn down” button. Pick a reason (date not available, travelling for another event…), check the message and send it on WhatsApp or email. The enquiry moves to Not Interested with your reason. Admins can change the reasons and wording in Settings → Messages." },
+  { n: 34, date: "2026-12-29", for: ["admin", "manager"], title: "🎛 A much simpler tech rider",
+    body: "Open an event's Tech rider, tick who's playing and send it as a PDF. Mics, power, stage plan and the rest are filled in for that line-up, from 2 pcs upwards. You can also change the stage size, leave out the LED wall or the hotel and travel part, and add notes for that event. For a show like Musical Pheras, write its title, tick the musicians and keep it as a ready rider to use again (admin: Settings → 🎛 Tech rider)." },
 ];

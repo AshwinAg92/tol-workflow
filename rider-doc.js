@@ -4,6 +4,7 @@
 // Served at /tech-rider/:pcs (Save as PDF from the browser). Stored in message_templates key 'tech_rider_template'.
 const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+const EV = require("./rider-event");
 const SIZES = [5, 6, 7];
 const R = (c, s) => (s ? { c, s } : { c });
 
@@ -233,9 +234,11 @@ const RIDER_TEXT_UPDATES = [["24 ft (W) × 16 ft (D), at least 3 ft high. Minimu
 
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
-function stageSvg(b) {
+// P = EV.plan(…): who is playing and where they stand.
+function stageSvg(P) {
+  const at = (id) => P.by(id), fanId = (k) => (P.fans.find((x) => x.k === k) || {}).id, boardId = (k) => (P.boards.find((x) => x.k === k) || {}).id;
   const W = 1500, H = 930, cx = 750, cxL = cx + 18;
-  const r = rng(7 + b.n);
+  const r = rng(7 + P.n);
   let stars = "";
   for (let i = 0; i < 170; i++) {
     const x = 70 + r() * 1360, y = 190 + r() * 250, s = r();
@@ -293,8 +296,9 @@ function stageSvg(b) {
   let g = "";
   const label = (x, y, t1, t2, dark) => `<text x="${x}" y="${y}" text-anchor="middle" class="lbl${dark ? " d" : ""}">${t1}</text>${t2 ? `<text x="${x}" y="${y + 15}" text-anchor="middle" class="lbl2${dark ? " d" : ""}">${t2}</text>` : ""}`;
   const octoPad = (x, y) => `<rect x="${x - 32}" y="${y}" width="64" height="22" rx="3" fill="#2b2b2b" stroke="#888"/><rect x="${x - 27}" y="${y + 4}" width="54" height="14" fill="#444"/><line x1="${x}" y1="${y + 22}" x2="${x}" y2="${y + 95}" stroke="#333" stroke-width="3"/><path d="M${x - 20} ${y + 95} L${x} ${y + 80} L${x + 20} ${y + 95}" stroke="#333" stroke-width="3" fill="none"/>`;
+  if (at("drums")) {
   // drum riser, back right corner
-  g += box(riserX, riserPx, 408, 24, 46, "DRUM RISER", `${b.riserW} FT (W) × 7 FT (D) × 1 FT (H)`);
+  g += box(riserX, riserPx, 408, 24, 46, "DRUM RISER", `8 FT (W) × 7 FT (D) × 1 FT (H)`);
   g += `<g>
     <rect x="${kx - 120}" y="282" width="62" height="148" fill="#cfe3f5" opacity="0.28" stroke="#9fc1dd"/><rect x="${kx - 58}" y="276" width="116" height="154" fill="#cfe3f5" opacity="0.22" stroke="#9fc1dd"/><rect x="${kx + 58}" y="282" width="62" height="148" fill="#cfe3f5" opacity="0.28" stroke="#9fc1dd"/>
     ${seated(kx, 400).replace(/ellipse[^/]*\/>/, "")}
@@ -305,64 +309,90 @@ function stageSvg(b) {
     <rect x="${kx + 44}" y="372" width="36" height="44" rx="6" fill="#1f1f1f" stroke="#777"/><ellipse cx="${kx - 58}" cy="380" rx="18" ry="9" fill="#2a2a2a" stroke="#888"/>
     ${label(kx, 246, "ACOUSTIC DRUMS", "(WITH ACRYLIC SHIELD)")}
   </g>`;
-  g += iem(kx + 26, 300, 5);
-  g += power(riserX + 20, 452, "P4");
-  // flute (7 pcs): standing behind the keyboard
-  if (b.flute) {
-    const fx = 995, fy = 560;
-    g += standing(fx, fy) + `<line x1="${fx - 8}" y1="${fy - 150}" x2="${fx + 62}" y2="${fy - 142}" stroke="#d9c27a" stroke-width="5" stroke-linecap="round"/>` + micStand(fx + 62, fy, 150, fx + 22)
-      + label(fx, fy - 205, "FLUTE", "STANDING") + iem(fx + 28, fy - 150 - 30, 7);
+  g += iem(kx + 26, 300, at("drums").no);
+  g += power(riserX + 20, 452, boardId("drums"));
+  if (P.wedge) g += wedge(riserX + 60, 446, "", "") + `<text x="${riserX + 60}" y="400" text-anchor="middle" class="tiny b">W${P.wedgeCount}</text>`;
   }
-  g += fan(riserX + riserPx - 24, 432, "F4");
-  // tabla chowki (left) and, in 7 pcs, the octopad standing behind the tabla
-  const tabX = 90, tabW = 330, tX = tabX + tabW / 2;
-  if (b.flute) {
-    const ox = 385, oy = 560;
-    g += standing(ox, oy) + octoPad(ox, oy - 92) + label(ox, oy - 205, "OCTOPAD", "STANDING") + iem(ox + 28, oy - 180, 6) + power(ox + 58, oy - 4, "P5");
-  }
-  g += fan(tabX + 40, sideY - 6, "F1");
-  g += box(tabX, tabW, sideY, 22, 50, "TABLA CHOWKI", "6 FT × 3 FT × 1 FT (H)");
-  g += seated(tX, sideY + 12) + `<g><path d="M${tX - 54} ${sideY - 4} Q${tX - 54} ${sideY - 40} ${tX - 30} ${sideY - 40} Q${tX - 8} ${sideY - 40} ${tX - 8} ${sideY - 4} Z" fill="#6e4423" stroke="#c9a34a" stroke-width="2"/><ellipse cx="${tX - 31}" cy="${sideY - 40}" rx="22" ry="6" fill="#e8d9b8"/><circle cx="${tX - 31}" cy="${sideY - 40}" r="5" fill="#222"/>
+  // standing players at the back (behind the chowki, behind the keyboard, …), then the ones level with the keyboard
+  const stringed = (x, y, color) => `<ellipse cx="${x - 6}" cy="${y - 92}" rx="24" ry="17" fill="${color}" stroke="#222" stroke-width="2"/><path d="M${x + 12} ${y - 98} L${x + 64} ${y - 124}" stroke="#3a2a1c" stroke-width="6" stroke-linecap="round"/>`;
+  const player = (p) => {
+    const { x, y } = p, front = p.slot === "keys", name = esc(p.name.toUpperCase());
+    let o = "";
+    if (p.id === "cajon") return `<rect x="${x - 26}" y="${y - 48}" width="52" height="48" rx="3" fill="#8a5a2b" stroke="#4a2f16" stroke-width="2"/><circle cx="${x}" cy="${y - 24}" r="8" fill="#2a1a0c"/>` + seated(x, y - 38) + label(x, front ? y + 22 : y - 175, name, "SEATED", front) + iem(x + 32, y - 140, p.no);
+    o += standing(x, y);
+    if (p.id === "octopad") o += octoPad(x, y - 92);
+    else if (p.id === "flute") o += `<line x1="${x - 8}" y1="${y - 150}" x2="${x + 62}" y2="${y - 142}" stroke="#d9c27a" stroke-width="5" stroke-linecap="round"/>` + micStand(x + 62, y, 150, x + 22);
+    else if (p.id === "bass") o += stringed(x, y, "#7b1f2a");
+    else if (p.id === "eguitar") o += stringed(x, y, "#c1602b");
+    else if (p.id === "violin") o += `<ellipse cx="${x + 24}" cy="${y - 142}" rx="16" ry="8" fill="#8a4a1c" stroke="#3a1c08"/><path d="M${x + 38} ${y - 144} L${x + 60} ${y - 150}" stroke="#2a1a0c" stroke-width="4"/><path d="M${x - 2} ${y - 112} L${x + 48} ${y - 166}" stroke="#d9c27a" stroke-width="2.5"/>`;
+    else o += micStand(x + 50, y, 140, x + 16);
+    o += label(x, front ? y + 22 : y - 205, name, "STANDING", front) + iem(x + 28, y - 180, p.no);
+    const own = P.boards.find((b) => b.p === p);
+    return o + (own ? power(x + 58, y - 4, own.id) : "");
+  };
+  P.standing.filter((p) => p.slot && p.slot !== "keys" && p.x > 700).forEach((p) => { g += player(p); });
+  if (at("drums")) g += fan(riserX + riserPx - 24, 432, fanId("drums"));
+  P.standing.filter((p) => p.slot && p.slot !== "keys" && p.x <= 700).forEach((p) => { g += player(p); });
+  // chowki on the left: tabla, dholak, harmonium
+  const tabX = 90, tabW = P.seated.length > 2 ? 430 : 330;
+  if (P.seated.length) {
+    g += fan(tabX + 40, sideY - 6, fanId("chowki"));
+    g += box(tabX, tabW, sideY, 22, 50, P.chowkiName.toUpperCase(), `${P.chowkiFt.replace(" ft", "").replace(/^(\d+)/, "$1 FT").replace(/(\d+)$/, "$1 FT")} × 1 FT (H)`);
+    P.seated.forEach((p) => {
+      const tX = p.x, solo = P.seated.length === 1;
+      g += seated(tX, sideY + 12);
+      if (p.id === "tabla") {
+        g += `<g><path d="M${tX - 54} ${sideY - 4} Q${tX - 54} ${sideY - 40} ${tX - 30} ${sideY - 40} Q${tX - 8} ${sideY - 40} ${tX - 8} ${sideY - 4} Z" fill="#6e4423" stroke="#c9a34a" stroke-width="2"/><ellipse cx="${tX - 31}" cy="${sideY - 40}" rx="22" ry="6" fill="#e8d9b8"/><circle cx="${tX - 31}" cy="${sideY - 40}" r="5" fill="#222"/>
     <path d="M${tX + 10} ${sideY - 4} L${tX + 14} ${sideY - 36} L${tX + 42} ${sideY - 36} L${tX + 46} ${sideY - 4} Z" fill="#8a5a2b" stroke="#c9a34a" stroke-width="2"/><ellipse cx="${tX + 28}" cy="${sideY - 36}" rx="15" ry="5" fill="#e8d9b8"/><circle cx="${tX + 28}" cy="${sideY - 36}" r="4" fill="#222"/></g>`;
-  g += micStand(tX - 92, sideY + 4, 128, tX - 40) + micStand(tX + 92, sideY + 4, 128, tX + 34); // tall booms
-  g += label(tX - (b.flute ? 40 : 0), sideY - 180, "TABLA", "2 × SAMSON C02 · TALL BOOMS") + iem(tX + 34, sideY - 110, 1);
-  g += power(tabX + tabW - 30, sideY + 4, "P1");
-  // keyboard (right, standing, no chowki); in 6 pcs the octopad stands beside it
-  const kbX = b.octo && !b.flute ? 1280 : 1250;
-  if (b.octo && !b.flute) {
-    const ox = 1095;
-    g += standing(ox, standY) + octoPad(ox, standY - 92) + label(ox, standY + 22, "OCTOPAD", "STANDING", true) + iem(ox + 28, standY - 180, 6);
+        if (solo) g += micStand(tX - 92, sideY + 4, 128, tX - 40) + micStand(tX + 92, sideY + 4, 128, tX + 34); // tall booms
+      } else if (p.id === "dholak") g += `<g><rect x="${tX - 44}" y="${sideY - 34}" width="88" height="34" rx="12" fill="#8a5a2b" stroke="#c9a34a" stroke-width="2"/><ellipse cx="${tX - 44}" cy="${sideY - 17}" rx="7" ry="17" fill="#e8d9b8"/><ellipse cx="${tX + 44}" cy="${sideY - 17}" rx="7" ry="17" fill="#e8d9b8"/></g>`;
+      else g += `<g><rect x="${tX - 42}" y="${sideY - 32}" width="84" height="30" rx="3" fill="#6e4423" stroke="#c9a34a" stroke-width="2"/><rect x="${tX - 36}" y="${sideY - 28}" width="72" height="8" fill="#f4f4f4"/>${Array.from({ length: 8 }, (_, i) => `<rect x="${tX - 32 + i * 9}" y="${sideY - 28}" width="4" height="5" fill="#111"/>`).join("")}</g>`;
+      g += label(tX - (solo && P.standing.some((x) => x.slot === "left") ? 40 : 0), sideY - (solo ? 180 : 150), esc(p.name.toUpperCase()), solo && p.id === "tabla" ? "2 × SAMSON C02 · TALL BOOMS" : "") + iem(tX + 34, sideY - 110, p.no);
+    });
+    g += power(tabX + tabW - 30, sideY + 4, boardId("chowki"));
   }
+  // right: standing beside the keyboard, then the keyboard itself (no chowki)
+  P.standing.filter((p) => p.slot === "keys").forEach((p) => { g += player(p); });
+  if (at("keyboard")) {
+  const kbX = at("keyboard").x;
   g += standing(kbX, standY) + `<g><rect x="${kbX - 80}" y="${standY - 98}" width="160" height="18" rx="3" fill="#1d1d1d" stroke="#666"/><rect x="${kbX - 72}" y="${standY - 92}" width="144" height="8" fill="#f4f4f4"/>
     ${Array.from({ length: 14 }, (_, i) => `<rect x="${kbX - 68 + i * 10}" y="${standY - 92}" width="5" height="5" fill="#111"/>`).join("")}
     <path d="M${kbX - 62} ${standY - 80} L${kbX + 62} ${standY} M${kbX + 62} ${standY - 80} L${kbX - 62} ${standY}" stroke="#333" stroke-width="4"/></g>`;
   g += micStand(kbX + 100, standY, 150, kbX + 24);
-  g += label(kbX, standY + 22, "KEYBOARD", "STANDING · SUPPORTING VOCAL", true) + iem(kbX + 30, standY - 180, 4);
-  g += power(kbX - 100, standY, "P3") + fan(1405, standY, "F3");
+  g += label(kbX, standY + 22, "KEYBOARD", "STANDING · SUPPORTING VOCAL", true) + iem(kbX + 30, standY - 180, at("keyboard").no);
+  g += power(kbX - 100, standY, boardId("keyboard")) + fan(1405, standY, fanId("keyboard"));
+  }
   // lead chowki centre front
-  const lw = 420, lx0 = cx - lw / 2;
-  g += box(lx0, lw, leadY, 24, 54, "LEAD CHOWKI (SHARED)", "8 FT × 4 FT × 1 FT (H)", "MALE VOCAL & GUITAR · FEMALE VOCAL & LAPTOP");
-  const mX = cx - 110, fX = cx + 110;
-  g += fan(cx + 62, leadY - 4, "F2");
-  g += seated(mX, leadY + 14) + `<g><ellipse cx="${mX - 4}" cy="${leadY - 34}" rx="30" ry="22" fill="#c98a3c" stroke="#7a4a1c" stroke-width="2"/><ellipse cx="${mX + 18}" cy="${leadY - 46}" rx="20" ry="15" fill="#c98a3c" stroke="#7a4a1c" stroke-width="2"/>
+  const male = at("male"), female = at("female"), two = male && female, gtr = P.d.guitar;
+  const lw = two ? 420 : 300, lx0 = cx - lw / 2;
+  if (male || female) {
+    g += box(lx0, lw, leadY, 24, 54, two ? "LEAD CHOWKI (SHARED)" : "LEAD CHOWKI", `${two ? 8 : 5} FT × 4 FT × 1 FT (H)`, [male && `MALE VOCAL${gtr ? " & GUITAR" : ""}`, female && "FEMALE VOCAL & LAPTOP"].filter(Boolean).join(" · "));
+    g += fan(cx + (two ? 62 : 120), leadY - 4, fanId("lead"));
+  }
+  if (male) {
+  const mX = male.x;
+  g += seated(mX, leadY + 14);
+  if (gtr) g += `<g><ellipse cx="${mX - 4}" cy="${leadY - 34}" rx="30" ry="22" fill="#c98a3c" stroke="#7a4a1c" stroke-width="2"/><ellipse cx="${mX + 18}" cy="${leadY - 46}" rx="20" ry="15" fill="#c98a3c" stroke="#7a4a1c" stroke-width="2"/>
     <circle cx="${mX + 6}" cy="${leadY - 38}" r="7" fill="#3a2410"/><path d="M${mX + 30} ${leadY - 54} L${mX + 78} ${leadY - 80}" stroke="#5a3a1c" stroke-width="7" stroke-linecap="round"/></g>`;
   g += micStand(mX - 70, leadY + 6, 110, mX - 4);
+  }
+  if (female) {
+  const fX = female.x, lapX = two ? cxL : fX - 80;
   g += seated(fX, leadY + 14, "#1b1b20") + `<path d="M${fX - 16} ${leadY - 128} Q${fX - 26} ${leadY - 90} ${fX - 20} ${leadY - 74} L${fX - 12} ${leadY - 112} Z" fill="#1a1210"/>`;
   g += micStand(fX + 70, leadY + 6, 110, fX + 4);
-  g += `<g><line x1="${cxL}" y1="${leadY + 4}" x2="${cxL}" y2="${leadY - 44}" stroke="#222" stroke-width="3"/><rect x="${cxL - 22}" y="${leadY - 66}" width="44" height="26" rx="3" fill="#aeb4bb" stroke="#555"/><rect x="${cxL - 26}" y="${leadY - 42}" width="52" height="5" fill="#777"/>
-    <text x="${cxL}" y="${leadY - 74}" text-anchor="middle" class="tiny b">LAPTOP</text></g>`;
-  g += `<text x="${mX}" y="${leadY - 186}" text-anchor="middle" class="lbl d">MALE VOCAL</text><text x="${mX}" y="${leadY - 171}" text-anchor="middle" class="lbl2 d">+ ACOUSTIC GUITAR</text>` + iem(mX + 34, leadY - 112, 2);
-  g += `<text x="${fX}" y="${leadY - 186}" text-anchor="middle" class="lbl d">FEMALE VOCAL</text><text x="${fX}" y="${leadY - 171}" text-anchor="middle" class="lbl2 d">LYRICS ON LAPTOP</text>` + iem(fX + 34, leadY - 112, 3);
-  g += power(lx0 + 34, leadY + 4, "P2");
+  g += `<g><line x1="${lapX}" y1="${leadY + 4}" x2="${lapX}" y2="${leadY - 44}" stroke="#222" stroke-width="3"/><rect x="${lapX - 22}" y="${leadY - 66}" width="44" height="26" rx="3" fill="#aeb4bb" stroke="#555"/><rect x="${lapX - 26}" y="${leadY - 42}" width="52" height="5" fill="#777"/>
+    <text x="${lapX}" y="${leadY - 74}" text-anchor="middle" class="tiny b">LAPTOP</text></g>`;
+  }
+  if (male) g += `<text x="${male.x}" y="${leadY - 186}" text-anchor="middle" class="lbl d">MALE VOCAL</text>${gtr ? `<text x="${male.x}" y="${leadY - 171}" text-anchor="middle" class="lbl2 d">+ ACOUSTIC GUITAR</text>` : ""}` + iem(male.x + 34, leadY - 112, male.no);
+  if (female) g += `<text x="${female.x}" y="${leadY - 186}" text-anchor="middle" class="lbl d">FEMALE VOCAL</text><text x="${female.x}" y="${leadY - 171}" text-anchor="middle" class="lbl2 d">LYRICS ON LAPTOP</text>` + iem(female.x + 34, leadY - 112, female.no);
+  if (male || female) g += power(lx0 + 34, leadY + 4, boardId("lead"));
   // front edge: wedges, ambience mics, antennas
   const frontY = 870;
-  const wx = [[tX, "TABLA"], [mX, "MALE VOCAL"], [fX, "FEMALE VOCAL"], [kbX, "KEYBOARD"]];
-  if (b.octo) wx.push([b.flute ? 385 : 1095, "OCTOPAD"]);
-  if (b.flute) wx.push([995, "FLUTE"]);
-  wx.sort((p, q) => p[0] - q[0]).forEach(([x, who], i) => { g += wedge(x, frontY - 32, `W${i + 1}`, who); });
-  g += `<g>${[[165, "A1"], [1340, "A2"]].map(([x, id]) => `<line x1="${x}" y1="${frontY - 10}" x2="${x}" y2="${frontY - 76}" stroke="#222" stroke-width="3"/><rect x="${x - 4}" y="${frontY - 96}" width="8" height="22" rx="3" fill="#888"/><text x="${x}" y="${frontY + 8}" text-anchor="middle" class="tag">${id}</text>`).join("")}
-    ${[[90, "ANT"], [1410, "ANT"]].map(([x]) => `<line x1="${x}" y1="${frontY - 6}" x2="${x}" y2="${frontY - 110}" stroke="#222" stroke-width="3"/><path d="M${x - 12} ${frontY - 120} L${x} ${frontY - 108} L${x + 12} ${frontY - 120}" stroke="#222" stroke-width="3" fill="none"/>`).join("")}
-    <text x="90" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text><text x="1410" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text></g>`;
+  P.wedges.forEach((w) => { g += wedge(w.x, frontY - 32, w.id, w.p.name.toUpperCase()); });
+  const a1 = P.seated.length > 1 ? 141 : 165;
+  g += `<g>${[[a1, "A1"], [1340, "A2"]].map(([x, id]) => `<line x1="${x}" y1="${frontY - 10}" x2="${x}" y2="${frontY - 76}" stroke="#222" stroke-width="3"/><rect x="${x - 4}" y="${frontY - 96}" width="8" height="22" rx="3" fill="#888"/><text x="${x}" y="${frontY + 8}" text-anchor="middle" class="tag">${id}</text>`).join("")}
+    ${P.wedge ? "" : `${[[90, "ANT"], [1410, "ANT"]].map(([x]) => `<line x1="${x}" y1="${frontY - 6}" x2="${x}" y2="${frontY - 110}" stroke="#222" stroke-width="3"/><path d="M${x - 12} ${frontY - 120} L${x} ${frontY - 108} L${x + 12} ${frontY - 120}" stroke="#222" stroke-width="3" fill="none"/>`).join("")}
+    <text x="90" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text><text x="1410" y="${frontY + 10}" text-anchor="middle" class="tiny b">IEM ANTENNA</text>`}</g>`;
   g += `<text x="${cx}" y="${frontY + 44}" text-anchor="middle" class="aud">▼  AUDIENCE  ▼</text>`;
 
   return `<svg viewBox="0 125 ${W} ${H - 105}" xmlns="http://www.w3.org/2000/svg" class="stage">
@@ -381,8 +411,8 @@ function stageSvg(b) {
     .led{font:800 13px Arial,Helvetica,sans-serif;fill:#ffffff;letter-spacing:2px;opacity:.85}
   </style>
   <rect x="0" y="0" width="${W}" height="${H + 20}" fill="url(#floor)"/>
-  <rect x="45" y="172" width="1410" height="300" fill="url(#sky)"/>${stars}
-  <text x="${cx - 260}" y="208" text-anchor="middle" class="led">LED WALL — FULL STAGE WIDTH · MANDATORY</text>
+  <rect x="45" y="172" width="1410" height="300" fill="${P.led ? "url(#sky)" : "#2b2622"}"/>${P.led ? stars : ""}
+  <text x="${cx - 260}" y="208" text-anchor="middle" class="led">${P.led ? "LED WALL — FULL STAGE WIDTH · MANDATORY" : "BACKDROP"}</text>
   ${lights}
   <rect x="30" y="140" width="1440" height="34" fill="none" stroke="#2a2a2a" stroke-width="4"/>${lattice}${towers}
   <polygon points="45,472 1455,472 1480,${H - 12} 20,${H - 12}" fill="#efeff1" stroke="#d6d6da"/>
@@ -443,22 +473,20 @@ function sectionHtml(s, no, n, vars, cls) {
   return `<section${cls ? ` class="${cls}"` : ""}><h3><span>${esc(no)}</span> ${esc(fill(s.title, vars))}${s.tag ? ` <em class="tag">${esc(fill(s.tag, vars))}</em>` : ""}</h3>${body}</section>`;
 }
 
-function layoutHtml(tpl, n, vars) {
+function layoutHtml(tpl, n, vars, P) {
   const L = tpl.layout || {};
-  const b = { n, octo: n >= 6, flute: n >= 7, riserW: 8 };
-  const boards = n >= 7 ? 5 : 4;
   const li = (rows) => (rows || []).filter((r) => fitsSize(r, n)).map((r) => `<li>${fmt(fill(r.c[0], vars))}</li>`).join("");
-  const mixes = vars._performers.map((w, i) => `<li><b>IEM ${i + 1}</b> · ${esc(w)}</li>`).join("");
+  const mixes = vars._performers.map((w, i) => `<li><b>${P.wedge ? "Mix" : "IEM"} ${i + 1}</b> · ${esc(w)}</li>`).join("");
   const boxes = (L.boxes || []).map((bx) => `<div class="bx ${BOX_COLORS[bx.color] || ""}"><b>${esc(fill(bx.title, vars))}</b><ul>${li(bx.rows)}</ul></div>`).join("");
   return `<div class="layout">
-  <div class="lhead"><div><div class="brand">TOGETHER, OUT LOUD</div><div class="set">${n} PCS SET – STAGE LAYOUT</div>
+  <div class="lhead"><div><div class="brand">TOGETHER, OUT LOUD</div><div class="set">${P.n} PCS SET – STAGE LAYOUT</div>
     ${L.size ? `<div class="size">${esc(fill(L.size, vars))}</div>` : ""}</div>
     ${(L.keynotes || []).some((r) => fitsSize(r, n)) ? `<div class="keynotes"><b>KEY STAGE NOTES</b><ul>${li(L.keynotes)}</ul></div>` : ""}</div>
-  ${stageSvg(b)}
+  ${stageSvg(P)}
   <p class="view">Front view, as seen from the audience. Not to scale.</p>
   <div class="boxes" style="grid-template-columns:repeat(${2 + (L.boxes || []).length},1fr)">
-    <div class="bx"><b>LEGEND</b><ul class="leg"><li><i class="w"></i>W1–W${vars.wedges} stage wedge</li><li><i class="i">1</i>IEM mix number</li><li><i class="f"></i>F1–F4 quiet fan</li><li><i class="p"></i>P1–P${boards} power board</li><li><i class="a"></i>A1–A2 ambience mic</li></ul></div>
-    <div class="bx v"><b>IEM MIXES (${vars._performers.length})</b><ul>${mixes}</ul><div class="small">Wedges W1–W${vars.wedges}: kick + ambience only</div></div>
+    <div class="bx"><b>LEGEND</b><ul class="leg"><li><i class="w"></i>W1–W${vars.wedges} stage wedge</li><li><i class="i">1</i>${P.wedge ? "Monitor mix number" : "IEM mix number"}</li>${P.fans.length ? `<li><i class="f"></i>${P.fans.length > 1 ? `F1–F${P.fans.length}` : "F1"} quiet fan</li>` : ""}${P.boards.length ? `<li><i class="p"></i>${P.boards.length > 1 ? `P1–P${P.boards.length}` : "P1"} power board</li>` : ""}<li><i class="a"></i>A1–A2 ambience mic</li></ul></div>
+    <div class="bx v"><b>${P.wedge ? "MONITOR" : "IEM"} MIXES (${vars._performers.length})</b><ul>${mixes}</ul><div class="small">${P.wedge ? "One floor wedge each, own mix" : `Wedges W1–W${vars.wedges}: ${P.has("drums") ? "kick + " : ""}ambience only`}</div></div>
     ${boxes}
   </div>
   ${L.bar ? `<div class="bar">${esc(fill(L.bar, vars).toUpperCase())}</div>` : ""}
@@ -471,6 +499,7 @@ const CSS = `@page{size:A4;margin:12mm 11mm 14mm}
 .cover h1{font-family:Impact,"Arial Narrow",Arial,sans-serif;font-weight:400;font-size:34px;letter-spacing:1px;margin:0;color:#1d1a18}
 .cover .s{font-size:13px;color:#722F37;font-weight:700;letter-spacing:.5px}.cover .r{text-align:right;font-size:10px;color:#6b5f55}
 .cover .r b{display:block;font-size:12px;color:#1d1a18}
+.cover .ev{font-size:12.5px;font-weight:700;margin-top:3px}.evn{border:2px solid #C1602B;border-radius:3px;padding:7px 10px;margin:0 0 10px}.evn>b{color:#C1602B;letter-spacing:.5px}.evn ul{margin:3px 0 0;padding-left:16px}
 .note{background:#FFF4D6;border:1px solid #E4C66B;padding:6px 9px;font-weight:700;margin:0 0 10px;border-radius:3px}
 h2{font-family:Impact,"Arial Narrow",Arial,sans-serif;font-weight:400;font-size:20px;letter-spacing:.8px;color:#fff;background:#722F37;padding:5px 10px;margin:14px 0 8px;border-radius:2px}
 h2 small{font-family:Arial;font-size:10.5px;letter-spacing:0;opacity:.9;margin-left:8px}
@@ -506,9 +535,20 @@ ul.leg .f{border:2px solid #556;border-radius:50%;width:11px;height:11px;backgro
 @media screen and (max-width:700px){.sheet{padding:10px;margin:0}.cover{flex-direction:column;align-items:flex-start;gap:6px}.cover .r{text-align:left}.cover h1{font-size:28px}table{display:block;overflow-x:auto}.boxes{grid-template-columns:1fr 1fr!important}.lhead{flex-direction:column}}
 @media print{.toolbar{display:none}.sheet{padding:0}}`;
 
+// The standard rider for a band size (2–8). 5, 6 and 7 use the template as it is.
 function renderRiderPage(tpl, n, opts = {}) {
-  n = SIZES.includes(Number(n)) ? Number(n) : 7;
-  const vars = varsFor(tpl, n);
+  n = EV.STANDARD[Number(n)] ? Number(n) : 7;
+  const P = EV.plan(EV.standardData(n));
+  if (SIZES.includes(n)) return renderDoc(tpl, n, varsFor(tpl, n), P, opts);
+  const f = EV.fit(tpl, P);
+  return renderDoc(f.tpl, n, f.vars, P, opts);
+}
+// The rider for one event. ev = { date, place }: never the client's name, since vendors get it.
+function renderEventRider(tpl, data, ev = {}, opts = {}) {
+  const P = EV.plan(EV.clean(data)), f = EV.fit(tpl, P);
+  return renderDoc(f.tpl, P.n, f.vars, P, { ...opts, ev });
+}
+function renderDoc(tpl, n, vars, P, opts) {
   const H = tpl.header || {};
   const PH = tpl.partHeads || {};
   const parts = { top: [], A: [], B: [] };
@@ -516,16 +556,18 @@ function renderRiderPage(tpl, n, opts = {}) {
   const num = (list) => list.map((s, i) => sectionHtml(s, String(i + 1), n, vars)).join("");
   const top = parts.top.map((s) => sectionHtml(s, "i", n, vars)).join("");
   const head = (p, pb) => (PH[p] && PH[p].title ? `<h2${pb ? ' class="pb"' : ""}>${esc(fill(PH[p].title, vars))}${PH[p].sub ? ` <small>${esc(fill(PH[p].sub, vars))}</small>` : ""}</h2>` : "");
-  const bar = opts.toolbar === false ? "" : `<div class="toolbar">${SIZES.map((k) => `<a href="/tech-rider/${k}" class="${k === n ? "on" : ""}">${k} pcs</a>`).join("")}<button class="p" onclick="window.print()">⬇ Save as PDF</button></div>`;
+  const ev = opts.ev, evLine = ev ? [ev.date, ev.place].filter(Boolean).join(" · ") : "", notes = ev ? P.d.notes.split("\n").map((x) => x.trim()).filter(Boolean) : [];
+  const bar = opts.toolbar === false ? "" : `<div class="toolbar">${(ev ? [] : SIZES).map((k) => `<a href="/tech-rider/${k}" class="${k === n ? "on" : ""}">${k} pcs</a>`).join("")}<button class="p" onclick="window.print()">⬇ Save as PDF</button></div>`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>TOL Technical Rider – ${n} pcs</title><link rel="icon" href="/logo-icon.png"><style>${CSS}</style></head><body>${bar}<div class="sheet">
-<div class="cover"><div><h1>${esc(fill(H.title || "TECHNICAL RIDER", vars))}</h1><div class="s">TOGETHER, OUT LOUD · ${esc(vars.label.toUpperCase())}</div></div>
-<div class="r">${H.versionLine ? `<b>${esc(fill(H.versionLine, vars))}</b>` : ""}${esc(fill(H.formats || "", vars))}</div></div>
+<title>TOL Technical Rider – ${ev && P.d.title ? `${esc(P.d.title)}, ` : ""}${n} pcs</title><link rel="icon" href="/logo-icon.png"><style>${CSS}</style></head><body>${bar}<div class="sheet">
+<div class="cover"><div><h1>${esc(ev && P.d.title ? P.d.title.toUpperCase() : fill(H.title || "TECHNICAL RIDER", vars))}</h1><div class="s">TOGETHER, OUT LOUD · ${ev && P.d.title ? "TECHNICAL RIDER · " : ""}${esc(vars.label.toUpperCase())}</div>${evLine ? `<div class="ev">${esc(evLine)}</div>` : ""}</div>
+<div class="r">${H.versionLine ? `<b>${esc(fill(H.versionLine, vars))}</b>` : ""}${ev && P.d.title ? "" : esc(fill(H.formats || "", vars))}</div></div>
 ${H.note ? `<div class="note">${fmt(fill(H.note, vars))}</div>` : ""}
+${notes.length || (ev && vars._times) ? `<div class="evn"><b>${evLine ? "FOR THIS EVENT" : "PLEASE NOTE"}</b><ul>${vars._times ? `<li><b>${esc(vars._times)}</b></li>` : ""}${notes.map((x) => `<li>${fmt(x)}</li>`).join("")}</ul></div>` : ""}
 ${top}
 ${parts.A.length ? head("A") + num(parts.A) : ""}
 ${parts.B.length ? head("B", true) + num(parts.B) : ""}
-${layoutHtml(tpl, n, vars)}
+${layoutHtml(tpl, n, vars, P)}
 </div></body></html>`;
 }
 
@@ -581,4 +623,4 @@ const PLACEHOLDERS = {
   stageMinW: "minimum width in ft", stageMinD: "minimum depth in ft", wedges: "number of wedges (one per performer except the drummer)", wedgeList: "who gets a wedge",
 };
 
-module.exports = { RIDER_TEXT_UPDATES, DEFAULT_TEMPLATE, renderRiderPage, cleanTemplate, PLACEHOLDERS, SIZES, varsFor };
+module.exports = { renderEventRider, RIDER_TEXT_UPDATES, DEFAULT_TEMPLATE, renderRiderPage, cleanTemplate, PLACEHOLDERS, SIZES, varsFor };
