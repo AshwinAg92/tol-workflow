@@ -3427,7 +3427,7 @@ app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quota
 // History of every quote ever sent, newest first — so Ashwin can see what's gone to whom.
 app.get("/api/quotes", requireAuth, requireAnySection(["leads", "quotation"]), requireMoneyAccess, async (req, res) => {
   const { rows } = await pool.query(`
-    SELECT quotes.*, leads.name AS lead_name, leads.phone AS lead_phone, leads.email AS lead_email
+    SELECT quotes.*, leads.name AS lead_name, leads.phone AS lead_phone, leads.whatsapp_number AS lead_whatsapp, leads.email AS lead_email
     FROM quotes JOIN leads ON leads.id = quotes.lead_id
     ORDER BY quotes.created_at DESC
   `);

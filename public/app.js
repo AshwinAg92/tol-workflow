@@ -1167,20 +1167,24 @@ function openTurnDownModal(lead) {
   root.querySelector("#tdMail")?.addEventListener("click", () => act((t) => emailClient(lead, `Your enquiry${when ? ` for ${when}` : ""} — Together, Out Loud`, t)));
 }
 
-function openContactMenu(anchorEl, phone) {
+// Call and Text use the calling number; WhatsApp uses their WhatsApp number when it's a different one.
+function openContactMenu(anchorEl, phone, whatsapp) {
   const existing = document.getElementById("contactMenuPopover");
   if (existing) existing.remove();
+  phone = phone || whatsapp;
   if (!phone) return;
   const cleanPhone = phone.replace(/\s+/g, "");
-  const waDigits = phoneDigits(phone);
+  const waDigits = phoneDigits(whatsapp || phone);
+  const twoNumbers = waDigits !== phoneDigits(phone);
+  const under = (n) => (twoNumbers ? `<span class="muted" style="display:block; font-size:12px; margin-left:22px;">${escH(n)}</span>` : "");
 
   const menu = document.createElement("div");
   menu.id = "contactMenuPopover";
-  menu.style.cssText = "position:fixed; z-index:2000; background:#fff; border:1px solid #DDD5C4; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,0.15); overflow:hidden; min-width:150px;";
+  menu.style.cssText = "position:fixed; z-index:2000; font-family:'Inter',sans-serif; background:#fff; border:1px solid #DDD5C4; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,0.15); overflow:hidden; min-width:150px;";
   menu.innerHTML = `
-    <a href="tel:${cleanPhone}" style="display:block; padding:10px 14px; color:#2A2620; text-decoration:none; font-size:14px;">📞 Call</a>
+    <a href="tel:${cleanPhone}" style="display:block; padding:10px 14px; color:#2A2620; text-decoration:none; font-size:14px;">📞 Call${under(phone)}</a>
     <a href="sms:${cleanPhone}" style="display:block; padding:10px 14px; color:#2A2620; text-decoration:none; font-size:14px; border-top:1px solid #EFE9DC;">💬 Text</a>
-    <a href="https://wa.me/${waDigits}" style="display:block; padding:10px 14px; color:#2A2620; text-decoration:none; font-size:14px; border-top:1px solid #EFE9DC;">🟢 WhatsApp</a>
+    <a href="https://wa.me/${waDigits}" style="display:block; padding:10px 14px; color:#2A2620; text-decoration:none; font-size:14px; border-top:1px solid #EFE9DC;">🟢 WhatsApp${under(whatsapp)}</a>
   `;
   document.body.appendChild(menu);
 
@@ -3220,7 +3224,7 @@ async function renderLeadsLog(main, skipRefresh) {
             ${(l.stage === "New" || l.stage === "Follow-up" || l.stage === "Interested" || l.stage === "Tentative" || l.stage === "Not Interested") && l.phone ? `<button class="btn-ghost followup-btn" data-lead-id="${l.id}">💬 Follow up</button>` : ""}
             ${hasLeadsAccess() && (OPEN_STAGES.includes(l.stage) || (wasTurnedDown(l) && (l.phone || l.email))) ? `<button class="btn-ghost turn-down-btn" data-lead-id="${l.id}">🙏 ${wasTurnedDown(l) ? "Turn-down message" : "Turn down"}</button>` : ""}
             ${l.stage === "Tentative" && hasLeadsAccess() && hasAccountsAccess() ? `<button class="btn-ghost tentative-confirm-info-btn" data-lead-id="${l.id}">📨 Send confirm details</button>` : ""}
-            ${l.phone ? `<button class="btn-ghost contact-lead-btn" data-phone="${l.phone}">📞 Contact</button>` : ""}
+            ${l.phone || l.whatsapp_number ? `<button class="btn-ghost contact-lead-btn" data-phone="${escH(l.phone || "")}" data-wa="${escH(l.whatsapp_number || "")}">📞 Contact</button>` : ""}
             ${!hub && isConfirmedOrDone && hasAccountsAccess() ? `<button class="btn-ghost payments-btn" data-lead-id="${l.id}">💰 Payments</button>` : ""}
             ${!hub && isConfirmedOrDone && hasLeadsAccess() && hasAccountsAccess() ? `<button class="btn-ghost confirmation-msg-btn" data-lead-id="${l.id}">✅ Confirmation msg</button>` : ""}
             ${!hub && isConfirmedOrDone && canAssignTeam() ? `<button class="btn-ghost assign-team-btn" data-lead-id="${l.id}">Team & Expenses</button>` : ""}
@@ -3285,7 +3289,7 @@ async function renderLeadsLog(main, skipRefresh) {
   main.querySelectorAll(".contact-lead-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openContactMenu(btn, btn.dataset.phone);
+      openContactMenu(btn, btn.dataset.phone, btn.dataset.wa);
     });
   });
 
@@ -3891,7 +3895,7 @@ Warmly,
 // and send again without retyping everything from scratch.
 function openQuoteViewModal(q) {
   const root = document.getElementById("modalRoot");
-  const digits = phoneDigits(q.lead_phone || "");
+  const digits = phoneDigits(q.lead_whatsapp || q.lead_phone || "");
   let editing = false;
 
   function draw() {
