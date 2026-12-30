@@ -126,6 +126,10 @@ nav { display:flex; flex-direction:column; gap:2px; }
 .lead-card-financials { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; padding:8px 10px; background:var(--cream); border-radius:8px; font-size:12.5px; }
 .acct-financials { grid-template-columns:repeat(5,1fr); }
 .lead-card-financials .mono { font-size:13px; margin-top:2px; }
+.combo-days { margin-top:8px; border-left:3px solid #8A5FA8; background:#F8F3FB; border-radius:8px; padding:6px 10px; }
+.combo-day { padding:7px 0; font-size:13.5px; }
+.combo-day + .combo-day { border-top:1px solid #E6DAEE; }
+.combo-day-top { display:flex; justify-content:space-between; align-items:center; gap:10px; }
 .lead-card-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
 .lead-card-actions .btn-ghost { font-size:12.5px; padding:6px 10px; }
 .lead-more-btn, .filters-toggle { display:none; }

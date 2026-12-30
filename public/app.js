@@ -101,6 +101,12 @@ function travelClashText(lead) {
   if (!lead || !Array.isArray(lead.travel_clash) || !lead.travel_clash.length) return "";
   return lead.travel_clash.map((t) => `${t.lead}${t.from || t.to ? ` (${[t.from, t.to].filter(Boolean).join(" \u2192 ")}, ${fmtDate(t.start)}${t.end !== t.start ? "\u2013" + fmtDate(t.end) : ""})` : ""}`).join(", ");
 }
+const cardClashes = (lead) => cardDates(lead).flatMap((d) => dateClashes(d));
+// The same heads-ups for a whole booking: a combo's lines say which date they're about.
+function cardWarningLines(lead) {
+  const dates = cardDates(lead);
+  return dates.flatMap((d) => dateWarningLines(d).map((x) => (dates.length > 1 ? `${fmtDate(d.date)}: ${x}` : x)));
+}
 // Every date-related heads-up for a lead, as plain lines.
 function dateWarningLines(lead) {
   const lines = [];
@@ -153,10 +159,13 @@ function quoteExpiry(lead) {
 function isDueToday(lead) {
   if (!OPEN_STAGES.includes(lead.stage)) return false;
   const todayStr = todayYmd();
-  if (lead.date && lead.date < todayStr && lead.stage !== "Tentative") return false;
+  const lastDate = cardDates(lead).slice(-1)[0].date; // a combo stays open until its last date
+  if (lastDate && lastDate < todayStr && lead.stage !== "Tentative") return false;
   if (lead.snooze_until && lead.snooze_until > todayStr) return false;
   return !lead.last_followup_at || daysSince(lead.last_followup_at) >= 3 || !!quoteExpiry(lead);
 }
+// A combo quote's dates on one line: "19 Jun 2027 (Bhajan Jamming) & 20 Jun 2027 (Musical Pheras)".
+const quoteDaysText = (days) => joinAnd(days.map((d) => `${d.date} (${d.format})`));
 // Pull the fields back out of a saved quote's text so the card can be rebuilt on a resend.
 function parseQuoteBody(body, q) {
   const grab = (re) => { const m = re.exec(body || ""); return m ? m[1].replace(/\*/g, "").trim() : ""; };
@@ -165,6 +174,11 @@ function parseQuoteBody(body, q) {
     guests: grab(/Guests:\*?\s*(.+)/i), duration: grab(/Duration:\*?\s*(.+)/i), pcs: grab(/\(No\. of Musicians\):\s*(.+)/i),
     charges: q.amount, isB2b: false, b2bCharges: "",
   };
+  const dm = /Dates?:\*?[ \t]*\n((?:[ \t]*•.*(?:\n|$))+)/i.exec(body || "");
+  if (dm) {
+    f.days = dm[1].split("\n").map((x) => /•\s*(.+?):\s*(.+)/.exec(x)).filter(Boolean).map((x) => ({ format: x[1].trim(), date: x[2].trim() }));
+    f.eventDate = quoteDaysText(f.days);
+  }
   const m = /\u20B9([\d,]+)\/-\s*\(B2C\)\s*\u00B7\s*\u20B9([\d,]+)\/-\s*\(B2B\)/.exec(body || "");
   if (m) { f.isB2b = true; f.charges = m[1].replace(/,/g, ""); f.b2bCharges = m[2].replace(/,/g, ""); }
   return f;
@@ -233,8 +247,8 @@ function confirmDateClash(lead, onProceed) {
         <div class="modal-head"><h3>Heads up — same date</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body modal-simple">
         <div style="background:#FFF4E5; color:#8A5A1F; padding:10px 12px; border-radius:6px; font-size:13.5px; margin-bottom:14px;">
-          ⚠️ ${lead.name}'s date (${fmtDate(lead.date)}) is also taken by:
-          <ul style="margin:6px 0 0 18px; padding:0;">${dateClashes(lead).map((o) => `<li><b>${o.name}</b> — ${dayLabelOf(o)}${sameDayWhy(lead, o) ? ` <i>(${sameDayWhy(lead, o)})</i>` : ""}</li>`).join("")}</ul>
+          ⚠️ ${lead.name}'s date (${joinAnd(cardDates(lead).filter((d) => dateClashes(d).length).map((d) => fmtDate(d.date)))}) is also taken by:
+          <ul style="margin:6px 0 0 18px; padding:0;">${cardDates(lead).flatMap((d) => dateClashes(d).map((o) => `<li><b>${o.name}</b> — ${dayLabelOf(o)}${sameDayWhy(d, o) ? ` <i>(${sameDayWhy(d, o)})</i>` : ""}</li>`)).join("")}</ul>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn-primary" id="clashGoBtn" style="flex:1;">Follow up anyway</button>
@@ -634,8 +648,12 @@ function confirmationTermsBlock(lead) {
 // don't know yet is left out rather than guessed.
 function tentativeTermsBlock(lead) {
   const lines = ["📋 Your booking details (as per our quotation)", "⏳ Status: *Tentatively booked* — we are holding this date for you, but it is not final until confirmed."];
-  lines.push(`🎶 Format: ${packageName(lead.event_type)}`);
-  if (lead.date) lines.push(`📅 Date: ${fmtDate(lead.date)}`);
+  const days = cardDates(lead);
+  if (days.length > 1) days.forEach((d) => lines.push(`📅 ${packageName(d.event_type)}: ${fmtDate(d.date)}${d.event_time ? ` at ${fmtTimeHM(d.event_time)}` : ""}`));
+  else {
+    lines.push(`🎶 Format: ${packageName(lead.event_type)}`);
+    if (lead.date) lines.push(`📅 Date: ${fmtDate(lead.date)}`);
+  }
   const where = lead.venue || lead.city;
   if (where) lines.push(`📍 Location: ${where}`);
   if (lead.occasion) lines.push(`🎉 Occasion: ${lead.occasion === "Other" && lead.occasion_other ? lead.occasion_other : lead.occasion}`);
@@ -1066,14 +1084,14 @@ function turnDownReasons() {
 // What the CRM already knows about the date picks the likely reason.
 function guessTurnDownReason(lead, reasons) {
   const find = (re) => reasons.findIndex((r) => re.test(r.label));
-  const taken = !!blockedOn(lead.date) || dateClashes(lead).some((o) => ["Confirmed", "Tentative"].includes(o.stage));
-  const i = travelClashText(lead) && !taken ? find(/travel/i) : find(/date/i);
+  const taken = cardSome(lead, (d) => !!blockedOn(d.date)) || cardClashes(lead).some((o) => ["Confirmed", "Tentative"].includes(o.stage));
+  const i = cardSome(lead, travelClashText) && !taken ? find(/travel/i) : find(/date/i);
   return i < 0 ? 0 : i;
 }
 function turnDownMessage(lead, reason) {
   return tplText("turn_down", {
-    firstName: leadFirstName(lead) || "there", experience: packageName(lead.event_type),
-    dateClause: lead.date ? ` on ${fmtDate(lead.date)}` : "", cityClause: lead.city ? ` in ${lead.city}` : "",
+    firstName: leadFirstName(lead) || "there", experience: bookingLabel(lead),
+    dateClause: bookingDateClause(lead), cityClause: lead.city ? ` in ${lead.city}` : "",
     reasonLine: reason.line,
   }).replace(/\n{3,}/g, "\n\n");
 }
@@ -1085,14 +1103,15 @@ function openTurnDownModal(lead) {
   let pick = already ? reasons.findIndex((r) => r.label === savedLabel) : guessTurnDownReason(lead, reasons);
   if (pick < 0) pick = reasons.length - 1;
   const digits = phoneDigits(lead.whatsapp_number || lead.phone || "");
-  const why = already ? [] : dateWarningLines(lead);
+  const why = already ? [] : cardWarningLines(lead);
+  const when = lead.date ? bookingDates(lead) : ""; // read now: the dates regroup once it's turned down
   const held = hasAccountsAccess() ? (lead.received || 0) - (lead.refund_paid || 0) : 0;
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="max-width:520px;">
         <div class="modal-head"><h3>🙏 Turn down — ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
-          <p class="muted small" style="margin-top:0;">${escH([packageName(lead.event_type), lead.city, lead.date ? fmtDate(lead.date) : ""].filter(Boolean).join(" · "))}</p>
+          <p class="muted small" style="margin-top:0;">${escH([bookingLabel(lead), lead.city, cardDates(lead).length < 2 && lead.date ? fmtDate(lead.date) : ""].filter(Boolean).join(" · "))}</p>
           ${why.length ? `<div style="background:#FFF4E5; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin-bottom:10px;">${why.map((x) => "⚠️ " + escH(x)).join("<br>")}<br><span class="muted">Only you see this. It isn't in the message.</span></div>` : ""}
           ${held > 0 && !already ? `<div style="background:#F7E4DF; color:#A6432B; padding:6px 10px; border-radius:6px; font-size:12.5px; margin-bottom:10px;">You're holding ${inr(held)} from this client. To settle the refund too, change the status to Cancelled instead.</div>` : ""}
           <label for="tdReason">Why?</label>
@@ -1145,7 +1164,7 @@ function openTurnDownModal(lead) {
   };
   root.querySelector("#tdOnly")?.addEventListener("click", () => act());
   root.querySelector("#tdWa")?.addEventListener("click", () => act((t) => goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(t)}`)));
-  root.querySelector("#tdMail")?.addEventListener("click", () => act((t) => emailClient(lead, `Your enquiry${lead.date ? ` for ${fmtDate(lead.date)}` : ""} — Together, Out Loud`, t)));
+  root.querySelector("#tdMail")?.addEventListener("click", () => act((t) => emailClient(lead, `Your enquiry${when ? ` for ${when}` : ""} — Together, Out Loud`, t)));
 }
 
 function openContactMenu(anchorEl, phone) {
@@ -1461,8 +1480,8 @@ async function makeEventCardWide(lead, kind, opts = {}) {
   const g = c.getContext("2d"); g.scale(S, S);
   const exp = packageName(lead.event_type).toLowerCase();
   const first = leadFirstName(lead) || "there";
-  const experience = packageName(lead.event_type);
-  const dateLong = lead.date ? new Date(lead.date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "";
+  const experience = bookingFormats(lead);
+  const dateLong = joinAnd([...new Set(cardDates(lead).map((d) => d.date).filter(Boolean))].map((d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })));
   const SERIF = "Georgia, 'Times New Roman', serif", SANS = "'Helvetica Neue', Helvetica, Arial, sans-serif";
   const confirmed = kind !== "tentative";
   const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#FEF6ED"); bg.addColorStop(1, "#F6E0C2");
@@ -1495,7 +1514,10 @@ async function makeEventCardWide(lead, kind, opts = {}) {
   let es = 50; g.font = `700 ${es}px ${SERIF}`;
   while (g.measureText(experience).width > W - 160 && es > 30) { es -= 3; g.font = `700 ${es}px ${SERIF}`; }
   center(experience, 424, `700 ${es}px ${SERIF}`, "#C1602B");
-  center([dateLong, lead.city].filter(Boolean).join("  ·  "), 478, `600 32px ${SANS}`, "#2B2420");
+  const whenWhere = [dateLong, lead.city].filter(Boolean).join("  ·  ");
+  let ws = 32; g.font = `600 ${ws}px ${SANS}`;
+  while (g.measureText(whenWhere).width > W - 140 && ws > 20) { ws -= 1; g.font = `600 ${ws}px ${SANS}`; }
+  center(whenWhere, 478, `600 ${ws}px ${SANS}`, "#2B2420");
   if (full) {
     let line;
     if (!confirmed) line = "We're keeping this date aside just for you. Confirm with your advance and it's yours \u2014 we can't wait!";
@@ -1528,7 +1550,7 @@ async function publishEventCard(lead, kind, portraitBlob) {
   fd.append("portrait", await asJpeg(portraitBlob), "card");
   fd.append("wide", await asJpeg(wide), "wide");
   fd.append("title", kind === "tentative" ? `${first}, we're holding your date` : `It's official, ${first}!`);
-  fd.append("description", `${packageName(lead.event_type)}${lead.date ? " on " + fmtDate(lead.date) : ""}${lead.city ? " in " + lead.city : ""} — with Together, Out Loud`);
+  fd.append("description", `${bookingLabel(lead)}${bookingDateClause(lead)}${lead.city ? " in " + lead.city : ""} — with Together, Out Loud`);
   const resp = await fetch("/api/event-cards", { method: "POST", body: fd, credentials: "include" });
   if (!resp.ok) throw new Error("Couldn't publish the card");
   const { token } = await resp.json();
@@ -1542,7 +1564,8 @@ async function publishEventCard(lead, kind, portraitBlob) {
 function quoteCardFields(f) {
   const inr = (v) => (v === undefined || v === null || v === "" || isNaN(Number(v))) ? "" : "₹" + Number(v).toLocaleString("en-IN") + "/-";
   const rows = [];
-  if (f.eventDate) rows.push(["Date", f.eventDate]);
+  if (f.days) f.days.forEach((d) => rows.push([d.format, d.date]));
+  else if (f.eventDate) rows.push(["Date", f.eventDate]);
   if (f.location) rows.push(["Venue", f.location]);
   if (f.guests) rows.push(["Guests", String(f.guests)]);
   if (f.pcs) rows.push(["Musicians", String(f.pcs)]);
@@ -1603,7 +1626,11 @@ async function makeQuoteCard(lead, f, wide, scale = 1) {
     s = fit(sub, 48, 30, 560, 700, SERIF); g.fillStyle = "#2B2420"; g.fillText(sub, 80, 392);
     s = fit(experience, 38, 24, 560, 700, SERIF); g.fillStyle = "#C1602B"; g.fillText(experience, 80, 456);
     g.font = `500 24px ${SANS}`; g.fillStyle = "#8A6A54";
-    g.fillText([f.eventDate, f.location].filter(Boolean).join("  ·  ").slice(0, 46), 80, 504);
+    if (f.days) {
+      const step = f.days.length > 2 ? 26 : 30;
+      f.days.forEach((d, i) => { fit(`${d.format}  ·  ${d.date}`, 23, 14, 590, 600, SANS); g.fillText(`${d.format}  ·  ${d.date}`, 80, 494 + i * step); });
+      fit(f.location || "", 22, 14, 300, 500, SANS); g.fillText(f.location || "", 80, 494 + f.days.length * step);
+    } else g.fillText([f.eventDate, f.location].filter(Boolean).join("  ·  ").slice(0, 46), 80, 504);
     // Amount panel
     const px = 700, py = 120, pw = 420, ph = 390;
     cardRoundRect(g, px, py, pw, ph, 28); g.fillStyle = "rgba(255,255,255,0.72)"; g.fill();
@@ -1945,7 +1972,7 @@ async function downloadQuotePDF({ clientName, date, fields, shareOptions = null 
   y += intro.length * 5 + 4;
 
   y = pdfInfoRow(doc, [
-    ["Location", fields.location], ["Date", fields.eventDate], ["Guests", fields.guests],
+    ["Location", fields.location], ...(fields.days ? [] : [["Date", fields.eventDate]]), ["Guests", fields.guests],
     ...(isPheras ? [] : [["Duration", fields.duration]]),
   ], marginX, contentW, y);
   doc.setDrawColor(...PDF_COLORS.line);
@@ -1956,12 +1983,21 @@ async function downloadQuotePDF({ clientName, date, fields, shareOptions = null 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.3);
   doc.setTextColor(...PDF_COLORS.dark);
+  // A combo's dates sit side by side and name their formats, so the quote stays on one page.
+  if (fields.days) {
+    const across = Math.min(fields.days.length, 3), cw = (contentW - 4) / across;
+    doc.setFont("helvetica", "bold");
+    fields.days.forEach((d, i) => { if (i && i % across === 0) y += 6; doc.text(`•  ${d.format}: ${d.date}`, marginX + 4 + (i % across) * cw, y); });
+    y += 6;
+    doc.setFont("helvetica", "normal");
+  }
   doc.text(`•  Pcs (No. of Musicians): ${fields.pcs || "—"}`, marginX + 4, y);
   y += 6;
   const pdfCrew = (fields.crew || []).filter(Boolean);
   if (pdfCrew.length) { doc.text(`•  Technical crew: ${joinAnd(pdfCrew)}`, marginX + 4, y); y += 6; }
   if (pdfCrew.length && fields.pcs) { doc.text(`•  Total team: ${Number(fields.pcs) + pdfCrew.length}`, marginX + 4, y); y += 6; }
-  if (!isPheras) {
+  if (fields.days) y -= 2;
+  else if (!isPheras) {
     doc.text(`•  Format: ${fields.formatType || "—"}`, marginX + 4, y);
     y += 4;
   }
@@ -2307,7 +2343,7 @@ function initGlobalSearch() {
     const q = input.value.trim().toLowerCase();
     if (q.length < 2) return close();
 
-    const leadMatches = LEADS.filter((l) =>
+    const leadMatches = LEADS.filter((l) => isBookedEvent(l) || cardLead(l).id === l.id).filter((l) =>
       (l.name || "").toLowerCase().includes(q) ||
       (l.city || "").toLowerCase().includes(q) ||
       (l.phone || "").includes(q)
@@ -2326,7 +2362,7 @@ function initGlobalSearch() {
         ${leadMatches.map((l) => `
           <button class="global-search-result" data-goto-lead="${l.id}">
             <span>${l.name}</span>
-            <span class="muted small">${l.city || ""}${l.date ? ` · ${fmtDate(l.date)}` : ""}</span>
+            <span class="muted small">${l.city || ""}${l.date ? ` · ${isBookedEvent(l) ? fmtDate(l.date) : bookingDates(l)}` : ""}</span>
           </button>
         `).join("")}
       ` : ""}
@@ -2528,8 +2564,8 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
     const tpl = MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default;
     const msg = fillTemplate(tpl, {
       firstName,
-      experience: packageName(lead.event_type),
-      dateClause: lead.date ? ` on ${fmtDate(lead.date)}` : "",
+      experience: bookingLabel(lead),
+      dateClause: bookingDateClause(lead),
     });
     root.innerHTML = `
       <div class="modal-overlay" id="overlay" data-no-back>
@@ -2540,11 +2576,11 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
           </div>
           <div class="modal-body modal-simple">
           <p class="muted small" style="margin-bottom:2px;">Lead ${index + 1} of ${queue.length}</p>
-          <p class="muted small" style="margin-bottom:14px;">${packageName(lead.event_type)} · ${lead.city || "—"} · ${fmtDate(lead.date)}</p>
+          <p class="muted small" style="margin-bottom:14px;">${bookingLabel(lead)} · ${lead.city || "—"}${cardDates(lead).length > 1 ? "" : ` · ${fmtDate(lead.date)}`}</p>
           ${(() => {
             if (!lead.date) return "";
-            if (!dateClashes(lead).length) return "";
-            return `<div style="background:#FFF4E5; color:#8A5A1F; padding:8px 10px; border-radius:6px; font-size:12.5px; margin-bottom:12px;">⚠️ Same date as ${clashSummary(lead)} — you may be chasing a date that's already spoken for.</div>`;
+            if (!cardClashes(lead).length) return "";
+            return `<div style="background:#FFF4E5; color:#8A5A1F; padding:8px 10px; border-radius:6px; font-size:12.5px; margin-bottom:12px;">⚠️ Same date as ${cardDates(lead).map(clashSummary).filter(Boolean).join(", ")} — you may be chasing a date that's already spoken for.</div>`;
           })()}
           <div class="card" style="background:#FBEFD9; white-space:pre-wrap; font-size:13.5px; margin-bottom:14px;">${msg}</div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -2605,7 +2641,8 @@ async function openLeadDetailModal(lead) {
             ${lead.phone ? `<div>📞 <a href="tel:${lead.phone.replace(/\s+/g, "")}" style="color:inherit;">${lead.phone}</a></div>` : ""}
             ${lead.whatsapp_number && lead.whatsapp_number !== lead.phone ? `<div>💬 WhatsApp: ${lead.whatsapp_number}</div>` : ""}
             ${lead.email ? `<div>✉️ ${lead.email}</div>` : ""}
-            <div class="muted small" style="margin-top:4px;">${packageName(lead.event_type)} · ${lead.city || "—"}${lead.state ? `, ${lead.state}` : ""} · ${fmtDate(lead.date)}</div>
+            <div class="muted small" style="margin-top:4px;">${cardDates(lead).length > 1 ? `🔗 Combo · ${lead.city || "—"}${lead.state ? `, ${lead.state}` : ""}` : `${packageName(lead.event_type)} · ${lead.city || "—"}${lead.state ? `, ${lead.state}` : ""} · ${fmtDate(lead.date)}`}</div>
+            ${cardDates(lead).length > 1 ? cardDates(lead).map((d) => `<div class="small"><b>${packageName(d.event_type)}</b> · ${fmtDate(d.date)}${d.event_time ? ` · ${fmtTimeHM(d.event_time)}` : ""}</div>`).join("") : ""}
           </div>
           ${isConfirmedOrDone ? `
             <div class="lead-detail-section">
@@ -2741,7 +2778,7 @@ async function openLeadDetailModal(lead) {
   }
   if (hasAccountsAccess()) try {
     const allQuotes = await api("/api/quotes");
-    const quotesForLead = allQuotes.filter((q) => q.lead_id === lead.id);
+    const quotesForLead = allQuotes.filter((q) => q.lead_id === lead.id || cardSome(lead, (d) => d.id === q.lead_id));
     const container = root.querySelector("#leadDetailQuotes");
     if (!container) return; // modal closed while loading
     const statusColor = { sent: "#B6752C", accepted: "#1C7A80", rejected: "#A6432B" };
@@ -2799,7 +2836,8 @@ async function renderLeadsLog(main, skipRefresh) {
   }
 
   const todayStr = todayYmd();
-  const baseFiltered = LEADS
+  // One entry per booking: a combo's dates count, filter and sort together.
+  const baseFiltered = leadCards(LEADS)
     // "All stages" is meant as "everything active" — Completed events, and
     // any other past-dated lead, would otherwise bury the actual pipeline.
     // Tentative is the one exception: a past-dated Tentative hold is still
@@ -2807,24 +2845,25 @@ async function renderLeadsLog(main, skipRefresh) {
     // than silently disappearing. Selecting a specific stage from the
     // dropdown always shows that stage's full history regardless of date.
     .filter((l) => {
-      if (leadsOnlyId) return l.id === leadsOnlyId;
+      if (leadsOnlyId) return cardSome(l, (d) => d.id === leadsOnlyId);
       if (leadsStageFilter !== "all") return l.stage === leadsStageFilter;
       if (l.stage === "Completed") return false;
       // Leads that went nowhere bury the open ones; a name search still finds them.
       if (!leadsSearch && (l.stage === "Not Interested" || l.stage === "Cancelled")) return false;
-      if (l.date && l.date < todayStr && l.stage !== "Tentative") return false;
+      if (l.stage !== "Tentative" && cardDates(l).every((d) => d.date && d.date < todayStr)) return false;
       return true;
     })
     .filter((l) => leadsOnlyId || !leadsSearch || l.name.toLowerCase().includes(leadsSearch.toLowerCase()))
-    .filter((l) => !leadsCityFilter || (l.city || "").toLowerCase().includes(leadsCityFilter.toLowerCase()))
-    .filter((l) => !leadsDateFilter || l.date === leadsDateFilter)
-    .filter((l) => !leadsQuoteDateFilter || (l.last_quoted_at || "").slice(0, 10) === leadsQuoteDateFilter)
+    .filter((l) => !leadsCityFilter || cardSome(l, (d) => (d.city || "").toLowerCase().includes(leadsCityFilter.toLowerCase())))
+    .filter((l) => !leadsDateFilter || cardSome(l, (d) => d.date === leadsDateFilter))
+    .filter((l) => !leadsQuoteDateFilter || cardSome(l, (d) => (d.last_quoted_at || "").slice(0, 10) === leadsQuoteDateFilter))
     .filter((l) => !leadsB2bOnly || l.is_b2b)
     .filter((l) => !leadsDueOnly || isDueToday(l))
-    .filter((l) => !leadsNoAdvanceOnly || noAdvance(l))
-    .filter((l) => !leadsClashOnly || (l.date && ["New", "Follow-up", "Interested", "Tentative"].includes(l.stage) && dateClashes(l).length > 0));
-  const filtered = leadsFilter === "all" ? baseFiltered : baseFiltered.filter((l) => l.event_type === leadsFilter);
-  const countFor = (id) => baseFiltered.filter((l) => l.event_type === id).length;
+    .filter((l) => !leadsNoAdvanceOnly || cardSome(l, noAdvance))
+    .filter((l) => !leadsClashOnly || (l.date && ["New", "Follow-up", "Interested", "Tentative"].includes(l.stage) && cardClashes(l).length > 0));
+  const isFormat = (l, id) => cardSome(l, (d) => d.event_type === id) || (id === "jam_pheras_both" && ["jam", "pheras"].every((t) => cardSome(l, (d) => d.event_type === t)));
+  const filtered = leadsFilter === "all" ? baseFiltered : baseFiltered.filter((l) => isFormat(l, leadsFilter));
+  const countFor = (id) => baseFiltered.filter((l) => isFormat(l, id)).length;
   const shareLink = `${window.location.origin}/lead-form.html`;
   // A changed filter or sort starts the phone list again from the first batch.
   const filterKey = [leadsFilter, leadsStageFilter, leadsSearch, leadsCityFilter, leadsDateFilter, leadsQuoteDateFilter, leadsB2bOnly, leadsClashOnly, leadsDueOnly, leadsNoAdvanceOnly, leadsOnlyId, leadsSortBy].join("|");
@@ -2878,9 +2917,9 @@ async function renderLeadsLog(main, skipRefresh) {
           <option value="newest" ${leadsSortBy === "newest" ? "selected" : ""}>Sort: Newest submitted</option>
         </select>
         <button class="btn-ghost${leadsB2bOnly ? " filter-chip-active" : ""}" id="leadsB2bToggle" style="${leadsB2bOnly ? "background:#8A5FA8; color:#fff; border-color:#8A5FA8;" : ""}">🏢 B2B only</button>
-        ${(() => { const n = LEADS.filter((l) => l.date && l.date >= todayStr && ["New", "Follow-up", "Interested", "Tentative"].includes(l.stage) && dateClashes(l).length > 0).length; return `<button class="btn-ghost${leadsClashOnly ? " filter-chip-active" : ""}" id="leadsClashToggle" style="${leadsClashOnly ? "background:#C1602B; color:#fff; border-color:#C1602B;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}">⚠️ Same-date clashes${n ? ` (${n})` : ""}</button>`; })()}
-        ${hasAccountsAccess() ? (() => { const n = LEADS.filter(noAdvance).length; return `<button class="btn-ghost${leadsNoAdvanceOnly ? " filter-chip-active" : ""}" id="leadsNoAdvanceToggle" style="${leadsNoAdvanceOnly ? "background:#B6752C; color:#fff; border-color:#B6752C;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}" title="Confirmed events that are still to happen and have no payment received yet.">💰 No advance${n ? ` (${n})` : ""}</button>`; })() : ""}
-        ${(() => { const n = LEADS.filter(isDueToday).length; return `<button class="btn-ghost${leadsDueOnly ? " filter-chip-active" : ""}" id="leadsDueToggle" style="${leadsDueOnly ? "background:#1C7A80; color:#fff; border-color:#1C7A80;" : ""}" title="Open leads never followed up, quiet for 3+ days, or with a quote about to lapse. Snoozed leads are left out.">\uD83D\uDCDE Today's follow-ups${n ? ` (${n})` : ""}</button>`; })()}
+        ${(() => { const n = leadCards(LEADS).filter((l) => OPEN_STAGES.includes(l.stage) && cardSome(l, (d) => d.date && d.date >= todayStr && dateClashes(d).length > 0)).length; return `<button class="btn-ghost${leadsClashOnly ? " filter-chip-active" : ""}" id="leadsClashToggle" style="${leadsClashOnly ? "background:#C1602B; color:#fff; border-color:#C1602B;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}">⚠️ Same-date clashes${n ? ` (${n})` : ""}</button>`; })()}
+        ${hasAccountsAccess() ? (() => { const n = leadCards(LEADS).filter((l) => cardSome(l, noAdvance)).length; return `<button class="btn-ghost${leadsNoAdvanceOnly ? " filter-chip-active" : ""}" id="leadsNoAdvanceToggle" style="${leadsNoAdvanceOnly ? "background:#B6752C; color:#fff; border-color:#B6752C;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}" title="Confirmed events that are still to happen and have no payment received yet.">💰 No advance${n ? ` (${n})` : ""}</button>`; })() : ""}
+        ${(() => { const n = leadCards(LEADS).filter(isDueToday).length; return `<button class="btn-ghost${leadsDueOnly ? " filter-chip-active" : ""}" id="leadsDueToggle" style="${leadsDueOnly ? "background:#1C7A80; color:#fff; border-color:#1C7A80;" : ""}" title="Open leads never followed up, quiet for 3+ days, or with a quote about to lapse. Snoozed leads are left out.">\uD83D\uDCDE Today's follow-ups${n ? ` (${n})` : ""}</button>`; })()}
         ${(leadsSearch || leadsOnlyId || leadsCityFilter || leadsDateFilter || leadsQuoteDateFilter || leadsStageFilter !== "all" || leadsB2bOnly || leadsClashOnly || leadsDueOnly || leadsNoAdvanceOnly) ? `<button class="btn-ghost" id="clearAllFilters">Clear filters</button>` : ""}
       </div>
     </div>
@@ -2947,7 +2986,7 @@ async function renderLeadsLog(main, skipRefresh) {
   const rows = main.querySelector("#leadsRows");
   const sorted = filtered.slice().sort((a, b) => {
     if (leadsDueOnly) {
-      const ca = dateClashes(a).length > 0 ? 0 : 1, cb = dateClashes(b).length > 0 ? 0 : 1;
+      const ca = cardClashes(a).length > 0 ? 0 : 1, cb = cardClashes(b).length > 0 ? 0 : 1;
       if (ca !== cb) return ca - cb;
       return new Date(a.date || "9999-12-31") - new Date(b.date || "9999-12-31");
     }
@@ -2959,7 +2998,7 @@ async function renderLeadsLog(main, skipRefresh) {
     }
     if (leadsSortBy === "newest") return new Date(b.created_at) - new Date(a.created_at);
     if (leadsStageFilter === "Follow-up") return new Date(b.created_at) - new Date(a.created_at);
-    return new Date(a.date) - new Date(b.date);
+    return new Date(cardDates(a)[0].date) - new Date(cardDates(b)[0].date);
   });
   const shownLeads = isPhoneWidth() ? sorted.slice(0, leadsShown) : sorted;
 
@@ -3011,25 +3050,10 @@ async function renderLeadsLog(main, skipRefresh) {
       const balance = (displayFinal || displayQuote || 0) - (displayReceived || 0) + (displayReimbursementDue || 0);
       const canBulkSelect = hasLeadsAccess() && ["New", "Follow-up", "Interested", "Tentative", "Completed"].includes(l.stage);
       const expanded = leadsExpanded.has(l.id) || !!leadsOnlyId;
-      const card = el(`
-        <div class="card lead-card${expanded ? " lead-expanded" : ""}" style="margin-bottom:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
-            <div style="display:flex; gap:10px; align-items:flex-start;">
-              ${canBulkSelect ? `<input type="checkbox" class="lead-bulk-checkbox" data-lead-id="${l.id}" ${leadsSelected.has(l.id) ? "checked" : ""} style="margin-top:4px; width:18px; height:18px; flex-shrink:0;" />` : ""}
-              <div>
-                <div class="lead-name">${l.name}${l.is_b2b ? ` <span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:600; vertical-align:middle;">B2B</span>` : ""}</div>
-                <div class="muted small">${l.phone ? `<a href="tel:${l.phone.replace(/\s+/g, "")}" style="color:inherit; text-decoration:underline;">${l.phone}</a>` : ""}</div>
-                ${hasAccountsAccess() && noAdvance(l) ? `<div class="small" style="color:#B6752C; font-weight:600;">💰 No advance received yet</div>` : ""}
-                ${l.combo_group_id ? `<div class="muted small" style="color:#8A5FA8;" title="Linked bookings share one client — pricing and payments live on the primary event.">🔗 Combo with ${comboSiblings.map((s) => `${packageName(s.event_type)} (${fmtDate(s.date)})`).join(", ")}</div>` : ""}
-                <div class="lead-extra">${planningBlockHtml(l)}</div>
-                ${l.alt_date ? `<div class="muted small" style="color:#B6752C;">Alt date: ${fmtDate(l.alt_date)}</div>` : ""}
-              </div>
-            </div>
-            <select class="stage-select" data-lead-id="${l.id}" style="color:${STAGE_COLOR[l.stage]}; flex-shrink:0; width:auto;">
-              ${stageOptionsFor(l).map((s) => `<option value="${s}" ${s === l.stage ? "selected" : ""}>${s}</option>`).join("")}
-            </select>
-          </div>
-          <div class="muted small" style="margin-top:8px;">${packageName(l.event_type)} · ${l.city || "—"} · <span class="mono">${fmtDate(l.date)}</span></div>
+      const days = cardDates(l), combo = days.length > 1;
+      const otherDates = comboSiblings.filter((s) => !days.some((d) => d.id === s.id));
+      const perDay = combo && l.stage === "Confirmed"; // confirmed dates each keep their own status, team and event window
+      const pills = (l) => `
           ${l.stage === "Confirmed" && canAssignTeam() ? `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">` : ""}
           ${l.stage === "Confirmed" && canAssignTeam() ? (() => {
             const dec = l.team_declined || 0, total = (l.team_total || 0) - dec, acc = l.team_accepted || 0; // a "no" isn't part of the team
@@ -3064,12 +3088,41 @@ async function renderLeadsLog(main, skipRefresh) {
             </div>`;
           })() : ""}
           ${l.stage === "Confirmed" && canAssignTeam() ? `</div>` : ""}
-          ${(() => {
+`;
+      const stageSelect = (x) => `<select class="stage-select" data-lead-id="${x.id}" aria-label="Status" style="color:${STAGE_COLOR[x.stage]}; flex-shrink:0; width:auto;">
+              ${stageOptionsFor(x).map((s) => `<option value="${s}" ${s === x.stage ? "selected" : ""}>${s}</option>`).join("")}
+            </select>`;
+      const card = el(`
+        <div class="card lead-card${expanded ? " lead-expanded" : ""}" style="margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+            <div style="display:flex; gap:10px; align-items:flex-start;">
+              ${canBulkSelect ? `<input type="checkbox" class="lead-bulk-checkbox" data-lead-id="${l.id}" ${leadsSelected.has(l.id) ? "checked" : ""} style="margin-top:4px; width:18px; height:18px; flex-shrink:0;" />` : ""}
+              <div>
+                <div class="lead-name">${l.name}${l.is_b2b ? ` <span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:600; vertical-align:middle;">B2B</span>` : ""}</div>
+                <div class="muted small">${l.phone ? `<a href="tel:${l.phone.replace(/\s+/g, "")}" style="color:inherit; text-decoration:underline;">${l.phone}</a>` : ""}</div>
+                ${hasAccountsAccess() && noAdvance(l) ? `<div class="small" style="color:#B6752C; font-weight:600;">💰 No advance received yet</div>` : ""}
+                ${combo ? `<div class="small" style="color:#8A5FA8; font-weight:600;">🔗 Combo · ${days.length} dates, one booking</div>` : ""}
+                ${otherDates.length ? `<div class="muted small" style="color:#8A5FA8;">${combo ? "Also in this combo:" : "🔗 Combo with"} ${otherDates.map((s) => `${packageName(s.event_type)} (${fmtDate(s.date)}, ${s.stage})`).join(", ")}</div>` : ""}
+                <div class="lead-extra">${planningBlockHtml(l)}</div>
+                ${l.alt_date ? `<div class="muted small" style="color:#B6752C;">Alt date: ${fmtDate(l.alt_date)}</div>` : ""}
+              </div>
+            </div>
+            ${perDay ? "" : stageSelect(l)}
+          </div>
+          ${combo ? `<div class="combo-days">${days.map((d) => `<div class="combo-day">
+            <div class="combo-day-top"><div><b>${packageName(d.event_type)}</b> · <span class="mono">${fmtDate(d.date)}</span><div class="muted small">${[d.city || "—", d.soundcheck_time && perDay ? `SC ${fmtTimeHM(d.soundcheck_time)}` : "", d.event_time ? fmtTimeHM(d.event_time) : slotLabel(d), perDay && d.venue ? `📍 ${escH(d.venue)}` : ""].filter(Boolean).join(" · ")}</div></div>${perDay ? stageSelect(d) : ""}</div>
+            ${pills(d)}
+            ${perDay && hub ? `<button class="btn-ghost open-event-btn" data-lead-id="${d.id}" style="margin-top:8px;">📂 Open event</button>` : ""}
+            ${d.id !== l.id && d.notes && d.notes !== l.notes ? `<div class="muted small lead-extra" style="margin-top:4px;">📝 ${escH(d.notes)}</div>` : ""}
+          </div>`).join("")}</div>`
+          : `<div class="muted small" style="margin-top:8px;">${packageName(l.event_type)} · ${l.city || "—"} · <span class="mono">${fmtDate(l.date)}</span></div>`}
+          ${combo ? "" : pills(l)}
+          ${days.map((l) => {
             // Date heads-ups on any open lead: another lead on the same date, a
             // blocked date, or the team travelling for another event.
             const isOpen = ["New", "Follow-up", "Interested", "Tentative"].includes(l.stage);
             const clashes = isOpen ? dateClashes(l) : [];
-            const lines = isOpen && l.date ? dateWarningLines(l) : [];
+            const lines = isOpen && l.date ? dateWarningLines(l).map((x) => (combo ? `${fmtDate(l.date)}: ${x}` : x)) : [];
             const releasable = l.stage === "Confirmed" && hasLeadsAccess() ? releaseCandidates(l) : [];
             let out = "";
             if (lines.length) {
@@ -3080,12 +3133,12 @@ async function renderLeadsLog(main, skipRefresh) {
             }
             if (releasable.length) {
               out += `<div class="date-release-banner" style="background:#EAF5F0; color:#1C5E55; padding:6px 10px; border-radius:6px; font-size:12.5px; margin-top:6px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                <span>\uD83D\uDCE4 ${releasable.length} other lead${releasable.length > 1 ? "s" : ""} still open on this date (${releasable.map((o) => o.name.split(" ")[0]).slice(0, 3).join(", ")})</span>
+                <span>\uD83D\uDCE4 ${releasable.length} other lead${releasable.length > 1 ? "s" : ""} still open on ${combo ? fmtDate(l.date) : "this date"} (${releasable.map((o) => o.name.split(" ")[0]).slice(0, 3).join(", ")})</span>
                 <button class="btn-ghost release-date-btn" data-lead-id="${l.id}" style="font-size:12px; padding:4px 10px;">Release this date</button>
               </div>`;
             }
             return out;
-          })()}
+          }).join("")}
           <div class="muted small lead-extra">Submitted ${fmtDateTime(l.created_at)}</div>
           ${l.quote_amount && !isConfirmedOrDone ? `<div class="muted small mono lead-extra" style="margin-top:6px;">Quoted: ${inr(l.quote_amount)}${l.last_quoted_at ? ` <span class="muted">— sent ${fmtDate(l.last_quoted_at.slice(0, 10))}</span>` : ""}${l.quote_count > 1 ? ` <span class="muted">(${l.quote_count} quotes sent — see history in Quotation)</span>` : ""}</div>` : ""}
           ${(() => {
@@ -3157,12 +3210,12 @@ async function renderLeadsLog(main, skipRefresh) {
               <div><span class="muted small">Balance</span><div class="mono" style="color:${balance > 0 ? "#A6432B" : "#1C7A80"};">${inr(balance)}</div></div>
             </div>
           ` : ""}
-          ${isConfirmedOrDone ? `
+          ${isConfirmedOrDone && !combo ? `
             ${(l.event_time || l.soundcheck_time) ? `<div class="muted small" style="margin-top:6px;">${l.soundcheck_time ? `SC ${fmtTimeHM(l.soundcheck_time)}` : ""}${l.soundcheck_time && l.event_time ? " · " : ""}${l.event_time ? `Event ${fmtTimeHM(l.event_time)}` : ""}</div>` : ""}
             ${l.venue ? `<div class="muted small">📍 ${l.venue}</div>` : ""}
           ` : ""}
           <div class="lead-card-actions">
-            ${hub ? `<button class="btn-primary open-event-btn" data-lead-id="${l.id}">📂 Open event</button>` : `<button class="btn-ghost lead-detail-btn" data-lead-id="${l.id}">📋 Details</button>`}
+            ${hub && perDay ? "" : hub ? `<button class="btn-primary open-event-btn" data-lead-id="${l.id}">📂 Open event</button>` : `<button class="btn-ghost lead-detail-btn" data-lead-id="${l.id}">📋 Details</button>`}
             ${hasAccountsAccess() && (l.stage === "New" || l.stage === "Follow-up" || l.stage === "Interested" || l.stage === "Tentative") ? `<button class="btn-ghost quote-lead-btn" data-lead-id="${l.id}">Quote</button>` : ""}
             ${(l.stage === "New" || l.stage === "Follow-up" || l.stage === "Interested" || l.stage === "Tentative" || l.stage === "Not Interested") && l.phone ? `<button class="btn-ghost followup-btn" data-lead-id="${l.id}">💬 Follow up</button>` : ""}
             ${hasLeadsAccess() && (OPEN_STAGES.includes(l.stage) || (wasTurnedDown(l) && (l.phone || l.email))) ? `<button class="btn-ghost turn-down-btn" data-lead-id="${l.id}">🙏 ${wasTurnedDown(l) ? "Turn-down message" : "Turn down"}</button>` : ""}
@@ -3274,7 +3327,7 @@ async function renderLeadsLog(main, skipRefresh) {
   main.querySelectorAll(".followup-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const lead = LEADS.find((l) => l.id === btn.dataset.leadId);
-      if (dateClashes(lead).length && lead.stage !== "Not Interested") { confirmDateClash(lead, () => doFollowup(lead)); return; }
+      if (cardClashes(lead).length && lead.stage !== "Not Interested") { confirmDateClash(lead, () => doFollowup(lead)); return; }
       doFollowup(lead);
     });
     async function doFollowup(lead) {
@@ -3283,17 +3336,15 @@ async function renderLeadsLog(main, skipRefresh) {
       const tpl = MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default;
       const msg = fillTemplate(tpl, {
         firstName,
-        experience: packageName(lead.event_type),
-        dateClause: lead.date ? ` on ${fmtDate(lead.date)}` : "",
+        experience: bookingLabel(lead),
+        dateClause: bookingDateClause(lead),
       });
       const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
       if (digitsOnly) goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(msg)}`);
       try {
         const updated = await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
         const wasNotInterested = lead.stage !== "Not Interested" && updated.stage === "Not Interested";
-        lead.last_followup_at = updated.last_followup_at;
-        lead.followup_count = updated.followup_count;
-        lead.stage = updated.stage;
+        cardDates(lead).forEach((d) => Object.assign(d, { last_followup_at: updated.last_followup_at, followup_count: updated.followup_count, stage: updated.stage, not_interested_reason: updated.not_interested_reason }));
         lead.notes = updated.notes;
         renderLeadsLog(main, true);
         if (wasNotInterested) alert(`${lead.name} has been moved to Not Interested — it reached the follow-up limit with no response.`);
@@ -3309,9 +3360,7 @@ async function renderLeadsLog(main, skipRefresh) {
       try {
         const updated = await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
         const wasNotInterested = lead.stage !== "Not Interested" && updated.stage === "Not Interested";
-        lead.last_followup_at = updated.last_followup_at;
-        lead.followup_count = updated.followup_count;
-        lead.stage = updated.stage;
+        cardDates(lead).forEach((d) => Object.assign(d, { last_followup_at: updated.last_followup_at, followup_count: updated.followup_count, stage: updated.stage, not_interested_reason: updated.not_interested_reason }));
         lead.notes = updated.notes;
         renderLeadsLog(main, true);
         if (wasNotInterested) alert(`${lead.name} has been moved to Not Interested — it reached the follow-up limit with no response.`);
@@ -3337,7 +3386,7 @@ async function renderLeadsLog(main, skipRefresh) {
       try {
         const updated = await api(`/api/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ snoozeUntil: input.value }) });
         const lead = LEADS.find((l) => l.id === leadId);
-        if (lead) lead.snooze_until = updated.snooze_until;
+        if (lead) cardDates(lead).forEach((d) => { d.snooze_until = updated.snooze_until; });
         renderLeadsLog(main, true);
       } catch (err) {
         alert(err.message);
@@ -3352,7 +3401,7 @@ async function renderLeadsLog(main, skipRefresh) {
       try {
         const updated = await api(`/api/leads/${leadId}`, { method: "PATCH", body: JSON.stringify({ snoozeUntil: null }) });
         const lead = LEADS.find((l) => l.id === leadId);
-        if (lead) lead.snooze_until = updated.snooze_until;
+        if (lead) cardDates(lead).forEach((d) => { d.snooze_until = updated.snooze_until; });
         renderLeadsLog(main, true);
       } catch (err) {
         alert("Couldn't clear — check your connection and try again.");
@@ -3455,17 +3504,25 @@ async function renderLeadsLog(main, skipRefresh) {
 
   main.querySelectorAll(".delete-lead-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const name = btn.dataset.leadName;
+      const lead = LEADS.find((l) => l.id === btn.dataset.leadId);
+      let picked = [lead], name = btn.dataset.leadName;
+      if (lead && cardDates(lead).length > 1) {
+        picked = await pickComboDates(lead, { title: "Delete which?", all: "The whole booking — every date", one: "Only" });
+        if (!picked) return;
+        name = `${lead.name} — ${joinAnd(picked.map((d) => `${packageName(d.event_type)}, ${fmtDate(d.date)}`))}`;
+      }
       if (!confirm(`Permanently delete "${name}" and everything tied to it — tasks, documents, expenses, payments, quotes, team assignments? This cannot be undone.`)) return;
       if (!confirm(`Are you absolutely sure you want to delete "${name}"? This is your last chance to cancel.`)) return;
       btn.disabled = true;
       try {
-        await api(`/api/leads/${btn.dataset.leadId}`, { method: "DELETE" });
+        // The main date goes last, so the price isn't handed to a date that's about to go too.
+        for (const d of picked.slice().sort((x, y) => (x.is_combo_primary || 0) - (y.is_combo_primary || 0))) await api(`/api/leads/${d ? d.id : btn.dataset.leadId}`, { method: "DELETE" });
         await refreshLeads();
         renderMain();
       } catch (err) {
         alert(err.message);
-        btn.disabled = false;
+        await refreshLeads().catch(() => {});
+        renderMain();
       }
     });
   });
@@ -3540,9 +3597,21 @@ async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {
   }
   if (newStage === "Confirmed") return openConfirmEventModal(lead);
   if (newStage === "Tentative") return openTentativeRateModal(lead);
+  let alsoCancel = [];
+  if (newStage === "Cancelled" && OPEN_STAGES.includes(lead.stage) && cardDates(lead).length > 1) {
+    const picked = await pickComboDates(lead, { title: "Cancel which?", all: "The whole booking — every date", one: "Only" });
+    if (!picked) return done();
+    if (picked.length === 1 && picked[0].id !== lead.id) return changeLeadStageOne(picked[0], newStage, { busy, done });
+    alsoCancel = picked.filter((d) => d.id !== lead.id);
+    if (alsoCancel.length && comboMain(lead).id !== lead.id) { const m = picked.find((d) => d.id === comboMain(lead).id); if (m) { alsoCancel = picked.filter((d) => d.id !== m.id); lead = m; } }
+  }
+  return changeLeadStageOne(lead, newStage, { busy, done, alsoCancel });
+}
+async function changeLeadStageOne(lead, newStage, { busy, done, alsoCancel = [] }) {
+  const leadId = lead.id;
   let cancellationReason, cancelDecision = null;
   // The combo's main date is being cancelled but other dates go ahead: its price and payments move to the next date first.
-  if (newStage === "Cancelled" && lead.combo_group_id && comboMain(lead).id === lead.id) {
+  if (newStage === "Cancelled" && !alsoCancel.length && lead.combo_group_id && comboMain(lead).id === lead.id) {
     const next = comboDates(lead).find((x) => x.id !== lead.id);
     if (next) {
       if (!confirm(`${fmtDate(lead.date)} carries this combo's price and payments, and ${fmtDate(next.date)} is still on.\n\nOK — move the price and payments to ${fmtDate(next.date)}, then cancel only ${fmtDate(lead.date)}\nCancel — don't change anything`)) return done();
@@ -3577,6 +3646,7 @@ async function changeLeadStage(lead, newStage, { busy = () => {}, done = () => {
         ...(notInterestedReason !== undefined ? { notInterestedReason: notInterestedReason || null } : {}),
       }),
     });
+    for (const d of alsoCancel) await api(`/api/leads/${d.id}`, { method: "PATCH", body: JSON.stringify({ stage: "Cancelled", cancellation_reason: cancellationReason || null, ...(cancelDecision ? { cancelled_by: cancelDecision.cancelledBy } : {}) }) });
     if (cancelDecision && cancelDecision.retained !== null) {
       await api(`/api/leads/${leadId}/cancel-settlement`, { method: "POST", body: JSON.stringify({ retainedAmount: cancelDecision.retained, cancelledBy: cancelDecision.cancelledBy, notes: cancelDecision.notes }) });
     }
@@ -3742,7 +3812,7 @@ function isSupportMember(m) {
   return String([m.instruments, m.role].filter(Boolean).join(",")).split(/[,&/]+/).map((x) => x.trim().toLowerCase()).some((x) => x && roles.includes(x));
 }
 const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}/-`;
-function buildQuoteText({ eventType, format, location, date, occasion, guests, duration, setPieces, formatType, charges, firstName, remarks, isB2b, b2bCharges, crew = [] }) {
+function buildQuoteText({ eventType, format, location, date, occasion, guests, duration, setPieces, formatType, charges, firstName, remarks, isB2b, b2bCharges, crew = [], days = null }) {
   const crewOn = quoteCrewRoles().filter((r) => crew.includes(r.name)), crewSum = crewSumOf(crew);
   if (charges && crewSum) { const base = Number(charges); charges = base + crewSum; if (isB2b) b2bCharges = Number(b2bCharges ?? (base - B2B_DISCOUNT)) + crewSum; }
   const team = (Number(setPieces) || 0) + crewOn.length;
@@ -3792,6 +3862,11 @@ Warmly,
 📷 Instagram: https://www.instagram.com/togetheroutloudclub
 🌐 togetheroutloud.in`;
   let tpl = MESSAGE_TEMPLATES[`quotation_${eventType}`] || fallback;
+  // A combo lists every date under the date line, each with its format.
+  if (days) {
+    date = "\n" + days.map((d) => `• ${d.format}: ${d.date}`).join("\n");
+    tpl = tpl.replace(/\bDate(\s*:\*?)[ \t]*\{date\}/, "Dates$1{date}");
+  }
   if (crewBlock && !tpl.includes("{crewBlock}")) tpl = /[^\n]*\{amountLine\}/.test(tpl) ? tpl.replace(/([^\n]*\{amountLine\})/, "{crewBlock}$1") : tpl + "\n{crewBlock}";
   return fillTemplate(tpl, {
     crewBlock,
@@ -3931,8 +4006,8 @@ function openQuoteViewModal(q) {
 async function renderQuotation(main) {
   main.innerHTML = `<div class="view-head"><div><h2>Quotation</h2></div></div><p class="muted">Loading…</p>`;
   await refreshLeads();
-  const quotable = LEADS.filter((l) => l.stage !== "Completed");
-  const preselect = quotable.find((l) => l.id === quotationLeadId) ? quotationLeadId : (quotable[0]?.id || null);
+  const quotable = leadCards(LEADS).filter((l) => l.stage !== "Completed");
+  const preselect = (quotable.find((l) => cardSome(l, (d) => d.id === quotationLeadId)) || quotable[0])?.id || null;
   quotationLeadId = null; // one-shot — doesn't stick if the user later opens Quotation from the nav
 
   main.innerHTML = `
@@ -3943,17 +4018,18 @@ async function renderQuotation(main) {
       <div class="card">
         <label>Lead</label>
         <select id="leadSelect">
-          ${quotable.map((l) => `<option value="${l.id}" ${l.id === preselect ? "selected" : ""}>${l.name}${l.is_b2b ? " [B2B]" : ""} — ${fmtDate(l.date)}${l.city ? `, ${l.city}` : ""}</option>`).join("")}
+          ${quotable.map((l) => `<option value="${l.id}" ${l.id === preselect ? "selected" : ""}>${l.name}${l.is_b2b ? " [B2B]" : ""} — ${cardDates(l).length > 1 ? "Combo: " : ""}${bookingDates(l)}${l.city ? `, ${l.city}` : ""}</option>`).join("")}
         </select>
         <div id="leadB2bBadge" style="display:none; margin-top:6px;"><span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:2px 8px; font-size:11px; font-weight:600;">B2B lead — quote will show both rates</span></div>
         <div id="leadContextCard" style="margin:10px 0 4px; padding:10px 12px; background:#FBEFD9; border-radius:6px; font-size:12.5px; display:none;"></div>
         <label style="margin-top:10px;">Package</label>
         <select id="qPackage">${CONFIG.packages.map((p) => `<option value="${p.id}">${p.name}</option>`).join("")}</select>
-        <p class="muted small" style="margin-top:2px; margin-bottom:0;">Defaults to what they originally asked about — change it if they've since asked for something different (e.g. Bhajan Jamming → Musical Pheras). Sending this quote updates the lead to this package.</p>
+        <p class="muted small" style="margin-top:2px; margin-bottom:0;">Defaults to what they originally asked about — change it if they've since asked for something different (e.g. Bhajan Jamming → Musical Pheras). <span id="qPkgNote">Sending this quote updates the lead to this package.</span></p>
         <div class="row-2" style="margin-top:14px;">
           <div><label>Location</label><input id="qLocation" placeholder="e.g. Siliguri" /></div>
-          <div><label>Date</label><input id="qDate" placeholder="e.g. 14th September 2026" /></div>
+          <div id="qDateWrap"><label>Date</label><input id="qDate" placeholder="e.g. 14th September 2026" /></div>
         </div>
+        <div id="qDaysWrap" class="combo-days" style="display:none;"></div>
         <label>Occasion</label>
         <input id="qOccasion" placeholder="e.g. Wedding" />
         <div class="row-2">
@@ -4054,6 +4130,29 @@ async function renderQuotation(main) {
   // Tracks whether the user has manually typed into the B2B charges field —
   // once they have, auto-pricing stops overwriting it. Reset on lead/package change.
   let b2bChargesTouched = false;
+  // A combo's dates in this quote ({ type, format, date }), or null for a single date. quoteDefault is the package it opens with.
+  let quoteDays = null, quoteDefault = "";
+  const quoteFormat = () => {
+    const pkg = main.querySelector("#qPackage").value;
+    return quoteDays && pkg === quoteDefault && pkg !== "jam_pheras_both" ? joinAnd([...new Set(quoteDays.map((d) => d.format))]) : packageName(pkg);
+  };
+  // The Format line follows the combo's name unless another format was picked by hand.
+  const quoteFormatType = () => { const v = main.querySelector("#qFormatType").value; return v === packageName(main.querySelector("#qPackage").value) ? quoteFormat() : v; };
+  function setQuoteDays(lead) {
+    const dates = cardDates(lead);
+    quoteDays = dates.length > 1 ? dates.map((d) => ({ type: d.event_type, format: packageName(d.event_type), date: fmtDate(d.alt_date || d.date) })) : null;
+    const types = [...new Set(dates.map((d) => d.event_type))];
+    quoteDefault = types.length === 2 && types.includes("jam") && types.includes("pheras") ? "jam_pheras_both" : types.find((t) => t !== "pheras") || types[0];
+    main.querySelector("#qDateWrap").style.display = quoteDays ? "none" : "";
+    main.querySelector("#qPkgNote").textContent = quoteDays ? "One quote covers every date below; each date keeps its own format." : "Sending this quote updates the lead to this package.";
+    const wrap = main.querySelector("#qDaysWrap");
+    wrap.style.display = quoteDays ? "" : "none";
+    if (!quoteDays) return;
+    wrap.innerHTML = `<div class="small" style="color:#8A5FA8; font-weight:600;">🔗 Combo — ${quoteDays.length} dates in this quote</div>${quoteDays.map((d, i) => `<div class="combo-day combo-day-top"><label for="qDay${i}" style="margin:0;">${escH(d.format)}</label><input id="qDay${i}" data-day="${i}" value="${escH(d.date)}" style="max-width:190px;" /></div>`).join("")}`;
+    const join = () => { main.querySelector("#qDate").value = quoteDays.every((d) => d.date.trim()) ? quoteDaysText(quoteDays) : ""; };
+    wrap.querySelectorAll("[data-day]").forEach((inp) => inp.addEventListener("input", () => { quoteDays[inp.dataset.day].date = inp.value; join(); }));
+    join();
+  }
   main.querySelector("#qB2bCharges").addEventListener("input", () => { b2bChargesTouched = true; });
 
   // Looks up the fixed rate for this lead's format + musician count, if one exists,
@@ -4073,7 +4172,12 @@ async function renderQuotation(main) {
     const selectedPackage = main.querySelector("#qPackage").value;
     const pcs = main.querySelector("#qSet").value;
     if (!selectedPackage || !pcs) return;
-    const rate = CONFIG.pricing?.[selectedPackage]?.[pcs];
+    let rate = CONFIG.pricing?.[selectedPackage]?.[pcs];
+    // Dates with no combo rate of their own: each date's rate added up.
+    if (quoteDays && selectedPackage === quoteDefault && selectedPackage !== "jam_pheras_both") {
+      const each = quoteDays.map((d) => CONFIG.pricing?.[d.type]?.[pcs]);
+      rate = each.every((r) => r !== undefined) ? each.reduce((t, r) => t + Number(r), 0) : undefined;
+    }
     if (rate !== undefined) main.querySelector("#qCharges").value = rate;
     if (rate !== undefined && !b2bChargesTouched) main.querySelector("#qB2bCharges").value = rate - B2B_DISCOUNT;
   }
@@ -4099,13 +4203,14 @@ async function renderQuotation(main) {
     main.querySelector("#qLocation").value = lead.city || "";
     // If the client offered an alternative date, the quote is for that date.
     main.querySelector("#qDate").value = fmtDate(lead.alt_date || lead.date);
+    setQuoteDays(lead);
     main.querySelector("#qOccasion").value = lead.occasion || "";
     main.querySelector("#qGuests").value = lead.guest_range || "";
     // Reset to whatever package this lead is currently on — if it was
     // changed for a re-quote last time, this lead's own record already
     // reflects that, so this always starts from their latest known ask.
-    main.querySelector("#qPackage").value = lead.event_type;
-    main.querySelector("#qSubject").value = `Quotation for ${packageName(lead.event_type)} — Together, Out Loud`;
+    main.querySelector("#qPackage").value = quoteDefault;
+    main.querySelector("#qSubject").value = `Quotation for ${quoteFormat()} — Together, Out Loud`;
     main.querySelector("#qSet").value = "";
     main.querySelector("#qCharges").value = "";
     main.querySelector("#qB2bCharges").value = "";
@@ -4147,14 +4252,15 @@ async function renderQuotation(main) {
     const isPheras = selectedPackage === "pheras";
     main.querySelector("#qBody").value = buildQuoteText({
       eventType: selectedPackage,
-      format: packageName(selectedPackage),
+      format: quoteFormat(),
+      days: quoteDays,
       location: main.querySelector("#qLocation").value,
       date: main.querySelector("#qDate").value,
       occasion: main.querySelector("#qOccasion").value,
       guests: main.querySelector("#qGuests").value,
       duration: isPheras ? "" : main.querySelector("#qDuration").value,
       setPieces: main.querySelector("#qSet").value,
-      formatType: isPheras ? "" : main.querySelector("#qFormatType").value,
+      formatType: isPheras ? "" : quoteFormatType(),
       charges: main.querySelector("#qCharges").value,
       remarks: main.querySelector("#qRemarks").value,
       firstName: lead ? leadFirstName(lead) : "",
@@ -4166,7 +4272,7 @@ async function renderQuotation(main) {
 
   leadSelect.addEventListener("change", () => { prefillFromLead(); generateDraft(); });
   main.querySelector("#qPackage").addEventListener("change", (e) => {
-    main.querySelector("#qSubject").value = `Quotation for ${packageName(e.target.value)} — Together, Out Loud`;
+    main.querySelector("#qSubject").value = `Quotation for ${quoteFormat()} — Together, Out Loud`;
     updatePackageDependentFields();
     applyStandardPricing();
     crewTouched = false;
@@ -4316,7 +4422,8 @@ async function renderQuotation(main) {
   function quoteFormFields() {
     const lead = LEADS.find((l) => l.id === leadSelect.value);
     return {
-      format: packageName(main.querySelector("#qPackage").value),
+      format: quoteFormat(),
+      days: quoteDays,
       location: main.querySelector("#qLocation").value,
       eventDate: main.querySelector("#qDate").value,
       guests: main.querySelector("#qGuests").value,
@@ -4367,13 +4474,14 @@ async function renderQuotation(main) {
         clientName: lead ? lead.name : "Client",
         date: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }),
         fields: {
-          format: packageName(main.querySelector("#qPackage").value),
+          format: quoteFormat(),
+          days: quoteDays,
           location: main.querySelector("#qLocation").value,
           eventDate: main.querySelector("#qDate").value,
           guests: main.querySelector("#qGuests").value,
           duration: main.querySelector("#qDuration").value,
           pcs: main.querySelector("#qSet").value,
-          formatType: main.querySelector("#qFormatType").value,
+          formatType: quoteFormatType(),
           charges: main.querySelector("#qCharges").value ? Number(main.querySelector("#qCharges").value) + quoteCrewSum() : "",
           isB2b: !!(lead && lead.is_b2b),
           b2bCharges: main.querySelector("#qB2bCharges").value ? Number(main.querySelector("#qB2bCharges").value) + quoteCrewSum() : "",
@@ -4804,6 +4912,48 @@ function comboMain(lead) {
   if (!lead || !lead.combo_group_id) return lead;
   const all = LEADS.filter((x) => x.combo_group_id === lead.combo_group_id).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   return all.find((x) => x.is_combo_primary) || all[0] || lead;
+}
+// ---- One card per booking ----
+// A combo's dates that stand at the same point (all still open, all confirmed, all not interested) are shown and
+// handled as one card. Completed and cancelled dates keep a card each: every one has its own wrap-up or refund.
+const cardBucket = (l) => (OPEN_STAGES.includes(l.stage) ? "open" : ["Confirmed", "Not Interested"].includes(l.stage) ? l.stage : null);
+function cardDates(lead) {
+  if (!lead || !lead.combo_group_id) return lead ? [lead] : [];
+  const b = cardBucket(lead);
+  if (!b) return [lead];
+  const all = LEADS.filter((x) => x.combo_group_id === lead.combo_group_id && cardBucket(x) === b).sort((x, y) => String(x.date).localeCompare(String(y.date)));
+  return all.some((x) => x.id === lead.id) ? all : [lead];
+}
+// The date that stands for the card: the one with the price, failing that the earliest.
+function cardLead(lead) { const d = cardDates(lead); return d.find((x) => x.is_combo_primary) || d[0]; }
+const cardSome = (lead, fn) => cardDates(lead).some(fn);
+function leadCards(list) {
+  const seen = new Set(), out = [];
+  for (const l of list) { const c = cardLead(l); if (!seen.has(c.id)) { seen.add(c.id); out.push(c); } }
+  return out;
+}
+const bookingDates = (lead) => joinAnd([...new Set(cardDates(lead).map((d) => fmtDate(d.date)))]);
+const bookingFormats = (lead) => joinAnd([...new Set(cardDates(lead).map((d) => packageName(d.event_type)))]);
+// For messages: "Bhajan Jamming (19 Jun 2027) & Musical Pheras (20 Jun 2027)", with no separate date after it.
+const bookingLabel = (lead) => { const d = cardDates(lead); return d.length > 1 ? joinAnd(d.map((x) => `${packageName(x.event_type)} (${fmtDate(x.date)})`)) : packageName(lead.event_type); };
+const bookingDateClause = (lead) => (cardDates(lead).length > 1 || !lead.date ? "" : ` on ${fmtDate(lead.date)}`);
+// Asks which dates of a combo an action is for. Resolves to the leads picked, or null.
+function pickComboDates(lead, { title, all, one }) {
+  const dates = cardDates(lead);
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    host.innerHTML = `<div class="modal-overlay" style="z-index:3000;"><div class="modal-card" role="dialog" aria-modal="true" style="max-width:420px;">
+      <div class="modal-head"><h3>${escH(title)}</h3><button class="icon-btn" aria-label="Close" data-pick="">${ICON_X}</button></div>
+      <div class="modal-body modal-simple"><p class="muted small" style="margin-top:0;">${escH(lead.name)} has ${dates.length} dates in this booking.</p>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button class="btn-primary" data-pick="all">${escH(all)}</button>
+          ${dates.map((d) => `<button class="btn-ghost" data-pick="${d.id}">${escH(one)} ${escH(packageName(d.event_type))} · ${fmtDate(d.date)}</button>`).join("")}
+        </div></div></div></div>`;
+    document.body.appendChild(host);
+    const end = (v) => { host.remove(); resolve(v); };
+    host.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => end(b.dataset.pick === "all" ? dates : dates.filter((d) => d.id === b.dataset.pick).length ? dates.filter((d) => d.id === b.dataset.pick) : null)));
+    host.querySelector(".modal-overlay").addEventListener("click", (e) => { if (e.target.classList.contains("modal-overlay")) end(null); });
+  });
 }
 const isComboSecondary = (lead) => !!(lead && lead.combo_group_id && comboMain(lead).id !== lead.id);
 
@@ -12099,7 +12249,7 @@ function leadContactCount(lead) {
 }
 
 function todayFollowUps() {
-  return LEADS.filter(isDueToday)
+  return leadCards(LEADS).filter(isDueToday)
     .sort((a, b) => (a.last_followup_at || "").localeCompare(b.last_followup_at || "") || (a.created_at || "").localeCompare(b.created_at || ""))
     .map((l) => ({ lead: l, detail: quoteExpiry(l)?.text || (l.last_followup_at ? `Last followed up ${timeAgo(l.last_followup_at)}` : "Never followed up"), tone: l.last_followup_at ? "warn" : "danger" }));
 }
@@ -12226,7 +12376,8 @@ function todayRowHtml(sectionId, row) {
     </button>`;
   }
   const l = row.lead;
-  const meta = [packageName(l.event_type), (l.city || "").trim(), l.date ? fmtDate(l.date) : ""].filter(Boolean).join(" · ");
+  const whole = sectionId === "followups" && cardDates(l).length > 1;
+  const meta = [whole ? bookingLabel(l) : packageName(l.event_type), (l.city || "").trim(), l.date && !whole ? fmtDate(l.date) : ""].filter(Boolean).join(" · ");
   return `<button class="today-row" data-today-section="${sectionId}" data-lead-id="${escH(l.id)}">
     <span class="today-row-main"><b>${escH(l.name)}</b><span class="muted small">${escH(meta)}</span></span>
     <span class="today-row-tag today-tone-${row.tone}">${escH(row.detail)}</span>
@@ -14996,7 +15147,7 @@ async function renderDocuments(main) {
 // confirmation), just what's being held and what it covers.
 function openTentativeRateModal(lead) {
   const root = document.getElementById("modalRoot");
-  const conflict = LEADS.find((l) => l.id !== lead.id && (l.stage === "Confirmed" || l.stage === "Tentative") && l.date === lead.date);
+  const conflict = LEADS.find((l) => l.id !== lead.id && !(lead.combo_group_id && l.combo_group_id === lead.combo_group_id) && (l.stage === "Confirmed" || l.stage === "Tentative") && l.date === lead.date);
 
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
@@ -15004,6 +15155,7 @@ function openTentativeRateModal(lead) {
         <div class="modal-head"><h3>Tentative hold — ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small">This moves the lead to Tentative and records the rate being held — not locked in yet.</p>
+          ${OPEN_STAGES.includes(lead.stage) && cardDates(lead).length > 1 ? `<div class="small" style="background:#F3ECF8; color:#6B4488; padding:8px 10px; border-radius:6px; margin-bottom:10px;">🔗 Holds every date of this combo: <b>${bookingLabel(lead)}</b>${cardDates(lead).flatMap((d) => dateClashes(d).filter((o) => d.id !== lead.id && ["Confirmed", "Tentative"].includes(o.stage)).map((o) => `<br>⚠️ ${escH(o.name)} is already ${o.stage} on ${fmtDate(d.date)}`)).join("")}</div>` : ""}
           ${conflict ? `
             <div style="background:#FFF4E5; color:#8A5A1F; padding:10px 12px; border-radius:6px; font-size:13px; margin-bottom:12px;">
               ⚠️ ${conflict.name} is already ${conflict.stage} for ${fmtDate(lead.date)}. Double-check before holding another event the same day.
@@ -15053,7 +15205,8 @@ function openTentativeRateModal(lead) {
 
 function openConfirmEventModal(lead, rateHint) {
   const root = document.getElementById("modalRoot");
-  const conflict = LEADS.find((l) => l.id !== lead.id && (l.stage === "Confirmed" || l.stage === "Tentative") && l.date === lead.date);
+  const others = OPEN_STAGES.includes(lead.stage) ? cardDates(lead).filter((d) => d.id !== lead.id) : []; // the combo's other dates, confirmed together
+  const conflict = LEADS.find((l) => l.id !== lead.id && !(lead.combo_group_id && l.combo_group_id === lead.combo_group_id) && (l.stage === "Confirmed" || l.stage === "Tentative") && l.date === lead.date);
 
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
@@ -15061,6 +15214,9 @@ function openConfirmEventModal(lead, rateHint) {
         <div class="modal-head"><h3>Confirm ${lead.name}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <p class="muted small">This moves the lead to Confirmed and records the final closed rate.</p>
+          ${others.length ? `<div class="combo-days" style="margin-bottom:12px;"><div class="small" style="color:#8A5FA8; font-weight:600;">🔗 Dates in this combo — untick one that isn't confirmed yet</div>
+            <div class="combo-day"><b>✓ ${packageName(lead.event_type)}</b> · ${fmtDate(lead.date)}</div>
+            ${others.map((d) => `<div class="combo-day combo-day-top"><label style="display:flex; gap:8px; align-items:center; margin:0; font-weight:500;"><input type="checkbox" data-also="${d.id}" checked style="width:18px; height:18px;" /><span><b>${packageName(d.event_type)}</b> · ${fmtDate(d.date)}${dateClashes(d).filter((o) => ["Confirmed", "Tentative"].includes(o.stage)).map((o) => `<br><span class="small" style="color:#A6432B;">⚠️ ${escH(o.name)} is already ${o.stage} that day</span>`).join("")}</span></label><input type="time" data-also-time="${d.id}" aria-label="Event time, ${escH(packageName(d.event_type))}" value="${d.event_time || ""}" style="max-width:130px;" /></div>`).join("")}</div>` : ""}
           ${conflict ? `
             <div style="background:#FFF4E5; color:#8A5A1F; padding:10px 12px; border-radius:6px; font-size:13px; margin-bottom:12px;">
               ⚠️ ${conflict.name} is already ${conflict.stage} for ${fmtDate(lead.date)}. Double-check before confirming another event the same day.
@@ -15116,7 +15272,7 @@ function openConfirmEventModal(lead, rateHint) {
   root.querySelector("#submitModal").addEventListener("click", async () => {
     const finalAmount = root.querySelector("#ceAmount").value;
     const chosenDate = root.querySelector("#ceDateChoice")?.value || lead.date;
-    const stillConflicting = LEADS.find((l) => l.id !== lead.id && (l.stage === "Confirmed" || l.stage === "Tentative") && l.date === chosenDate);
+    const stillConflicting = LEADS.find((l) => l.id !== lead.id && !(lead.combo_group_id && l.combo_group_id === lead.combo_group_id) && (l.stage === "Confirmed" || l.stage === "Tentative") && l.date === chosenDate);
     if (stillConflicting && !confirm(`${stillConflicting.name} is already ${stillConflicting.stage} for this date. Confirm ${lead.name} anyway?`)) {
       return;
     }
@@ -15129,6 +15285,12 @@ function openConfirmEventModal(lead, rateHint) {
       await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify(secondary
         ? { stage: "Confirmed", date: chosenDate, ...eventDay }
         : { stage: "Confirmed", finalAmount: finalAmount || null, date: chosenDate, rateInclusions: JSON.stringify(readRateInclusions(root, "ce")), rateNote: root.querySelector("#ceRateNote").value.trim() || null, balanceDueDate: root.querySelector("#ceBalanceDue").value || null, ...eventDay }) });
+      for (const d of others) {
+        if (!root.querySelector(`[data-also="${d.id}"]`).checked) continue;
+        const t = root.querySelector(`[data-also-time="${d.id}"]`).value;
+        try { await api(`/api/leads/${d.id}`, { method: "PATCH", body: JSON.stringify({ stage: "Confirmed", ...(t ? { eventTime: t } : {}), ...(venue && !d.venue ? { venue } : {}) }) }); }
+        catch (err) { alert(`${packageName(d.event_type)} on ${fmtDate(d.date)} couldn't be confirmed: ${err.message}. Confirm it from its card in Leads.`); }
+      }
       const advanceAmount = secondary ? "" : root.querySelector("#ceAdvanceAmount").value;
       if (advanceAmount && Number(advanceAmount) > 0) {
         try {
@@ -15197,8 +15359,8 @@ async function openTentativeConfirmInfoModal(lead) {
   let message = fillTemplate(tpl, {
     firstName,
     clientName: lead.name || "",
-    experience: packageName(lead.event_type),
-    date: fmtDate(lead.date) + (startTime && !tpl.includes("{eventTime}") ? ` at ${startTime}` : ""),
+    experience: bookingFormats(lead),
+    date: cardDates(lead).length > 1 ? bookingDates(lead) : fmtDate(lead.date) + (startTime && !tpl.includes("{eventTime}") ? ` at ${startTime}` : ""),
     eventTime: startTime,
     cityClause: lead.city ? ` in ${lead.city}` : "",
     bankDetails: MESSAGE_TEMPLATES.bank_details || "",
@@ -16854,6 +17016,7 @@ function openEditLeadModal(leadId) {
       <div class="modal-card">
         <div class="modal-head"><h3>Edit lead</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
+          ${cardDates(lead).length > 1 ? `<div class="combo-days" style="margin:0 0 12px;"><div class="small" style="color:#8A5FA8; font-weight:600;">🔗 Combo — which date are you editing?</div><div style="display:flex; gap:6px; flex-wrap:wrap;">${cardDates(lead).map((d) => `<button type="button" class="${d.id === lead.id ? "btn-primary" : "btn-ghost"}" data-edit-date="${d.id}" aria-pressed="${d.id === lead.id}" style="font-size:12.5px; padding:6px 10px;">${packageName(d.event_type)} · ${fmtDate(d.date)}</button>`).join("")}</div></div>` : ""}
           ${nameFieldsHtml("m", lead)}
           <label>Booking type</label>
           <select id="mIsB2b">
@@ -16901,7 +17064,7 @@ function openEditLeadModal(leadId) {
             <label style="margin-top:10px;">Anything else to note? (optional)</label>
             <input id="mRateNote" value="${lead.rate_note || ""}" placeholder="e.g. Hotel only for the lead artist, not the full band" />
           ` : ""}
-          ${lead.combo_group_id ? `<p class="muted small">This event is part of a combo booking. Editing the format/date here only changes this one event — the shared client details are separate per event.</p>` : ""}
+          ${lead.combo_group_id ? `<p class="muted small">🔗 Combo: name, phone, email, booking type and occasion change on every date. Format, date, time, city, guests and band size change only on this one.</p>` : ""}
           <p class="muted small">📌 Use the sticky note on the lead card to jot quick notes — no need to open Edit for that.</p>
         </div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Cancel</button><button class="btn-primary" id="submitModal">Save changes</button></div>
@@ -16916,6 +17079,13 @@ function openEditLeadModal(leadId) {
     root.querySelector("#mOccasionOtherWrap").style.display = e.target.value === "Other" ? "block" : "none";
   });
   wireDateWarn(root, lead.id, lead.combo_group_id);
+  const editState = () => JSON.stringify([...root.querySelectorAll("input, select, textarea")].map((x) => (x.type === "checkbox" ? x.checked : x.value)));
+  const editStart = editState();
+  root.querySelectorAll("[data-edit-date]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.editDate === leadId || (editState() !== editStart && !confirm("Switch dates without saving your changes?"))) return;
+    root.innerHTML = "";
+    openEditLeadModal(b.dataset.editDate);
+  }));
   root.querySelector("#submitModal").addEventListener("click", async () => {
     const { firstName, lastName, name } = readNameFields(root, "m");
     if (!firstName) return alert("First name is required.");

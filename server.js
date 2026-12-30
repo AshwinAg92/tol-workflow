@@ -3087,6 +3087,33 @@ app.post("/api/leads/combo", requireAuth, requireSection("leads"), async (req, r
   }
 });
 
+// A combo is one booking kept as one lead per date. While its dates are all still open (or all turned down) they move together:
+// the status, follow-ups and snooze set on one date go to the others, and so do the client's own details wherever they matched.
+// Confirming, cancelling and completing stay per date.
+const COMBO_OPEN = ["New", "Follow-up", "Interested", "Tentative"];
+const COMBO_CLIENT_FIELDS = ["name", "first_name", "last_name", "phone", "email", "whatsapp_number", "is_b2b", "occasion", "occasion_other"];
+async function syncComboDates(req, before, after, body = {}) {
+  if (!before.combo_group_id) return;
+  const sibs = (await pool.query("SELECT * FROM leads WHERE combo_group_id = $1 AND id <> $2 AND stage NOT IN ('Completed','Cancelled')", [before.combo_group_id, before.id])).rows;
+  const same = (a, b) => String(a ?? "") === String(b ?? "");
+  for (const s of sibs) {
+    const set = {};
+    for (const f of COMBO_CLIENT_FIELDS) if (!same(before[f], after[f]) && same(before[f], s[f])) set[f] = after[f];
+    const together = (COMBO_OPEN.includes(before.stage) && COMBO_OPEN.includes(s.stage)) || (before.stage === "Not Interested" && s.stage === "Not Interested");
+    if (together) {
+      if (after.stage !== before.stage && [...COMBO_OPEN, "Not Interested"].includes(after.stage)) Object.assign(set, { stage: after.stage, followup_count: after.followup_count, not_interested_reason: after.not_interested_reason });
+      if (body.logFollowup === true) Object.assign(set, { last_followup_at: after.last_followup_at, followup_count: after.followup_count });
+      if (body.snoozeUntil !== undefined) set.snooze_until = after.snooze_until;
+    }
+    const keys = Object.keys(set);
+    if (!keys.length) continue;
+    const now = (await pool.query(`UPDATE leads SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(", ")} WHERE id = $1 RETURNING *`, [s.id, ...keys.map((k) => set[k])])).rows[0];
+    notifyScheduleWatchers(s, now).catch((e) => console.error("Schedule update notice failed (not fatal):", e.message));
+    if (now.stage !== s.stage || now.name !== s.name) syncLeadToGoogleCalendar(now).catch((err) => console.error("Google Calendar sync error:", err.message));
+    if (now.stage !== s.stage) logActivity(req, `${now.name} (${now.date}, same combo): ${s.stage} → ${now.stage}`, now.id);
+  }
+}
+
 app.patch("/api/leads/:id", requireAuth, async (req, res) => {
   const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [req.params.id])).rows[0];
   if (!lead) return res.status(404).json({ error: "Lead not found" });
@@ -3272,6 +3299,7 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
 
   if (req.body.stage === "Confirmed" && lead.stage !== "Confirmed") await addFoundersToEvent(req.params.id);
   const updatedLead = (await pool.query("SELECT * FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  await syncComboDates(req, lead, updatedLead, req.body);
   notifyScheduleWatchers(lead, updatedLead).catch((e) => console.error("Schedule update notice failed (not fatal):", e.message));
   res.json(hasLeads ? stripLeadMoney(updatedLead, req.user) : restrictedLeadView(updatedLead));
   syncLeadToGoogleCalendar(updatedLead).catch((err) => console.error("Google Calendar sync error:", err.message));
@@ -3341,8 +3369,13 @@ app.delete("/api/leads/:id", requireAuth, requireAdmin, async (req, res) => {
 // change). This endpoint just records the amount + stage, and turns the
 // final text into a WhatsApp link and a mailto link.
 app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quotation"]), requireMoneyAccess, async (req, res) => {
-  const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  let lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [req.params.id])).rows[0];
   if (!lead) return res.status(404).json({ error: "Lead not found" });
+  // A combo's quote sits on its main date, where its price lives.
+  if (lead.combo_group_id && !lead.is_combo_primary) {
+    const m = (await pool.query("SELECT * FROM leads WHERE combo_group_id = $1 AND is_combo_primary = 1", [lead.combo_group_id])).rows[0];
+    if (m && COMBO_OPEN.includes(m.stage)) lead = m;
+  }
 
   const { amount, subject, body, pcs, duration, eventType } = req.body;
   if (!body || !body.trim()) return res.status(400).json({ error: "Quote text is required" });
@@ -3359,8 +3392,13 @@ app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quota
   const newStage = (lead.stage === "New") ? "Follow-up" : lead.stage;
   await pool.query(
     "UPDATE leads SET quote_amount = $1, stage = $2, pcs = COALESCE($3, pcs), duration = COALESCE($4, duration), event_type = COALESCE($5, event_type) WHERE id = $6",
-    [numericAmount, newStage, pcs || null, duration || null, eventType || null, lead.id]
+    // Each date of a combo keeps its own format: the quote covers them all.
+    [numericAmount, newStage, pcs || null, duration || null, lead.combo_group_id ? null : eventType || null, lead.id]
   );
+  if (lead.combo_group_id) {
+    if (pcs) await pool.query("UPDATE leads SET pcs = $1 WHERE combo_group_id = $2 AND id <> $3 AND stage = ANY($4::text[]) AND (pcs IS NULL OR pcs::text = $5)", [pcs, lead.combo_group_id, lead.id, COMBO_OPEN, String(lead.pcs ?? "")]);
+    await syncComboDates(req, lead, (await pool.query("SELECT * FROM leads WHERE id = $1", [lead.id])).rows[0]);
+  }
   await pool.query(`
     INSERT INTO quotes (id, lead_id, subject, body, amount, event_type, created_at)
     VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -10954,7 +10992,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
     pool.query(`SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p JOIN leads l ON l.id = p.lead_id WHERE p.status = 'received' AND p.type = 'payment' AND l.stage IN ('Confirmed', 'Completed')`),
     pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE type = 'client_reimbursement' AND status = 'due'`),
     pool.query(`SELECT * FROM tasks WHERE done = 0 AND (due_date <= $1 OR due_date IS NULL) ORDER BY due_date ASC LIMIT 8`, [weekAhead]),
-    pool.query(`SELECT COUNT(*) AS c FROM leads WHERE stage = 'New'`),
+    pool.query(`SELECT COUNT(DISTINCT COALESCE(combo_group_id, id)) AS c FROM leads WHERE stage = 'New'`),
     pool.query(`SELECT * FROM leads WHERE stage = 'Tentative' ORDER BY date ASC`),
     pool.query(`SELECT * FROM leads WHERE stage = 'Interested' ORDER BY date ASC`),
     // Powers the pipeline funnel on the dashboard — one query, grouped, rather

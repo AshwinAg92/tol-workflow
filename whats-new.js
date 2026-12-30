@@ -73,4 +73,6 @@ module.exports = [
     body: "Every open lead has a “Turn down” button. Pick a reason (date not available, travelling for another event…), check the message and send it on WhatsApp or email. The enquiry moves to Not Interested with your reason. Admins can change the reasons and wording in Settings → Messages." },
   { n: 34, date: "2026-12-29", for: ["admin", "manager"], title: "🎛 A much simpler tech rider",
     body: "Open an event's Tech rider, tick who's playing and send it as a PDF. Mics, power, stage plan and the rest are filled in for that line-up, from 2 pcs upwards. You can also change the stage size, leave out the LED wall or the hotel and travel part, and add notes for that event. For a show like Musical Pheras, write its title, tick the musicians and keep it as a ready rider to use again (admin: Settings → 🎛 Tech rider)." },
+  { n: 35, date: "2026-12-30", for: ["admin", "manager"], title: "🔗 A combo is now one lead",
+    body: "A client booking two dates (say Bhajan Jamming one day, Musical Pheras the next) shows as one card in Leads, with every date listed. Status, follow-ups, snooze and turning down cover all the dates together. When you confirm, tick the dates that are confirmed. Cancel and Delete ask whether you mean the whole booking or one date, and messages to the client name every date." },
 ];
