@@ -652,12 +652,14 @@
       return j;
     }
     async function respond(i, status) {
+      if (status === "declined" && !confirm("Decline this event? It will leave your list.")) return;
       const e = data.upcoming[i], msg = document.getElementById("msg" + i), note = (app.querySelector(`[data-note="${i}"]`) || {}).value;
       msg.textContent = "Saving…";
       try {
         await call(`/api/public/assignment/${encodeURIComponent(e.confirmToken)}/respond`, { status, note: (note || "").trim() });
+        if (status === "declined") { data.upcoming.splice(i, 1); render(); alert("Got it — thanks for letting us know. If you change your mind, message Team TOL."); return; }
         e.status = status; e.note = (note || "").trim(); render();
-        document.getElementById("msg" + i).textContent = status === "accepted" ? "Thanks — see you there! 🎉" : "Got it — thanks for letting us know.";
+        document.getElementById("msg" + i).textContent = "Thanks — see you there! 🎉";
       } catch (err) { msg.textContent = err.message; }
     }
     async function saveNote(i) {

@@ -20024,7 +20024,7 @@ async function fillMyThread(scope) {
 }
 
 async function perfRespond(assignmentId, value) {
-  if (value === "declined" && !confirm("Decline this event?")) return;
+  if (value === "declined" && !confirm("Decline this event? It will leave your list.")) return;
   try { await api(`/api/my/assignments/${assignmentId}/respond`, { method: "POST", body: JSON.stringify({ status: value }) }); }
   catch (err) { alert(err.message); }
   document.getElementById("modalRoot").innerHTML = "";
@@ -20295,7 +20295,7 @@ function openPerformerEvent(leadId) {
 
           ${e.contacts.length ? `<div class="section-label">On-site contacts</div><div class="card perf-detail">${e.contacts.map((c) => {
             const wa = phoneDigits(c.phone);
-            return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;"><span><b>${perfEsc(c.name || c.role)}</b>${c.name ? ` <span class="muted small">${perfEsc(c.role)}</span>` : ""}${c.address ? `<br><span class="muted small">${perfEsc(c.address)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">Maps</a></span>` : ""}</span>${dg ? `<span style="display:flex; gap:6px;"><a class="btn-ghost" href="tel:${perfEsc(c.phone)}" style="font-size:12px; padding:3px 9px;">📞 Call</a><a class="btn-ghost" href="https://wa.me/${wa}" target="_blank" rel="noopener" style="font-size:12px; padding:3px 9px;">💬</a></span>` : ""}</div>`;
+            return `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;"><span><b>${perfEsc(c.name || c.role)}</b>${c.name ? ` <span class="muted small">${perfEsc(c.role)}</span>` : ""}${c.address ? `<br><span class="muted small">${perfEsc(c.address)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}" target="_blank" rel="noopener">Maps</a></span>` : ""}</span>${wa ? `<span style="display:flex; gap:6px;"><a class="btn-ghost" href="tel:${perfEsc(c.phone)}" style="font-size:12px; padding:3px 9px;">📞 Call</a><a class="btn-ghost" href="https://wa.me/${wa}" target="_blank" rel="noopener" style="font-size:12px; padding:3px 9px;">💬</a></span>` : ""}</div>`;
           }).join("")}</div>` : ""}
 
           ${e.lineup.length ? `<div class="section-label">${performerData?.portal?.kind === "social" ? "Line-up" : "Playing with you"}</div><div class="card perf-detail"><div>${e.lineup.map((p) => `${perfEsc(p.name)}${p.role && p.role !== "Admin" ? ` <span class="muted small">(${perfEsc(p.role)})</span>` : ""}${p.confirmed ? "" : ` <span class="muted small">· not confirmed yet</span>`}`).join("<br>")}</div></div>` : ""}

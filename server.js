@@ -7073,7 +7073,8 @@ async function contentOthersFor(m, mineIds) {
   // Every event of the last CONTENT_ALL_DAYS days goes in their To do; later ones once work on them has started.
   const from = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10), allFrom = contentAllFrom(), today = todayIST();
   const rows = (await pool.query(`SELECT l.id AS lid, l.date, l.venue, l.city, l.event_type, ec.* FROM leads l LEFT JOIN event_content ec ON ec.lead_id = l.id
-    WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1 ORDER BY l.date ASC`, [from])).rows;
+    WHERE l.stage IN ('Confirmed', 'Completed') AND l.date >= $1
+      AND NOT EXISTS (SELECT 1 FROM event_assignments x WHERE x.lead_id = l.id AND x.team_id = $2 AND x.status = 'declined') ORDER BY l.date ASC`, [from, m.id])).rows;
   return rows.filter((r) => !mineIds.has(r.lid)).map((r) => ({ leadId: r.lid, date: r.date, place: placeOf(r), experience: packageName(r.event_type), status: "accepted", other: true, content: contentView(r.lead_id ? r : null) }))
     .filter((e) => e.date >= CONTENT_START && !e.content.cleared).filter((e) => (e.date >= allFrom && e.date < today) || e.content.brief || e.content.shots.length || e.content.contacts.length || e.content.links.length || e.content.steps.some((s) => s.done));
 }
@@ -9322,7 +9323,8 @@ function artistContacts(r) {
 // Everything one artist sees: their events (details, travel, line-up, pay, claims) and their money with us.
 async function buildArtistPortal(p) {
   const today = todayIST();
-  const events = p.rows.map((r) => {
+  // An event they declined is gone from their app and link page (money already earned or claimed stays under Money).
+  const events = p.rows.filter((r) => r.status !== "declined").map((r) => {
     const sib = new Set([r.lead_id, ...(r.combo_group_id ? p.rows.filter((x) => x.combo_group_id === r.combo_group_id).map((x) => x.lead_id) : []), ...(r.combo_group_id ? p.comboSibs.filter((x) => x.combo_group_id === r.combo_group_id).map((x) => x.id) : [])]);
     const mine = orderLegs(p.legs.filter((l) => sib.has(l.lead_id) || sib.has(l.to_lead_id) || sib.has(l.from_lead_id))).map((l) => {
       const other = !sib.has(l.lead_id);

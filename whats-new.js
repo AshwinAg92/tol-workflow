@@ -75,4 +75,6 @@ module.exports = [
     body: "Open an event's Tech rider, tick who's playing and send it as a PDF. Mics, power, stage plan and the rest are filled in for that line-up, from 2 pcs upwards. You can also change the stage size, leave out the LED wall or the hotel and travel part, and add notes for that event. For a show like Musical Pheras, write its title, tick the musicians and keep it as a ready rider to use again (admin: Settings → 🎛 Tech rider)." },
   { n: 35, date: "2026-12-30", for: ["admin", "manager"], title: "🔗 A combo is now one lead",
     body: "A client booking two dates (say Bhajan Jamming one day, Musical Pheras the next) shows as one card in Leads, with every date listed. Status, follow-ups, snooze and turning down cover all the dates together. When you confirm, tick the dates that are confirmed. Cancel and Delete ask whether you mean the whole booking or one date, and messages to the client name every date." },
+  { n: 36, date: "2026-12-30", for: ["admin", "artist", "manager"], title: "🎫 Event details open again",
+    body: "Some events didn't open in the artist app, so travel details and tickets couldn't be seen. That's fixed. Events you've declined no longer show in your list. If you change your mind about one, message Team TOL." },
 ];
