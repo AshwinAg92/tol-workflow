@@ -4088,7 +4088,11 @@ app.get("/api/travel-context", requireAuth, requireCapability("assign_team"), as
 
 app.get("/api/travel-legs", requireAuth, requireCapability("assign_team"), async (req, res) => {
   let { rows: legs } = await pool.query(`
-    SELECT travel_legs.*, leads.name AS lead_name, leads.city AS lead_city
+    SELECT travel_legs.*, leads.name AS lead_name, leads.city AS lead_city,
+      -- Its event is off, and no live event (one it links to, or another date of the combo) still needs it.
+      (COALESCE(leads.stage, '') IN ('Cancelled', 'Not Interested') AND NOT EXISTS (SELECT 1 FROM leads x
+        WHERE (x.id IN (travel_legs.to_lead_id, travel_legs.from_lead_id) OR x.combo_group_id = leads.combo_group_id)
+          AND x.stage NOT IN ('Cancelled', 'Not Interested'))) AS called_off
     FROM travel_legs
     LEFT JOIN leads ON leads.id = travel_legs.lead_id
     ORDER BY travel_legs.departure_at ASC NULLS LAST, travel_legs.created_at ASC

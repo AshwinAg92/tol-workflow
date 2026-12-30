@@ -5219,7 +5219,7 @@ async function renderTravelCalendar(main) {
   let legs;
   let tcCtx = { assignments: [], busy: [] };
   try {
-    legs = await api("/api/travel-legs");
+    legs = (await api("/api/travel-legs")).filter((l) => !l.called_off); // a cancelled event's journeys stay on that event only
     tcCtx = await api("/api/travel-context").catch(() => tcCtx);
     await refreshLeads().catch(() => {});
   } catch (err) {
@@ -14072,7 +14072,7 @@ async function renderDashboard(main) {
           ? travelLegs.filter((l) => l.members.some((m) => m.teamId === CURRENT_USER.teamId))
           : travelLegs;
         const upcomingTravel = mine
-          .filter((l) => (l.departure_at || l.arrival_at) && (l.departure_at || l.arrival_at).slice(0, 10) >= today)
+          .filter((l) => !l.called_off && (l.departure_at || l.arrival_at) && (l.departure_at || l.arrival_at).slice(0, 10) >= today)
           .sort((a, b) => (a.departure_at || a.arrival_at).localeCompare(b.departure_at || b.arrival_at))
           .slice(0, 5);
         if (upcomingTravel.length === 0) return `<p class="muted small">Nothing upcoming.</p>`;
