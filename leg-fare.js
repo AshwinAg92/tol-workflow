@@ -13,10 +13,11 @@ async function attachFares(db, legs) {
   const ids = legs.map((l) => l.id);
   if (!ids.length) return legs;
   const ex = (await db.query("SELECT id, travel_leg_id, amount, paid, payment_mode, account_id FROM expenses WHERE travel_leg_id = ANY($1)", [ids])).rows;
+  const owed = (await db.query("SELECT expense_id, status, amount FROM payments WHERE expense_id = ANY($1) AND type = 'client_reimbursement'", [ex.map((e) => e.id)])).rows;
   const sp = (await db.query("SELECT leg_id, total FROM shared_travel_costs WHERE leg_id = ANY($1)", [ids])).rows;
   return legs.map((l) => {
-    const e = ex.find((x) => x.travel_leg_id === l.id), s = sp.find((x) => x.leg_id === l.id);
-    return { ...l, fare: e ? { expenseId: e.id, amount: Number(e.amount), paid: !!e.paid, mode: e.payment_mode, accountId: e.account_id } : null, fare_split: s ? Number(s.total) : null };
+    const e = ex.find((x) => x.travel_leg_id === l.id), s = sp.find((x) => x.leg_id === l.id), o = e && owed.find((x) => x.expense_id === e.id);
+    return { ...l, fare: e ? { expenseId: e.id, amount: Number(e.amount), paid: !!e.paid, mode: e.payment_mode, accountId: e.account_id, billed: o ? o.status : null, billedAmount: o ? Number(o.amount) : null } : null, fare_split: s ? Number(s.total) : null };
   });
 }
 
@@ -25,12 +26,25 @@ const OPEN_EXPENSE = `team_id IS NULL AND travel_leg_id IS NULL AND shared_cost_
   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.expense_id = expenses.id AND p.payment_mode = 'Adjusted against fee')`;
 // Costs already typed into the event that could be this ticket, so it can be tied to the journey instead of added again.
 async function fareCandidates(db, leadIds) {
-  return (await db.query(`SELECT id, head, amount, paid, payment_mode, account_id, payment_date FROM expenses WHERE lead_id = ANY($1) AND ${OPEN_EXPENSE} ORDER BY created_at DESC LIMIT 40`, [leadIds])).rows
-    .map((e) => ({ id: e.id, head: e.head, amount: Number(e.amount), paid: !!e.paid, mode: e.payment_mode, accountId: e.account_id, date: e.payment_date }));
+  return (await db.query(`SELECT id, head, amount, paid, payment_mode, account_id, payment_date, (SELECT p.status FROM payments p WHERE p.expense_id = expenses.id LIMIT 1) AS billed FROM expenses WHERE lead_id = ANY($1) AND ${OPEN_EXPENSE} ORDER BY created_at DESC LIMIT 40`, [leadIds])).rows
+    .map((e) => ({ id: e.id, head: e.head, amount: Number(e.amount), paid: !!e.paid, mode: e.payment_mode, accountId: e.account_id, date: e.payment_date, billed: e.billed }));
 }
 
+// Saves the price, then whether the client pays it back (fare.billClient; left out = leave as it is). Ticked, the same
+// amount goes on the client's balance as a reimbursement linked to the expense. One the client already paid is never touched.
+async function saveLegFare(db, legId, fare, opts = {}) {
+  const r = await saveFareRow(db, legId, fare, opts);
+  if ((r && r.error) || !fare || typeof fare.billClient !== "boolean") return r;
+  const e = (await db.query("SELECT id, head, amount FROM expenses WHERE travel_leg_id = $1", [legId])).rows[0];
+  if (!e) return r;
+  const p = (await db.query("SELECT status FROM payments WHERE expense_id = $1 AND type = 'client_reimbursement'", [e.id])).rows[0];
+  let billed = null;
+  if (fare.billClient && !p) { if (await opts.bill(e.id)) billed = "on"; }
+  else if (!fare.billClient && p && p.status === "due") { await opts.unbill(e.id); billed = "off"; }
+  return billed ? { ...(r || {}), head: e.head, amount: Number(e.amount), billed } : r;
+}
 // fare = { amount, mode, accountId, useExpenseId }. A blank amount removes the entry. Returns what happened, for the activity log.
-async function saveLegFare(db, legId, fare, { leadIds = [], before = null, accountOk = async (a) => a || null, unbill = async () => {} } = {}) {
+async function saveFareRow(db, legId, fare, { leadIds = [], before = null, accountOk = async (a) => a || null, unbill = async () => {} } = {}) {
   if (!fare || typeof fare !== "object") return null;
   const leg = (await db.query("SELECT * FROM travel_legs WHERE id = $1", [legId])).rows[0];
   if (!leg) return null;
@@ -62,8 +76,16 @@ async function saveLegFare(db, legId, fare, { leadIds = [], before = null, accou
   const same = have && Number(row.amount) === amount && Number(row.paid) === paid && (row.payment_mode || null) === mode && (row.account_id || null) === account;
   await db.query("UPDATE expenses SET head = $1, amount = $2, paid = $3, paid_amount = $4, payment_date = $5, payment_mode = $6, account_id = $7, travel_leg_id = $8, exp_type = CASE WHEN $10 THEN 'travel' ELSE exp_type END WHERE id = $9",
     [head, amount, paid, paid ? amount : 0, paid ? row.payment_date || today() : null, mode, account, legId, row.id, did === "linked"]);
-  await db.query("UPDATE payments SET amount = $1 WHERE expense_id = $2 AND status = 'due'", [amount, row.id]);
+  await db.query("UPDATE payments SET amount = $1, notes = CASE WHEN notes = $3 THEN $4 ELSE notes END WHERE expense_id = $2 AND status = 'due'", [amount, row.id, row.head, head]);
   return same ? null : { did, head, amount };
+}
+
+// A paid ticket on a cancelled trip: what the client still owes for it. owes = { keep: "full" | "part" | "none", amount }.
+async function settleCancelledFare(db, legId, owes, unbill) {
+  const e = (await db.query("SELECT id FROM expenses WHERE travel_leg_id = $1 AND paid = 1", [legId])).rows[0];
+  if (!e || !owes) return;
+  if (owes.keep === "none") await unbill(e.id);
+  if (owes.keep === "part") await db.query("UPDATE payments SET amount = $1 WHERE expense_id = $2 AND status = 'due'", [Math.round(Number(owes.amount)), e.id]);
 }
 
 // Deleting a journey: a fare not paid yet goes with it; one already paid was really spent, so it stays in the event's expenses.
@@ -73,4 +95,4 @@ async function dropUnpaidFare(db, legId, unbill) {
   await unbill(e.id);
   await db.query("DELETE FROM expenses WHERE id = $1", [e.id]);
 }
-module.exports = { fareHead, attachFares, fareCandidates, saveLegFare, dropUnpaidFare };
+module.exports = { fareHead, attachFares, fareCandidates, saveLegFare, dropUnpaidFare, settleCancelledFare };

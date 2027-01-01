@@ -320,8 +320,9 @@ async function saveFareFor(req, legId, before) {
   if (req.body.fare === undefined || req.user.access_level !== "admin") return null;
   try {
     const leg = (await pool.query("SELECT lead_id FROM travel_legs WHERE id = $1", [legId])).rows[0];
-    const r = await legFare.saveLegFare(pool, legId, req.body.fare, { before, leadIds: leg && leg.lead_id ? await comboLeadIds(leg.lead_id) : [], accountOk: validPayAccount, unbill: unbillExpense });
+    const r = await legFare.saveLegFare(pool, legId, req.body.fare, { before, leadIds: leg && leg.lead_id ? await comboLeadIds(leg.lead_id) : [], accountOk: validPayAccount, unbill: unbillExpense, bill: billExpenseToClient });
     if (r && r.did) logActivity(req, `Ticket price ${r.did === "linked" ? "tied to a journey" : r.did}: ${r.head} ₹${Number(r.amount).toLocaleString("en-IN")}`, leg.lead_id || null);
+    if (r && r.billed) logActivity(req, `Ticket ${r.billed === "on" ? "added to" : "taken off"} the client's balance: ${r.head} ₹${Number(r.amount).toLocaleString("en-IN")}`, leg.lead_id || null);
     return r && r.error ? r.error : null;
   } catch (err) { console.error("Ticket price not saved:", err.message); return "The journey is saved, but its ticket price didn't save. Open the journey and enter it again."; }
 }
@@ -4134,6 +4135,8 @@ app.post("/api/travel-legs/:id/cancel", requireAuth, requireCapability("assign_t
   if (leg.cancelled_at) return res.status(409).json({ error: "This trip is already cancelled." });
   if (isScopedManager(req.user) && !(await leadInManagerScope(req.user, leg.lead_id))) return scopeDeny(res);
   if (await legIsAdminOnly(req.user, leg.id)) return res.status(403).json({ error: "Not available" });
+  const owes = req.user.access_level === "admin" && req.body.clientOwes && typeof req.body.clientOwes === "object" ? req.body.clientOwes : null;
+  if (owes && owes.keep === "part" && !(Math.round(Number(owes.amount)) > 0)) return res.status(400).json({ error: "Enter the cancellation charge the client still owes." });
   const by = await actorName(req.user), now = new Date().toISOString(), reason = cleanText(req.body.reason, 200);
   const client = await pool.connect();
   let members;
@@ -4150,6 +4153,7 @@ app.post("/api/travel-legs/:id/cancel", requireAuth, requireCapability("assign_t
   } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; }
   finally { client.release(); }
   await legFare.dropUnpaidFare(pool, leg.id, unbillExpense);
+  await legFare.settleCancelledFare(pool, leg.id, owes, unbillExpense);
   const day = String(leg.departure_at || "").slice(0, 10), last = [day, String(leg.arrival_at || "").slice(0, 10)].sort().pop();
   logActivity(req, `Cancelled trip: ${tripName(leg)}${isDayString(day) ? " on " + shortDay(day) : ""}${reason ? ` (${reason})` : ""}`, leg.lead_id || null);
   res.json({ ok: true });
@@ -4179,6 +4183,8 @@ app.post("/api/travel-legs/:id/restore", requireAuth, requireCapability("assign_
   } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; }
   finally { client.release(); }
   await refreshLegBooking(leg.id);
+  // The trip is on again, so a client who was left owing only the cancellation charge owes the full ticket.
+  await pool.query("UPDATE payments p SET amount = e.amount FROM expenses e WHERE e.travel_leg_id = $1 AND p.expense_id = e.id AND p.status = 'due'", [leg.id]);
   logActivity(req, `Restored trip: ${tripName(leg)}`, leg.cancelled_lead_id || null);
   res.json({ ok: true });
 });
@@ -4491,7 +4497,12 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
   }
 
   // The journey moved to another event: its fare goes with it.
-  if (req.body.leadId !== undefined && (req.body.leadId || null) !== leg.lead_id) await pool.query("UPDATE expenses SET lead_id = $1 WHERE travel_leg_id = $2", [req.body.leadId || null, req.params.id]);
+  if (req.body.leadId !== undefined && (req.body.leadId || null) !== leg.lead_id) {
+    const moved = (await pool.query("UPDATE expenses SET lead_id = $1 WHERE travel_leg_id = $2 RETURNING id", [req.body.leadId || null, req.params.id])).rows[0];
+    // What the client owes for the ticket moves to the new event too; with no event there's no one to bill.
+    if (moved && req.body.leadId) await pool.query("UPDATE payments SET lead_id = $1 WHERE expense_id = $2 AND status = 'due'", [await comboMainId(req.body.leadId), moved.id]);
+    else if (moved) await unbillExpense(moved.id);
+  }
   const fareError = await saveFareFor(req, req.params.id, leg);
   res.json({ ...legForUser((await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0], req.user), fareError });
 
@@ -8379,10 +8390,15 @@ async function eventMoneyHtml(s, lead, comboIds) {
   const rupee = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
   const pays = (await pool.query("SELECT amount, payment_date, payment_mode FROM payments WHERE lead_id = ANY($1) AND type = 'payment' AND status = 'received' ORDER BY payment_date ASC", [comboIds])).rows;
   const billed = Number((await pool.query("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE lead_id = ANY($1) AND type = 'client_reimbursement' AND status = 'due'", [comboIds])).rows[0].t);
+  // Tickets we booked for them are named one by one; anything else billed stays as one line.
+  const tickets = (await pool.query(`SELECT p.amount, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.cancelled_at FROM payments p JOIN expenses e ON e.id = p.expense_id JOIN travel_legs tl ON tl.id = e.travel_leg_id
+    WHERE p.lead_id = ANY($1) AND p.type = 'client_reimbursement' AND p.status = 'due' ORDER BY tl.departure_at ASC NULLS LAST`, [comboIds])).rows;
+  const otherBilled = billed - tickets.reduce((a, t) => a + Number(t.amount), 0);
   const fee = Number(lead.final_amount || 0), paid = pays.reduce((a, p) => a + Number(p.amount || 0), 0), balance = Math.max(0, fee + billed - paid);
   const moneyBox = fee ? `<h2>Your booking amount</h2><div class="c">
       <div class="r"><span>Agreed fee</span><span><b>${rupee(fee)}</b></span></div>
-      ${billed ? `<div class="r"><span>Costs billed to you</span><span>${rupee(billed)} <span class="m">(e.g. food while travelling)</span></span></div>` : ""}
+      ${tickets.map((t) => `<div class="r"><span>${t.cancelled_at ? "Cancelled ticket" : "Ticket we booked"}</span><span>${rupee(t.amount)} <span class="m">${escHtml([tripName(t), t.departure_at ? fmtWall(String(t.departure_at).slice(0, 10)) : ""].filter(Boolean).join(" · "))}</span></span></div>`).join("")}
+      ${otherBilled > 0 ? `<div class="r"><span>Costs billed to you</span><span>${rupee(otherBilled)} <span class="m">(e.g. food while travelling)</span></span></div>` : ""}
       ${pays.map((p) => `<div class="r"><span>Paid ${escHtml(fmtWall(String(p.payment_date).slice(0, 10)))}</span><span>${rupee(p.amount)}${p.payment_mode ? ` <span class="m">· ${escHtml(p.payment_mode)}</span>` : ""}</span></div>`).join("")}
       <div class="r" style="font-size:17px"><span><b>${balance ? "Balance to pay" : "Balance"}</b></span><span><b style="color:${balance ? "#A6432B" : "#1C7A80"}">${balance ? rupee(balance) : "✓ Fully paid — thank you!"}</b></span></div>
       ${balance && (lead.balance_due_date || lead.date) ? `<div class="m" style="margin-top:6px">Please pay the balance by ${escHtml(fmtWall(String(lead.balance_due_date || lead.date).slice(0, 10)))}.</div>` : ""}

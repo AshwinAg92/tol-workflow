@@ -83,4 +83,6 @@ module.exports = [
     body: "A new Travel tab shows your journeys as cards: Upcoming, Travelled and Cancelled, with the PNR, times and tickets. If a trip or its event is cancelled, it's marked clearly so you don't travel on it. Check in for a journey from the same card." },
   { n: 39, date: "2027-01-01", for: ["admin", "manager"], title: "The new look, everywhere",
     body: "The trip cards and the smoother feel now reach everyone. Artists get a Travel tab in their app and on their link, with Upcoming, Travelled and Cancelled trips. Clients see the same style of cards in the travel plan on their link. The accept, feedback and registration pages have the smoother touch too." },
+  { n: 40, date: "2027-01-01", for: ["admin"], title: "🔁 Tickets the client pays back",
+    body: "When Team TOL books a journey, tick Client pays this back under the ticket price. The amount is added to what the client owes, and their event page lists the ticket. Change the price and the amount they owe follows. If the trip is cancelled, you choose whether they still owe the full price, only the cancellation charge, or nothing." },
 ];
