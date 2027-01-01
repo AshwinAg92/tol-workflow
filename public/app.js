@@ -10566,7 +10566,7 @@ async function openTravelPlanModal(leadId) {
           <label class="rate-inclusion-pill"><input type="radio" name="newKind" value="single" checked /> Single journey</label>
           <label class="rate-inclusion-pill"><input type="radio" name="newKind" value="multi" /> Multi journey (several legs)</label>
         </div>` : ""}
-        <label>Who's travelling together on this journey?</label>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;"><label style="margin:0;">Who's travelling together on this journey?</label>${assignments.length > 1 ? `<button type="button" class="btn-ghost" data-pick-all="${prefix}" style="font-size:12.5px; padding:5px 12px;">Select everyone</button>` : ""}</div>
         <div class="rate-inclusions-grid" style="margin-bottom:10px;">
           ${[...assignments, ...offLineupOn(leg)].map((a) => `
             <label class="rate-inclusion-pill">
@@ -11028,6 +11028,14 @@ async function openTravelPlanModal(leadId) {
         if (idx !== -1) legs.splice(idx, 1);
         renderModal();
       });
+    });
+    // Ticks everyone on the line-up; once they all are, the same button clears them.
+    root.querySelectorAll("[data-pick-all]").forEach((b) => {
+      const boxes = assignments.map((a) => root.querySelector(`#${b.dataset.pickAll}Member_${a.team_id}`)).filter(Boolean);
+      const label = () => { b.textContent = boxes.every((c) => c.checked) ? "Clear all" : "Select everyone"; };
+      boxes.forEach((c) => c.addEventListener("change", label));
+      b.addEventListener("click", () => { const on = !boxes.every((c) => c.checked); boxes.forEach((c) => { if (c.checked !== on) { c.checked = on; c.dispatchEvent(new Event("change", { bubbles: true })); } }); });
+      label();
     });
     root.querySelectorAll("[data-save-leg]").forEach((btn) => {
       btn.addEventListener("click", async () => {
