@@ -463,7 +463,7 @@ app.use("/api", (req, res, next) => {
 // app.js and index.html change on every deploy but have no cache-busting
 // filename (no hash in the URL), so browsers were caching stale copies for
 // days — this forces a fresh fetch every time, ending that recurring issue.
-app.use(["/app.js", "/phone.js", "/save-feedback.js", "/agreement.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
+app.use(["/app.js", "/phone.js", "/save-feedback.js", "/agreement.js", "/trips.js", "/trips.css", "/feel.css", "/social-hub.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
   // "no-cache" = always ask the server, but reply 304 (no body) when unchanged — still never stale, far less to download.
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   next();
@@ -8410,7 +8410,7 @@ app.get("/event/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   const shell = (body, head = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Your event — Together, Out Loud</title><link rel="icon" href="/logo-icon.png">${head}
-<style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}.r{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed #EFE6D6;font-size:15px}.r:last-child{border-bottom:0}.r span:first-child{color:#7A6A58;min-width:110px}label{display:block;font-size:13px;color:#7A6A58;margin:10px 0 4px}.f{width:100%;box-sizing:border-box;padding:10px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.two{display:flex;gap:10px;align-items:flex-end}.two>div{flex:1}.btn{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:15px;cursor:pointer;text-decoration:none}
+<link rel="stylesheet" href="/feel.css"><style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}.r{display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed #EFE6D6;font-size:15px}.r:last-child{border-bottom:0}.r span:first-child{color:#7A6A58;min-width:110px}label{display:block;font-size:13px;color:#7A6A58;margin:10px 0 4px}.f{width:100%;box-sizing:border-box;padding:10px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.two{display:flex;gap:10px;align-items:flex-end}.two>div{flex:1}.btn{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:15px;cursor:pointer;text-decoration:none}
 .tabs{position:sticky;top:0;z-index:5;background:#FBF6EC;display:flex;flex-wrap:wrap;gap:6px;padding:10px 0;margin:12px 0 4px;border-bottom:1px solid #E9DFCF}
 .tabs button{border:1px solid #E6DDCB;background:#fff;color:#6B5B48;border-radius:999px;padding:8px 13px;font:inherit;font-size:14px;cursor:pointer}
 .tabs button.on{background:#B5541C;border-color:#B5541C;color:#fff}
@@ -9456,7 +9456,25 @@ async function buildArtistPortal(p) {
     checkinsNow.push({ legId: l.id, leadId: e.leadId, confirmToken: e.confirmToken, mode: l.mode, from: l.from, to: l.to, place: e.place, ...l.checkin });
   }
   return { name: p.member.name, kind: p.member.kind || "", hasLogin: !!login, username: login ? login.username : null, upcoming: events.filter((e) => !e.past), past: events.filter((e) => e.past).reverse(), money: await artistMoney(p.member.id), checkinsNow,
-    ratingsDue: await ratingsDueFor(p.member.id), myRatings: await myRatingSummary(p.member.id) };
+    ratingsDue: await ratingsDueFor(p.member.id), myRatings: await myRatingSummary(p.member.id), trips: await artistTrips(p, events) };
+}
+// All of an artist's journeys in one list (Travel tab of the artist app and link page): the ones on their events, and the
+// cancelled ones — taken off by us, or whose event was called off. Place only, never the client's name or our reason.
+async function artistTrips(p, events) {
+  const seen = new Set(), trips = [];
+  for (const e of events) for (const l of e.travel) { if (!seen.has(l.id)) { seen.add(l.id); trips.push({ ...l, place: e.place, leadId: e.leadId }); } }
+  const day = (v) => (v ? String(v).slice(0, 10) : null);
+  const off = (await pool.query(`SELECT tl.id, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.arrival_at, tl.departure_time, tl.arrival_time, tl.booking_ref, tl.preferred_service, tl.travel_class, tl.return_ticket,
+      tl.cancelled_at, l.venue, l.city, l.stage FROM travel_legs tl LEFT JOIN leads l ON l.id = COALESCE(tl.cancelled_lead_id, tl.lead_id)
+    WHERE (tl.cancelled_at IS NOT NULL AND tl.cancelled_was->'members' @> $2::jsonb
+        OR tl.cancelled_at IS NULL AND l.stage = 'Cancelled' AND EXISTS (SELECT 1 FROM travel_leg_members m WHERE m.leg_id = tl.id AND m.team_id = $1))
+      AND NOT EXISTS (SELECT 1 FROM event_assignments ea WHERE ea.lead_id = l.id AND ea.team_id = $1 AND ea.status = 'declined')
+    ORDER BY tl.departure_at DESC NULLS LAST LIMIT 60`, [p.member.id, JSON.stringify([{ teamId: p.member.id }])])).rows;
+  for (const l of off) if (!seen.has(l.id)) trips.push({
+    id: l.id, mode: l.mode, from: l.from_city, to: l.to_city, departureAt: day(l.departure_at), arrivalAt: day(l.arrival_at), departureTime: l.departure_time, arrivalTime: l.arrival_time,
+    ref: l.booking_ref, service: l.preferred_service, travelClass: l.travel_class, returnTicket: l.arrival_at ? parseJson(l.return_ticket) : null, tickets: [], place: l.venue || l.city ? placeOf(l) : "", cancelled: true, eventOff: !l.cancelled_at || l.stage === "Cancelled",
+  });
+  return trips;
 }
 
 // An artist's ledger: what they earned (a fee once its event is played, a claim or amount owed when it's approved) and
@@ -10034,13 +10052,13 @@ app.get("/api/leads/:id/travel-status", requireAuth, requireAdmin, async (req, r
 const LEG_ICON = { train: "🚆", flight: "✈️", bus: "🚌", car: "🚗", cab: "🚕" };
 const legModeName = (l) => (l.mode ? l.mode[0].toUpperCase() + l.mode.slice(1) : "Travel");
 const legDay = (d) => (d ? fmtWall(String(d).slice(0, 10)) : "");
-const LEG_CSS = `<style>details.leg{padding:0}details.leg>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+const LEG_CSS = `<link rel="stylesheet" href="/trips.css"><style>details.leg{padding:0}details.leg>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
 details.leg>summary::-webkit-details-marker{display:none}details.leg .chev{display:inline-block;transition:transform .2s;color:#A6432B;font-weight:700;margin-left:6px}details.leg[open] .chev{transform:rotate(90deg)}
-details.leg .tap{font-size:12px;color:#A6432B}details.leg[open] .tap{display:none}details.leg .lb{padding:0 16px 14px}
+details.leg>summary{display:block;padding:0 0 12px}details.leg{overflow:hidden;border-color:#D9DDF0}details.leg .td-top,details.leg .td-route,details.leg .td-back,details.leg .pl{padding-left:16px;padding-right:16px}details.leg .pl{display:flex;justify-content:space-between;gap:10px;padding-top:10px}details.leg .lb{border-top:1px dashed #D9DDF0}details.leg .tap{font-size:12px;color:#A6432B}details.leg[open] .tap{display:none}details.leg .lb{padding:0 16px 14px}
 .lg{border:1px solid #EDE3D2;border-radius:10px;padding:10px 12px;margin-top:10px;background:#FFFCF6}.lg h4{margin:0 0 6px;font-size:14px;letter-spacing:.3px}
 .lg table{width:100%;border-collapse:collapse;font-size:14px}.lg td{padding:3px 0;vertical-align:top}.lg td:first-child{color:#7a6a58;width:38%;padding-right:8px}
 ol.pax{margin:4px 0 0;padding-left:24px;font-size:15px}ol.pax li{padding:3px 0}ol.pax .bk{color:#1C7A80;font-size:13px}ol.pax .tb{color:#A6432B;font-size:13px}</style>`;
-const TICKET_UP_CSS = `<style>.tkq{font-weight:700;font-size:13px;margin:8px 0 2px}.tkr{display:block;font-size:14px;padding:3px 0}.tkr input{margin-right:6px}</style>`;
+const TICKET_UP_CSS = `<style>form.tkup button{margin-top:8px;padding:10px 16px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:14px;cursor:pointer}.tkq{font-weight:700;font-size:13px;margin:8px 0 2px}.tkr{display:block;font-size:14px;padding:3px 0}.tkr input{margin-right:6px}</style>`;
 const TICKET_UP_JS = `<script>document.querySelectorAll("form.tkup").forEach(function(f){f.addEventListener("submit",function(e){e.preventDefault();
 var st=f.querySelector(".tks"),btn=f.querySelector("button"),file=f.querySelector("input[type=file]").files[0];
 if(!file){st.textContent="Choose the ticket file first.";return;}
@@ -10080,9 +10098,12 @@ function legDetailBlocks(l, o) {
   return `${o.note || ""}<div class="lg"><h4>➡️ Going</h4>${going}</div>${ret ? `<div class="lg"><h4>↩️ Return</h4>${ret}</div>` : ""}`;
 }
 function legSummary(l, retDate, right, count) {
-  const bits = [legDay(l.departure_at) ? `Going ${legDay(l.departure_at)}` : "Date to be confirmed", retDate ? `Return ${legDay(retDate)}` : "", count ? `${count} ${count === 1 ? "passenger" : "passengers"}` : ""].filter(Boolean).join(" · ");
-  return `<summary><div><div><b>${LEG_ICON[l.mode] || "🧳"} ${escHtml(legModeName(l))}${retDate ? " (return)" : ""}</b> — ${escHtml(l.from_city || "?")} → ${escHtml(l.to_city || "?")}</div>
-    <div class="m">${escHtml(bits)}</div><div class="tap">Tap for full details</div></div><div style="white-space:nowrap">${right}<span class="chev">›</span></div></summary>`;
+  const rt = l.return_ticket || {};
+  const city = (c, t, r) => `<div class="td-city${r ? " r" : ""}"><b>${escHtml(c || "?")}</b><span>${escHtml(fmt12(t))}</span></div>`;
+  return `<summary><div class="td-top"><span>${LEG_ICON[l.mode] || "🧳"} ${escHtml(legDay(l.departure_at) || "Date to be confirmed")}</span><span style="white-space:nowrap">${right}</span></div>
+    <div class="td-route">${city(l.from_city, l.departure_time)}<div class="td-line"><span>${l.mode === "flight" ? "✈" : "•"}</span></div>${city(l.to_city, l.arrival_time, true)}</div>
+    ${retDate ? `<div class="td-back">⇄ Return ${escHtml(legDay(retDate))}${rt.dep ? " · " + escHtml(fmt12(rt.dep)) : ""}</div>` : ""}
+    <div class="pl"><span class="m">${escHtml([legModeName(l), count ? `${count} ${count === 1 ? "passenger" : "passengers"}` : ""].filter(Boolean).join(" · "))}</span><span><span class="tap">Full details</span><span class="chev">›</span></span></div></summary>`;
 }
 // The schedule as the client sees it: routes, dates, times and whether each is booked. No names, IDs, PNRs or tickets —
 // those go only through the travel details we choose to send.
@@ -10187,7 +10208,7 @@ app.get("/trip/:token", async (req, res) => {
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   const s = await loadTravelShare(req.params.token);
   const shell = (body, head = "") => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Travel details — Together, Out Loud</title>${head}
-<style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}</style></head><body><div class="w">${body}</div></body></html>`;
+<link rel="stylesheet" href="/feel.css"><style>body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:640px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:#8A5A1F}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-bottom:10px}.m{color:#7A6A58;font-size:13px}img{max-width:100%;border-radius:8px;border:1px solid #E9DFCF;margin-top:8px}a{color:#B5541C}</style></head><body><div class="w">${body}</div></body></html>`;
   if (!s) return res.status(404).send(shell(`<h1>This link is no longer available</h1><p class="m">It may have expired or been replaced. Please ask Together, Out Loud for a fresh link.</p>`));
   const lead = (await pool.query("SELECT name, date, city, event_type, occasion FROM leads WHERE id = $1", [s.lead_id])).rows[0];
   const parts = await tripPartsHtml(s);
@@ -10276,7 +10297,7 @@ async function regFormPage(req, res, ok) {
   res.setHeader("Cache-Control", "no-store");
   const pre = regTeamOf(req.query.team); // a link can pre-pick the category (?team=support / ?team=social)
   const css = `.tt{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tc{display:flex!important;gap:8px;align-items:flex-start;border:1px solid #DDD5C4;border-radius:10px;padding:10px;margin:0!important;cursor:pointer;background:#fff;color:#3A2A1A!important}.tc input{width:auto;margin-top:3px}.tc>span{display:flex;flex-direction:column;gap:2px}.tc.on{border-color:#B5541C;background:#FFF4E8;box-shadow:0 0 0 1px #B5541C inset}@media(max-width:520px){.tt{grid-template-columns:1fr}}body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:560px;margin:0 auto}h1{font-size:23px;margin:0 0 4px}.m{color:#7A6A58;font-size:13px}label{display:block;font-size:13px;color:#7A6A58;margin:14px 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:11px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.r2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-top:12px}button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:16px;cursor:pointer}button:disabled{opacity:.6}.hp{position:absolute;left:-9999px}#err{color:#A6432B;margin-top:12px;font-size:14px}`;
-  if (!ok) return res.status(404).send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Registration</title><style>${css}</style></head><body><div class="w"><h1>This link isn't active</h1><p class="m">Please ask Together, Out Loud for a fresh registration link.</p></div></body></html>`);
+  if (!ok) return res.status(404).send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Registration</title><link rel="stylesheet" href="/feel.css"><style>${css}</style></head><body><div class="w"><h1>This link isn't active</h1><p class="m">Please ask Together, Out Loud for a fresh registration link.</p></div></body></html>`);
   const BASE_INST = ["Vocals", "Keyboard", "Tabla", "Drummer", "Bass Guitar", "Guitar", "Flute", "Octopad", "Dholak", "Violin", "Harmonium", "Percussion", "Sound Engineer"];
   // Musicians only: never the social media team's roles (photo, video, content…).
   const NOT_MUSIC = /photo|video|social|content|copy|graphic|reel|editor|designer|camera|drone|admin|manager/i;
@@ -10300,7 +10321,7 @@ async function regFormPage(req, res, ok) {
   const slot = (n, req_, title) => `<div class="c"><div style="font-weight:700">${title}${req_ ? " *" : ""}</div>
     <label>Document type</label><select name="label${n}">${REG_LABELS.map((l, i) => `<option ${(n === 2 && i === 1) || (n === 3 && i === 5) ? "selected" : ""}>${l}</option>`).join("")}</select>
     <label>Photo or PDF</label><input type="file" name="file${n}" accept="image/*,application/pdf" ${req_ ? "required" : ""}></div>`;
-  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Join Together, Out Loud</title><style>${css}</style></head><body><div class="w">
+  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Join Together, Out Loud</title><link rel="stylesheet" href="/feel.css"><style>${css}</style></head><body><div class="w">
 <div style="text-align:center;margin-bottom:14px"><img src="/logo.png?v=3" alt="" width="64" height="64" style="object-fit:contain"><div style="letter-spacing:.16em;font-size:12px;font-weight:700;color:#B5541C;margin-top:4px">TOGETHER, OUT LOUD</div></div>
 <h1>Join Together, Out Loud</h1><p class="m">Please fill this in once — your details go only to our team and are used for bookings and travel.</p>
 <form id="f" autocomplete="on">
@@ -10426,7 +10447,7 @@ app.get("/complete/:token", async (req, res) => {
   const m = await completeMember(req.params.token);
   const n = (await pool.query("SELECT count(*)::int n FROM team_id_docs WHERE team_id = $1", [m ? m.id : ""])).rows[0].n;
   const css = `body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px}.w{max-width:560px;margin:0 auto}h1{font-size:23px;margin:0 0 4px}h3{margin:22px 0 0;font-size:16px}.m{color:#7A6A58;font-size:13px}label{display:block;font-size:13px;color:#7A6A58;margin:14px 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:11px;border:1px solid #DDD5C4;border-radius:8px;font:inherit;font-size:16px;background:#fff}.r2{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:480px){.r2{grid-template-columns:1fr}}.c{background:#fff;border:1px solid #E9DFCF;border-radius:12px;padding:12px 14px;margin-top:12px}button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:10px;background:#B5541C;color:#fff;font:inherit;font-size:16px;cursor:pointer}button:disabled{opacity:.6}#err{color:#A6432B;margin-top:12px;font-size:14px}.ok{background:#EAF4EC;border:1px solid #CFE6D4;color:#2E6B3E;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:12px}`;
-  const head = (t) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${t}</title><style>${css}</style></head><body><div class="w"><div style="text-align:center;margin-bottom:14px"><img src="/logo.png?v=3" alt="" width="64" height="64" style="object-fit:contain"><div style="letter-spacing:.16em;font-size:12px;font-weight:700;color:#B5541C;margin-top:4px">TOGETHER, OUT LOUD</div></div>`;
+  const head = (t) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${t}</title><link rel="stylesheet" href="/feel.css"><style>${css}</style></head><body><div class="w"><div style="text-align:center;margin-bottom:14px"><img src="/logo.png?v=3" alt="" width="64" height="64" style="object-fit:contain"><div style="letter-spacing:.16em;font-size:12px;font-weight:700;color:#B5541C;margin-top:4px">TOGETHER, OUT LOUD</div></div>`;
   if (!m) return res.status(404).send(head("Link not active") + `<h1>This link isn't active</h1><p class="m">Please ask Team TOL for a fresh link.</p></div></body></html>`);
   res.setHeader("Cache-Control", "no-store");
   const miss = new Set(profileGaps(m, n));

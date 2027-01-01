@@ -1163,46 +1163,19 @@ body:has(#modalRoot .modal-overlay) .float-cal-launcher { display:none; }
 .tr-seg button { flex:1; border:0; background:transparent; padding:10px 8px; font:inherit; font-size:14px; color:#6B5B48; cursor:pointer; }
 .tr-seg button.on { background:#1C7A80; color:#fff; font-weight:600; }
 
-/* ---- Travel Desk: airline-style trip cards ---- */
-.td-head { background:#16227A; border-radius:14px; padding:6px; }
-.td-tabs { display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; }
-.td-tabs::-webkit-scrollbar { display:none; }
-.td-tabs button { flex:1 0 auto; border:0; background:transparent; color:#D5DAFA; font:inherit; font-size:14px; font-weight:600; padding:10px 12px; border-radius:10px; cursor:pointer; white-space:nowrap; }
-.td-tabs button span { font-weight:500; opacity:.8; margin-left:2px; }
-.td-tabs button[aria-selected="true"] { background:#fff; color:#16227A; }
-.td-tabs button:focus-visible { outline:2px solid #fff; outline-offset:-3px; }
-.td-list { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap:12px; align-items:start; }
-.td-month { grid-column:1 / -1; margin:8px 0 0; font-size:14px; color:#16227A; }
-.td-trip { background:#fff; border:1px solid #D9DDF0; border-radius:14px; overflow:hidden; min-width:0; }
-.td-trip > * { padding-left:14px; padding-right:14px; }
-.td-top { display:flex; justify-content:space-between; align-items:center; gap:8px; background:#EEF1FC; color:#16227A; font-size:13px; font-weight:600; padding-top:8px; padding-bottom:8px; }
-.td-top i { font-style:normal; font-weight:500; opacity:.75; margin-left:4px; }
-.td-badge { font-size:12px; padding:3px 9px; border-radius:10px; white-space:nowrap; background:#DDF1E4; color:#17663A; }
-.td-wait .td-badge { background:#FBEFD9; color:#8A5410; }
-.td-done .td-badge { background:#DFE3F5; color:#16227A; }
-.td-off .td-badge { background:#F7E4DF; color:#A6432B; }
-.td-off .td-top { background:#F3F1EF; color:#5E5550; }
-.td-off .td-city b { color:#6B625C; text-decoration:line-through; text-decoration-thickness:1px; }
-.td-route { display:flex; align-items:flex-start; gap:10px; padding-top:14px; }
-.td-city { min-width:0; flex:0 1 auto; max-width:42%; }
-.td-city.r { text-align:right; }
-.td-city b { display:block; font-size:19px; line-height:1.2; color:#16227A; overflow-wrap:anywhere; }
-.td-city span { font-size:13px; color:#5E6280; }
-.td-line { flex:1; min-width:30px; height:23px; display:flex; align-items:center; justify-content:center; background:linear-gradient(#B9C0E6,#B9C0E6) center/100% 1px no-repeat; }
-.td-line span { background:#fff; padding:0 7px; color:#16227A; }
-.td-line em { background:#fff; padding:0 0 0 8px; margin-left:auto; font-style:normal; font-size:13px; color:#5E6280; }
-.td-back { font-size:13px; color:#16227A; padding-top:8px; }
-.td-info { display:flex; flex-wrap:wrap; gap:8px 22px; padding-top:12px; }
-.td-info span { display:block; font-size:12px; color:#5E6280; }
-.td-info b { font-size:14px; overflow-wrap:anywhere; }
-.td-people { font-size:14px; padding-top:12px; }
-.td-sub { font-size:12.5px; color:#5E6280; padding-top:3px; }
-.td-note { font-size:13px; color:#8A3420; padding-top:8px; }
-.td-acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:10px; padding-bottom:12px; border-top:1px dashed #D9DDF0; }
-.td-btn { font:inherit; font-size:13px; font-weight:600; padding:7px 12px; border-radius:9px; border:1px solid #C5CBEA; background:#fff; color:#16227A; text-decoration:none; cursor:pointer; }
-.td-btn.td-red { color:#A6432B; border-color:#E6C4BA; }
-@media (max-width:640px) {
-  .td-tabs { display:grid; grid-template-columns:repeat(4, 1fr); gap:2px; }
-  .td-tabs button { font-size:12.5px; padding:8px 2px; line-height:1.3; }
-  .td-tabs button span { display:block; min-height:1.3em; margin:0; }
+/* The artist app's tab bar: frosted, and it scrolls sideways when there are many tabs. */
+.performer-tabs { overflow-x:auto; scrollbar-width:none; }
+.performer-tabs::-webkit-scrollbar { display:none; }
+.performer-tab { flex:1 0 auto; }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .performer-tabs { background:rgba(255,253,248,.8); -webkit-backdrop-filter:blur(18px) saturate(180%); backdrop-filter:blur(18px) saturate(180%); }
+}
+.perf-detail .td-trip { margin:0; }
+/* On a phone the artist app's buttons sit under the name, so Log out is never pushed off the screen. */
+@media (max-width:520px) {
+  .performer-header { flex-wrap:wrap; gap:8px; padding:12px 14px; }
+  .performer-header .brand-mark { width:44px; height:44px; }
+  .performer-header > div { flex:1 1 calc(100% - 60px); min-width:0; }
+  .performer-header > button { white-space:nowrap; margin-left:0 !important; }
+  .performer-header > #performerLogout { margin-left:auto !important; }
 }

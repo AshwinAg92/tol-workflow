@@ -24,8 +24,10 @@
     .tagline { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:22px; color:#C7401E; text-align:center; margin:0 0 2px; }
     .subhead { text-align:center; font-family:'JetBrains Mono',monospace; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8A6A54; margin-bottom:16px; }
     .hello { font-family:'Space Grotesk',sans-serif; font-size:20px; font-weight:700; margin:0 0 12px; }
-    .tabs { display:flex; gap:8px; margin-bottom:14px; }
-    .tab { flex:1; padding:10px; border-radius:10px; border:1.5px solid #EAD9BE; background:#fff; font-weight:700; font-size:14px; color:#8A6A54; cursor:pointer; font-family:inherit; }
+    .tabs { display:flex; gap:8px; margin:0 -14px 14px; padding:8px 14px; position:sticky; top:0; z-index:5; background:#FEF6ED; overflow-x:auto; scrollbar-width:none; }
+    .tabs::-webkit-scrollbar { display:none; }
+    @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) { .tabs { background:rgba(254,246,237,.8); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); } }
+    .tab { flex:1 0 auto; white-space:nowrap; padding:10px 14px; border-radius:10px; border:1.5px solid #EAD9BE; background:#fff; font-weight:700; font-size:14px; color:#8A6A54; cursor:pointer; font-family:inherit; }
     .tab.on { background:#C7401E; color:#fff; border-color:#C7401E; }
     .card { background:#FFFDF8; border-radius:16px; padding:18px 18px 16px; box-shadow:0 4px 18px rgba(43,36,32,.07); border:1px solid #EAD9BE; margin-bottom:14px; }
     .when { font-family:'JetBrains Mono',monospace; font-size:12px; color:#8A6A54; text-transform:uppercase; letter-spacing:.03em; }
@@ -121,6 +123,7 @@
     input:not([type=checkbox]):not([type=radio]):focus-visible, select:focus-visible, textarea:focus-visible { outline:none; border-color:#C7401E !important; box-shadow:0 0 0 3px rgba(199,64,30,.14); }
     @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
   </style>
+  <link rel="stylesheet" href="/trips.css" />
 </head>
 <body>
   <div class="wrap">
@@ -128,6 +131,7 @@
     <div class="subhead">My events</div>
     <div id="app"><div class="loading">Loading…</div></div>
   </div>
+  <script src="/trips.js"></script>
   <script src="/phone.js"></script>
   <script src="/save-feedback.js"></script>
   <script src="/social-hub.js"></script>
@@ -144,6 +148,7 @@
     const inr = (n) => (Number(n) < 0 ? "−" : "") + "₹" + Math.abs(Number(n || 0)).toLocaleString("en-IN");
     // Check-in times come as ISO; show them in IST, with the date when it isn't today.
     const istWhen = (iso) => { const t = new Date(Date.parse(iso) + 5.5 * 3600e3).toISOString(); const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); return fmt12(t.slice(11, 16)) + (t.slice(0, 10) === today ? "" : ", " + fmtDate(t.slice(0, 10))); };
+    const ticketUrl = (t) => `/api/public/me/${encodeURIComponent(token)}/ticket/${encodeURIComponent(t.id)}`;
     function checkinHtml(l) {
       const c = l.checkin; if (!c) return "";
       const pen = l.penalty;
@@ -400,16 +405,8 @@
       const travel = legsSorted.length ? legsSorted.map((l, li) => {
         const inTrip = l.groupId ? legsSorted.filter((x) => x.groupId === l.groupId) : [];
         const pos = l.groupId ? inTrip.indexOf(l) + 1 : 0;
-        const head = l.groupId && pos === 1 ? `<div class="sec" style="margin-top:14px;">One trip · ${inTrip.filter((x) => x.mode !== "stay").length} legs · ${esc(inTrip.filter((x) => x.mode !== "stay").map((x, i) => (i === 0 ? [x.from, x.to] : [x.to]).filter(Boolean).join(" → ")).join(" → "))}</div>` : "";
-        const when = [l.departureAt ? fmtDate(l.departureAt) : "", fmt12(l.departureTime)].filter(Boolean).join(", ");
-        const arr = fmt12(l.arrivalTime) || "";
-        if (l.mode === "stay") return `${head}<div class="leg">${pos ? `<b>${pos}.</b> ` : ""}<b>🌙 Night stay</b> — ${esc(l.to || l.from || "")}${l.service ? ` · ${esc(l.service)}` : ""}
-          <div class="muted">${[l.departureAt ? "Check-in " + esc(fmtDate(l.departureAt)) : "", l.arrivalAt ? "Check-out " + esc(fmtDate(l.arrivalAt)) : ""].filter(Boolean).join(" · ") || "Dates not set"} · ${esc(ST[l.status] || l.status)}${l.ref ? " · Ref " + esc(l.ref) : ""}</div>
-          ${l.tickets.map((t) => `<div><a href="/api/public/me/${encodeURIComponent(token)}/ticket/${t.id}" target="_blank" rel="noopener">🎫 ${esc(t.name)}</a></div>`).join("")}</div>`;
-        return `${head}<div class="leg">${pos ? `<b>${pos}.</b> ` : ""}<b>${TYPE[l.type] || ""}</b> ${esc(MODE[l.mode] || "")} — ${esc(l.from || "?")} → ${esc(l.to || "?")}
-          <div class="muted">${esc(when) || "Date not set"}${arr ? " · arrives " + esc(arr) : ""}${l.arrivalAt ? " · returns " + esc(fmtDate(l.arrivalAt)) : ""} · ${esc(ST[l.status] || l.status)}${l.ref ? " · Ref " + esc(l.ref) : ""}</div>
-          ${l.returnTicket ? `<div class="muted">↩ Return: ${esc([l.returnTicket.service, l.returnTicket.dep ? "departs " + l.returnTicket.dep : "", l.returnTicket.arr ? "arrives " + l.returnTicket.arr : "", l.returnTicket.cls].filter(Boolean).join(" · "))}</div>` : ""}
-          ${l.tickets.map((t) => `<div><a href="/api/public/me/${encodeURIComponent(token)}/ticket/${t.id}" target="_blank" rel="noopener">🎫 ${esc(t.name)}</a></div>`).join("")}${checkinHtml(l)}</div>`;
+        const head = l.groupId && pos === 1 ? `<div class="sec" style="margin-top:14px;">One trip · ${inTrip.filter((x) => x.mode !== "stay").length} ${inTrip.filter((x) => x.mode !== "stay").length === 1 ? "leg" : "legs"} · ${esc(inTrip.filter((x) => x.mode !== "stay").map((x, i) => (i === 0 ? [x.from, x.to] : [x.to]).filter(Boolean).join(" → ")).join(" → "))}</div>` : "";
+        return head + `<div class="td-stack">${Trips.card(l, { place: false, pos, ticketUrl, extra: checkinHtml })}</div>`;
       }).join("") : `<div class="muted">Travel not added yet.</div>`;
       const ack = e.travelAck || { state: "none" };
       const ackHtml = e.past || !legsSorted.length || ack.state === "none" ? "" : ack.state === "seen"
@@ -593,9 +590,11 @@
           <div class="muted">${esc(MODE[c.mode] || "Travel")} ${esc(c.from || "")} → ${esc(c.to || "")} · photo of yourself at the station/airport ${c.state === "overdue" ? "was due" : "due"} by <b>${esc(istWhen(c.dueAt))}</b>${c.state === "upcoming" ? " · opens " + esc(istWhen(c.opensAt)) : ""}</div>
           ${c.state === "upcoming" ? "" : `<button class="save" data-ci="${esc(c.legId)}" style="background:#6B4488; color:#fff;">📸 Check in</button>`}</div>`).join("")}
         ${locked ? ratingLockHtml() : `${data.hasLogin ? `<div class="card" style="padding:12px 16px;"><div class="muted">You also have a login for the full app${data.username ? ` (username: <b>${esc(data.username)}</b>)` : ""}.</div><a href="/login" style="display:inline-block; margin-top:8px; padding:10px 16px; border-radius:10px; background:#C7401E; color:#fff; font-weight:700; text-decoration:none;">Log in to the app</a></div>` : ""}
-        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button>${data.kind === "social" ? `<button class="tab ${tab === "todo" ? "on" : ""}" data-tab="todo">To do${cnToDo().length ? ` (${cnToDo().length})` : ""}</button><button class="tab ${tab === "hub" ? "on" : ""}" data-tab="hub">Ideas &amp; Drive</button>${data.schedule ? `<button class="tab ${tab === "all" ? "on" : ""}" data-tab="all">All events</button>` : ""}` : ""}${data.kind !== "social" && talkCount ? `<button class="tab ${tab === "talks" ? "on" : ""}" data-tab="talks">Discussions</button>` : ""}<button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button><button class="tab ${tab === "details" ? "on" : ""}" data-tab="details">👤 Details${data.profile && data.profile.missing.length ? " ⚠" : ""}</button></div>
-        ${tab === "details" ? detailsHtml() : tab === "chat" ? `<div id="chatBox"></div>` : tab === "talks" ? `<div id="talkBox"></div>` : tab === "hub" ? `<div id="hubBox"></div>` : tab === "todo" ? todoHtml() : tab === "all" ? scheduleHtml() : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
+        <div class="tabs"><button class="tab ${tab === "upcoming" ? "on" : ""}" data-tab="upcoming">Upcoming (${data.upcoming.length})</button><button class="tab ${tab === "past" ? "on" : ""}" data-tab="past">Past (${data.past.length})</button>${data.kind === "social" ? `<button class="tab ${tab === "todo" ? "on" : ""}" data-tab="todo">To do${cnToDo().length ? ` (${cnToDo().length})` : ""}</button><button class="tab ${tab === "hub" ? "on" : ""}" data-tab="hub">Ideas &amp; Drive</button>${data.schedule ? `<button class="tab ${tab === "all" ? "on" : ""}" data-tab="all">All events</button>` : ""}` : ""}${data.kind !== "social" && talkCount ? `<button class="tab ${tab === "talks" ? "on" : ""}" data-tab="talks">Discussions</button>` : ""}${data.kind !== "social" || (data.trips || []).length ? `<button class="tab ${tab === "trips" ? "on" : ""}" data-tab="trips">Travel</button>` : ""}<button class="tab ${tab === "money" ? "on" : ""}" data-tab="money">Money</button><button class="tab ${tab === "chat" ? "on" : ""}" data-tab="chat">Chat</button><button class="tab ${tab === "details" ? "on" : ""}" data-tab="details">👤 Details${data.profile && data.profile.missing.length ? " ⚠" : ""}</button></div>
+        ${tab === "details" ? detailsHtml() : tab === "trips" ? `<div id="tripBox"></div>` : tab === "chat" ? `<div id="chatBox"></div>` : tab === "talks" ? `<div id="talkBox"></div>` : tab === "hub" ? `<div id="hubBox"></div>` : tab === "todo" ? todoHtml() : tab === "all" ? scheduleHtml() : tab === "money" ? moneyHtml() + ledgerHtml() : (tab === "past" && mr && mr.shown ? `<div class="card"><div class="muted">⭐ How the team rates you (anonymous, ${mr.count} ratings)</div><div class="title" style="font-size:18px;">${starsRo(mr.overall)}</div>${RK.map(([k, l]) => `<div class="muted">${l}: ${starsRo(mr[k])}</div>`).join("")}</div>` : "") + (list.length ? list.map(eventCard).join("") : `<div class="card"><div class="muted">${tab === "upcoming" ? "No upcoming events yet — we'll add them here as soon as you're booked." : "Nothing here yet."}</div></div>`)}`}`;
       if (locked) wireRatingLock();
+      const bar = app.querySelector(".tabs"), onTab = app.querySelector(".tab.on"); if (bar && onTab) bar.scrollLeft = onTab.offsetLeft - (bar.clientWidth - onTab.offsetWidth) / 2;
+      if (tab === "trips" && !locked) Trips.mount(document.getElementById("tripBox"), data.trips, { ticketUrl, extra: checkinHtml, after: (el) => el.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => checkinUpload(b.dataset.ci))) });
       app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; openClaim = null; if (tab === "chat") chatThread = null; render(); }));
       app.querySelectorAll("[data-chat-ev]").forEach((b) => b.addEventListener("click", () => { tab = "chat"; chatThread = "ev:" + b.dataset.chatEv; render(); window.scrollTo(0, 0); }));
       app.querySelector("#lgPick")?.addEventListener("change", (e) => { ledgerPick = e.target.value; render(); });
@@ -614,7 +613,7 @@
       }));
       const wireCal = () => app.querySelectorAll("#cnCalCard [data-cn-month]").forEach((b) => b.addEventListener("click", () => { cnMonth = cnShiftMonth(cnMonth, +b.dataset.cnMonth); app.querySelector("#cnCalCard").innerHTML = cnMonthHtml(cnEvents(), cnMonth, esc, fmtDate); wireCal(); }));
       wireCal();
-      app.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => checkinUpload(b.dataset.ci)));
+      app.querySelectorAll("[data-ci]").forEach((b) => { if (!b.closest("#tripBox")) b.addEventListener("click", () => checkinUpload(b.dataset.ci)); }); // the Travel tab wires its own
       app.querySelectorAll("[data-claim-open]").forEach((b) => b.addEventListener("click", () => { openClaim = +b.dataset.claimOpen; render(); app.querySelector('[data-claim-form] input[name="amount"]')?.focus(); }));
       app.querySelectorAll("[data-claim-cancel]").forEach((b) => b.addEventListener("click", () => { openClaim = null; render(); }));
       app.querySelectorAll('[data-claim-form] input[type="file"]').forEach((f) => f.addEventListener("change", () => {

@@ -19881,18 +19881,21 @@ function renderPerformerTabBar() {
   const tabs = performerEmbedded ? [
     { id: "upcoming", label: `Upcoming (${portal.upcoming.length})`, badge: pending },
     { id: "played", label: `Played (${portal.past.length})` },
+    { id: "trips", label: "Travel" },
     { id: "money", label: "Money" },
   ] : [
     { id: "home", label: "Home" },
     { id: "events", label: portal.kind === "social" ? "My events" : "Events", badge: pending },
     ...(portal.kind === "social" ? [{ id: "todo", label: "To do", badge: perfContentToDo(portal).length }, { id: "hub", label: "💡 Ideas & Drive" }] : []),
     ...(portal.schedule ? [{ id: "schedule", label: "All events" }] : []),
+    ...(portal.kind !== "social" || (portal.trips || []).length ? [{ id: "trips", label: "Travel" }] : []),
     { id: "money", label: "Money" },
     { id: "messages", label: "Messages", badge: notifications.length + announcements.length },
     ...(tasks.length ? [{ id: "tasks", label: "Tasks", badge: tasks.filter((t) => !t.done).length }] : []),
   ];
   if (!tabs.some((t) => t.id === performerTab) && performerTab !== "settings") performerTab = tabs[0].id;
   tabsEl.innerHTML = tabs.map((t) => `<button class="performer-tab${performerTab === t.id ? " active" : ""}" data-performer-tab="${t.id}">${t.label}${t.badge > 0 ? `<span class="tab-dot"></span>` : ""}</button>`).join("");
+  const onTab = tabsEl.querySelector(".performer-tab.active"); if (onTab) tabsEl.scrollLeft = onTab.offsetLeft - (tabsEl.clientWidth - onTab.offsetWidth) / 2;
   tabsEl.querySelectorAll("[data-performer-tab]").forEach((btn) => btn.addEventListener("click", () => { performerTab = btn.dataset.performerTab; renderPerformerTabBar(); renderPerformerTabContent(); window.scrollTo(0, 0); }));
 }
 // Social media Home: the next few events from All events in one compact list (date · place · plan status), tap to plan.
@@ -20018,6 +20021,11 @@ function renderPerformerTabContent() {
   }
 
   if (performerTab === "upcoming" || performerTab === "played") perfEventsView = performerTab === "played" ? "past" : "upcoming";
+  if (performerTab === "trips") {
+    body.innerHTML = `<div id="perfTrips"></div>`;
+    Trips.mount(body.querySelector("#perfTrips"), portal.trips, { ticketUrl: perfTicketUrl, extra: perfCheckinHtml, openEvent: openPerformerEvent, after: (el) => el.querySelectorAll("[data-checkin]").forEach((b) => b.addEventListener("click", () => perfCheckinUpload(b.dataset.checkin, null, reloadPerformer))) });
+    return;
+  }
   if (performerTab === "events" || performerTab === "upcoming" || performerTab === "played") {
     const list = perfEventsView === "past" ? portal.past : portal.upcoming;
     body.innerHTML = `
@@ -20354,6 +20362,7 @@ function istWhen(iso) {
   const day = t.slice(0, 10), hm = fmtTimeHM(t.slice(11, 16));
   return day === todayYmd() ? hm : `${hm}, ${fmtDate(day)}`;
 }
+const perfTicketUrl = (t) => `/api/documents/${encodeURIComponent(t.id)}/file`;
 function perfCheckinHtml(l) {
   const c = l.checkin;
   if (!c) return "";
@@ -20439,12 +20448,7 @@ function openPerformerEvent(leadId) {
 
           <div class="section-label">Travel</div>
           <div class="card perf-detail">
-            ${e.travel.length ? e.travel.map((l) => `<div class="perf-leg">
-              <b>${perfEsc(TRAVEL_MODE_LABELS[l.mode] || "Travel")}${l.from || l.to ? ` · ${perfEsc(l.from || "?")} → ${perfEsc(l.to || "?")}` : ""}</b>
-              <div class="muted small">${[perfLegWhen(l), l.arrivalTime ? `arrives ${fmtTimeHM(l.arrivalTime)}` : "", l.service ? perfEsc(l.service) : "", l.travelClass ? perfEsc(l.travelClass) : "", l.ref ? `Ref ${perfEsc(l.ref)}` : "", TRAVEL_STATUS_LABELS[l.status] || ""].filter(Boolean).join(" · ")}</div>${l.returnTicket ? `<div class="muted small">↩ Return: ${perfEsc([l.returnTicket.service, l.returnTicket.dep ? "departs " + fmtTimeHM(l.returnTicket.dep) : "", l.returnTicket.arr ? "arrives " + fmtTimeHM(l.returnTicket.arr) : "", l.returnTicket.cls].filter(Boolean).join(" · "))}</div>` : ""}
-              ${l.tickets.map((t) => `<a href="/api/documents/${encodeURIComponent(t.id)}/file" target="_blank" rel="noopener" class="ev-ticket" style="margin-top:4px;">🎫 ${perfEsc(t.name)}</a>`).join(" ")}
-              ${perfCheckinHtml(l)}
-            </div>`).join("") : `<span class="muted">Not added yet — the team will add it.</span>`}
+            ${e.travel.length ? `<div class="td-stack">${e.travel.map((l) => Trips.card(l, { place: false, ticketUrl: perfTicketUrl, extra: perfCheckinHtml })).join("")}</div>` : `<span class="muted">Not added yet — the team will add it.</span>`}
             ${e.travel.length && (ack.state === "unseen" || ack.state === "changed") ? `${ack.state === "changed" ? `<div class="small" style="color:#A6432B; margin-top:6px;">Your travel changed since you last confirmed it.</div>` : ""}<button class="btn-primary full" id="perfAck" style="margin-top:8px;">✓ Got it — I've seen my travel plan</button>` : ack.state === "seen" ? `<div class="muted small" style="margin-top:6px;">✓ You confirmed this plan${ack.at ? ` on ${fmtDate(String(ack.at).slice(0, 10))}` : ""}</div>` : ""}
           </div>
 

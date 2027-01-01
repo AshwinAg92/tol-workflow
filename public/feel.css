@@ -1,0 +1,13 @@
+/* The CRM's smooth feel for the pages people open from a link: accept, feedback, registration, client event and travel pages. */
+html { -webkit-tap-highlight-color:transparent; }
+button, a, label, select, summary { touch-action:manipulation; }
+button, .btn, .link-btn, .face, summary { transition:transform .2s cubic-bezier(.2,.8,.2,1), background-color .2s ease, border-color .2s ease, color .2s ease, opacity .2s ease; }
+button:active:not(:disabled), .btn:active, .link-btn:active, .face:active { transform:scale(.97); }
+input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { transition:border-color .2s ease, box-shadow .2s ease; }
+input:not([type=checkbox]):not([type=radio]):not([type=file]):focus-visible, select:focus-visible, textarea:focus-visible { outline:none; border-color:#C1602B !important; box-shadow:0 0 0 3px rgba(193,96,43,.15); }
+@keyframes feelIn { from { opacity:0; transform:translateY(8px); } }
+details[open] > :not(summary), .tp.on { animation:feelIn .28s cubic-bezier(.32,.72,0,1); }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  nav.tabs { background:rgba(251,246,236,.8) !important; -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
+}
+@media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }

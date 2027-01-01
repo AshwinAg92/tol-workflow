@@ -79,4 +79,8 @@ module.exports = [
     body: "Some events didn't open in the artist app, so travel details and tickets couldn't be seen. That's fixed. Events you've declined no longer show in your list. If you change your mind about one, message Team TOL." },
   { n: 37, date: "2027-01-01", for: ["admin", "manager"], title: "✈ A new Travel Desk",
     body: "Travel Desk now shows every booking as a card, under Upcoming, Travelled and Cancelled, with the PNR, times, travellers and tickets. Tap Cancel trip on any journey, there or in the event's Travel tab, and it moves to Cancelled and off the travel plan. Restore puts it back. The list of events that still need travel is under To arrange." },
+  { n: 38, date: "2027-01-01", for: ["artist", "social"], title: "✈ All your trips in one place",
+    body: "A new Travel tab shows your journeys as cards: Upcoming, Travelled and Cancelled, with the PNR, times and tickets. If a trip or its event is cancelled, it's marked clearly so you don't travel on it. Check in for a journey from the same card." },
+  { n: 39, date: "2027-01-01", for: ["admin", "manager"], title: "The new look, everywhere",
+    body: "The trip cards and the smoother feel now reach everyone. Artists get a Travel tab in their app and on their link, with Upcoming, Travelled and Cancelled trips. Clients see the same style of cards in the travel plan on their link. The accept, feedback and registration pages have the smoother touch too." },
 ];
