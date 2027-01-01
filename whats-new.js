@@ -77,4 +77,6 @@ module.exports = [
     body: "A client booking two dates (say Bhajan Jamming one day, Musical Pheras the next) shows as one card in Leads, with every date listed. Status, follow-ups, snooze and turning down cover all the dates together. When you confirm, tick the dates that are confirmed. Cancel and Delete ask whether you mean the whole booking or one date, and messages to the client name every date." },
   { n: 36, date: "2026-12-30", for: ["admin", "artist", "manager"], title: "🎫 Event details open again",
     body: "Some events didn't open in the artist app, so travel details and tickets couldn't be seen. That's fixed. Events you've declined no longer show in your list. If you change your mind about one, message Team TOL." },
+  { n: 37, date: "2027-01-01", for: ["admin", "manager"], title: "✈ A new Travel Desk",
+    body: "Travel Desk now shows every booking as a card, under Upcoming, Travelled and Cancelled, with the PNR, times, travellers and tickets. Tap Cancel trip on any journey, there or in the event's Travel tab, and it moves to Cancelled and off the travel plan. Restore puts it back. The list of events that still need travel is under To arrange." },
 ];

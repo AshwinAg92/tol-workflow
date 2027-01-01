@@ -2283,7 +2283,7 @@ function renderNav() {
     `);
     row.querySelector(".nav-item").addEventListener("click", () => {
       // Opening Leads from the menu starts with a clean name/city search (not whatever was typed or jumped to last time).
-      if (id === "traveldesk") window.__deskSearch = ""; // opening the Desk from the menu starts with an empty search
+      if (id === "traveldesk") { window.__deskSearch = ""; travelDeskTab = "upcoming"; } // opening the Desk from the menu starts with an empty search
       if (id === "leads") {
         leadsSearch = ""; leadsOnlyId = ""; leadsCityFilter = "";
         leadsStageFilter = "all"; leadsDateFilter = ""; leadsQuoteDateFilter = "";
@@ -5608,8 +5608,8 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
             ` : ticketPickHtml()}
           </div>
           <div class="modal-foot">
-            ${leg ? `<button class="btn-ghost" id="stlDeleteBtn" style="color:#A6432B; margin-right:auto;">Delete</button>` : ""}
-            <button class="btn-ghost" id="cancelModal">Cancel</button>
+            ${leg ? `<button class="btn-ghost" id="stlDeleteBtn" style="color:#A6432B; margin-right:auto;">Delete</button><button class="btn-ghost" id="stlCancelTrip" style="color:#A6432B;">Cancel trip</button>` : ""}
+            <button class="btn-ghost" id="cancelModal">Close</button>
             <button class="btn-primary" id="stlSaveBtn">Save</button>
           </div>
         </div>
@@ -5622,6 +5622,7 @@ function openStandaloneTravelLegModal(legId, onDone, presetDate) {
 
     wireTravelClassSuggestions(root, "stl");
     wireFareBox(root, "stl", leg, () => root.querySelector("#stlLead").value);
+    root.querySelector("#stlCancelTrip")?.addEventListener("click", async () => { if (await openCancelTrip(leg)) { close(); if (onDone) onDone(); } });
     const deleteBtn = root.querySelector("#stlDeleteBtn");
     if (deleteBtn) {
       deleteBtn.addEventListener("click", async () => {
@@ -10488,6 +10489,7 @@ async function openTravelPlanModal(leadId) {
           ${leg.mode === "stay" ? "" : `<button class="btn-ghost" data-next-stay="${leg.id}" style="font-size:12px; padding:3px 8px;" title="Add a hotel night right after this journey">🌙 Night stay</button>`}
           ${leg.group_id ? "" : `<button class="btn-ghost" data-next-leg="${leg.id}" style="font-size:12px; padding:3px 8px;" title="Same trip continues — add the next leg here">+ Next leg</button>`}
           ${leg.group_id ? `<button class="btn-ghost" data-ungroup-leg="${leg.id}" style="font-size:12px; padding:3px 8px;" title="Make this a separate journey again">Separate</button>` : ""}
+          <button class="btn-ghost" data-cancel-trip="${leg.id}" style="font-size:12px; padding:3px 8px; color:#A6432B;" title="Moves it to Travel Desk → Cancelled">Cancel trip</button>
           <button class="btn-ghost" data-delete-leg="${leg.id}" style="font-size:12px; padding:3px 8px; color:#A6432B;">Delete</button>
           <span class="muted small" data-ticket-status="${leg.id}"></span>
         </div>`}
@@ -10975,6 +10977,9 @@ async function openTravelPlanModal(leadId) {
     root.querySelectorAll("[data-cancel-leg-form]").forEach((btn) => {
       btn.addEventListener("click", () => { addingNew = false; nextLegFrom = null; editingLegId = null; renderModal(); });
     });
+    root.querySelectorAll("[data-cancel-trip]").forEach((btn) => btn.addEventListener("click", async () => {
+      if (await openCancelTrip(legs.find((l) => l.id === btn.dataset.cancelTrip))) { tcAllLegs = await api("/api/travel-legs").catch(() => tcAllLegs); await reloadLegs(); }
+    }));
     root.querySelectorAll("[data-delete-leg]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const gone = legs.find((l) => l.id === btn.dataset.deleteLeg)?.fare;
@@ -11191,10 +11196,98 @@ async function openTravelPlanViewModal(leadId, leadName) {
 }
 
 // ---------- Travel Desk ----------
+// Every booking as a boarding-pass style card: Upcoming, Travelled, Cancelled. "To arrange" is the per-event to-do list.
+const tripRt = (l) => { let r = l.return_ticket || {}; if (typeof r === "string") { try { r = JSON.parse(r) || {}; } catch { r = {}; } } return r; };
+const tripDay = (v) => { const d = String(v || "").slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ""; };
+const tripEnd = (l) => [tripDay(l.departure_at), tripDay(l.arrival_at)].sort().pop() || "";
+const tripIcon = (l) => ({ flight: "✈", train: "🚆", bus: "🚌", car: "🚗", stay: "🏨" })[l.mode] || "🧳";
+const tripRoute = (l) => l.mode === "stay" ? `Hotel stay · ${l.to_city || l.from_city || "city not set"}` : joinRoute(l.from_city, l.to_city) || l.label || "Route not set";
+function tripCardHtml(l, tab) {
+  const day = tripDay(l.departure_at), back = tripDay(l.arrival_at), stay = l.mode === "stay", rt = tripRt(l);
+  const wd = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" }) + ", " + fmtDate(d);
+  const today = todayYmd();
+  const nextDay = day >= today ? day : back;
+  const left = nextDay ? Math.round((new Date(nextDay + "T00:00:00Z") - new Date(today + "T00:00:00Z")) / 864e5) : null;
+  const st = (l.status || "not_booked");
+  const badge = tab === "cancelled" ? ["off", l.cancelled_at ? "Cancelled" : "Event called off"] : tab === "travelled" ? ["done", "Travelled"] : st === "not_booked" ? ["wait", legStatusText(l)] : ["ok", st === "booked" ? "Confirmed" : legStatusText(l)];
+  const people = (l.members || []).map((m) => escH(m.name)).join(", ") || "No one added yet";
+  const cityBox = (c, t, right) => `<div class="td-city${right ? " r" : ""}"><b>${escH(c || "Not set")}</b><span>${t ? fmtTimeHM(t) : ""}</span></div>`;
+  const info = [["PNR / Ref", l.booking_ref], [stay ? "Hotel" : ({ flight: "Flight", train: "Train" })[l.mode] || "Service", l.preferred_service], ["Class", l.travel_class], ["Rooms", l.rooms]].filter((x) => x[1]);
+  const who = ({ tol: "Booked by Team TOL", other: "Booked by someone else", artist: "The artist arranges it" })[l.booked_by] || (l.lead_id ? "Booked by the client" : "");
+  const stillBooked = tab === "cancelled" && !l.cancelled_at && st === "booked";
+  return `<article class="td-trip td-${badge[0]}">
+    <div class="td-top"><span>${tripIcon(l)} ${day ? wd(day) : "Date not set"}${tab === "upcoming" && left !== null && left >= 0 ? ` <i>${left === 0 ? "Today" : left === 1 ? "Tomorrow" : `in ${left} days`}</i>` : ""}</span><span class="td-badge">${escH(badge[1])}</span></div>
+    ${stay ? `<div class="td-route">${cityBox(l.to_city || l.from_city, "")}<div class="td-line"><em>${back ? "until " + fmtDate(back) : ""}</em></div></div>`
+      : `<div class="td-route">${cityBox(l.from_city, l.departure_time)}<div class="td-line"><span>${l.mode === "flight" ? "✈" : "•"}</span></div>${cityBox(l.to_city, l.arrival_time, true)}</div>`}
+    ${!stay && back && back !== day ? `<div class="td-back">⇄ Return ${wd(back)}${rt.dep ? " · " + fmtTimeHM(rt.dep) : ""}${rt.service ? " · " + escH(rt.service) : ""}</div>` : ""}
+    ${info.length ? `<div class="td-info">${info.map(([k, v]) => `<div><span>${k}</span><b>${escH(v)}</b></div>`).join("")}</div>` : ""}
+    <div class="td-people">👤 ${people}</div>
+    <div class="td-sub">${l.lead_name ? `For ${escH(l.lead_name)}${l.lead_city ? ", " + escH(l.lead_city) : ""}` : escH(l.label || "Not linked to an event")}${who ? " · " + who : ""}${l.fare ? ` · Ticket ${inr(l.fare.amount)}${l.fare.paid ? " paid" : " not paid yet"}` : ""}</div>
+    ${tab === "cancelled" && l.cancelled_at ? `<div class="td-note">Cancelled ${fmtDate(istDay(l.cancelled_at))}${l.cancelled_by ? " by " + escH(l.cancelled_by) : ""}${l.cancelled_reason ? " · " + escH(l.cancelled_reason) : ""}</div>` : ""}
+    ${stillBooked ? `<div class="td-note">⚠ The ticket was booked. Cancel it with the airline, railway or hotel, then tap Mark cancelled.${cancelText(l) ? " " + escH(cancelText(l)) : ""}</div>` : ""}
+    <div class="td-acts">
+      ${(l.tickets || []).map((t, i) => `<a class="td-btn" href="${t.url}" target="_blank">🎫 Ticket${l.tickets.length > 1 ? " " + (i + 1) : ""}</a>`).join("")}
+      ${l.lead_id && LEADS.some((x) => x.id === l.lead_id) ? `<button class="td-btn" data-td-event="${l.lead_id}">Open event</button>` : ""}
+      ${tab !== "cancelled" ? `<button class="td-btn" data-td-edit="${l.id}">Edit</button><button class="td-btn td-red" data-td-cancel="${l.id}">Cancel trip</button>` : ""}
+      ${stillBooked ? `<button class="td-btn td-red" data-td-cancel="${l.id}">Mark cancelled</button>` : ""}
+      ${tab === "cancelled" && l.cancelled_at && !["Cancelled", "Not Interested", "Deleted"].includes(l.lead_stage) ? `<button class="td-btn" data-td-restore="${l.id}">↩ Restore</button>` : ""}
+    </div>
+  </article>`;
+}
+const istDay = (iso) => new Date(Date.parse(iso) + 5.5 * 3600e3).toISOString().slice(0, 10);
+
+// Cancel one trip. Opens on top of whatever is showing, so the window underneath is kept. Resolves true once cancelled.
+function openCancelTrip(leg) {
+  return new Promise((resolve) => {
+    const booked = (leg.status || "not_booked") === "booked" || legGot(leg) > 0;
+    const upcoming = !tripEnd(leg) || tripEnd(leg) >= todayYmd();
+    const people = (leg.members || []).map((m) => m.name);
+    const box = document.createElement("div");
+    box.className = "modal-overlay m-open"; box.style.zIndex = "90";
+    box.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Cancel trip">
+      <div class="modal-head"><h3>Cancel this trip?</h3><button class="icon-btn" aria-label="Close" data-x>${ICON_X}</button></div>
+      <div class="modal-body">
+        <div style="font-weight:700; font-size:16px;">${tripIcon(leg)} ${escH(tripRoute(leg))}</div>
+        <div class="muted small">${[legWhenText(leg), escH(people.join(", "))].filter(Boolean).join(" · ")}</div>
+        ${booked ? `<div class="small" style="margin-top:10px; padding:8px 10px; background:#FBEFD9; border-radius:8px;">This trip is booked. Cancel the ticket with the airline, railway or hotel as well, because the CRM can't do that.${leg.booked_by === "tol" && cancelText(leg) ? `<br><b>${escH(cancelText(leg))}</b>` : ""}</div>` : ""}
+        ${leg.fare ? `<div class="small" style="margin-top:8px;">💰 ${leg.fare.paid ? `The ${inr(leg.fare.amount)} ticket was paid, so it stays in the event's expenses. When a refund comes, change the amount there.` : `The unpaid ${inr(leg.fare.amount)} ticket price is removed from the event's expenses.`}</div>` : ""}
+        <label>Why? (optional)</label>
+        <input id="ctReason" maxlength="200" list="ctReasons" placeholder="e.g. Event date changed" />
+        <datalist id="ctReasons">${["Event cancelled", "Event date changed", "Artist changed", "Booked a different ticket", "Not needed any more"].map((r) => `<option value="${r}">`).join("")}</datalist>
+        ${people.length && upcoming ? `<label class="check-row" style="margin-top:8px;"><input type="checkbox" id="ctTell" checked /> <span>Tell ${people.length > 1 ? "the travellers" : escH(people[0])} in the app</span></label>` : ""}
+        <p class="muted small" style="margin:10px 0 6px;">It moves to Travel Desk → Cancelled. You can restore it from there.</p>
+      </div>
+      <div class="modal-foot"><button class="btn-ghost" data-x>Keep trip</button><button class="btn-primary" id="ctGo" style="background:#A6432B; border-color:#A6432B;">Cancel trip</button></div>
+    </div>`;
+    const done = (v) => { box.remove(); resolve(v); };
+    box.addEventListener("click", (e) => { if (e.target === box || e.target.closest("[data-x]")) done(false); });
+    box.querySelector("#ctGo").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try {
+        await api(`/api/travel-legs/${leg.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: box.querySelector("#ctReason").value.trim(), notify: !!box.querySelector("#ctTell")?.checked }) });
+        done(true);
+      } catch (err) { alert(err.message); e.target.disabled = false; }
+    });
+    document.body.appendChild(box);
+  });
+}
+
+let travelDeskTab = "upcoming", travelDeskMore = 1;
 async function renderTravelDesk(main) {
-  main.innerHTML = `<div class="view-head"><div><h2>Travel Desk</h2><p class="muted">Upcoming events, soonest first, with the one thing to do next.</p></div></div><p class="muted small">Loading…</p>`;
-  let d;
-  try { d = await api("/api/travel-desk"); } catch (e) { main.innerHTML += `<p class="muted">Couldn't load: ${escH(e.message)}</p>`; return; }
+  const head = `<div class="view-head"><div><h2>Travel Desk</h2><p class="muted">Every flight, train, road trip and hotel in one place.</p></div></div>`;
+  if (!main.querySelector(".td-head")) main.innerHTML = head + `<p class="muted small">Loading…</p>`;
+  let d, legs, gone;
+  try { [d, legs, gone] = await Promise.all([api("/api/travel-desk"), api("/api/travel-legs"), api("/api/travel-legs/cancelled"), refreshLeads().catch(() => {})]); }
+  catch (e) { main.innerHTML = head + `<p class="muted">Couldn't load: ${escH(e.message)}</p>`; return; }
+  if (currentTab !== "traveldesk") return;
+  const today = todayYmd(), byDay = (a, b) => (tripDay(a.departure_at) || "9999").localeCompare(tripDay(b.departure_at) || "9999") || String(a.departure_time || "").localeCompare(String(b.departure_time || ""));
+  const live = legs.filter((l) => !l.called_off);
+  const trips = {
+    upcoming: live.filter((l) => !tripEnd(l) || tripEnd(l) >= today).sort(byDay),
+    travelled: live.filter((l) => tripEnd(l) && tripEnd(l) < today).sort((a, b) => byDay(b, a)),
+    cancelled: [...gone, ...legs.filter((l) => l.called_off)].sort((a, b) => byDay(b, a)),
+  };
+  const all = [...legs, ...gone];
   const chip = (text, ok) => `<span class="small" style="display:inline-block; border-radius:10px; padding:2px 9px; margin:2px 4px 2px 0; background:${ok ? "#E4F1F1" : "#FBEFD9"}; color:${ok ? "#1C7A80" : "#9A5E12"}; white-space:nowrap;">${text}</span>`;
   const row = (e) => `<div class="card" style="margin-bottom:10px; padding:12px 14px; ${e.urgent ? "border-color:#C0462B;" : ""}">
       <div style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start; flex-wrap:wrap;">
@@ -11214,20 +11307,61 @@ async function renderTravelDesk(main) {
       </div></div>`;
   // Search by client name, city, date (e.g. "nov", "27") or the next action. The query survives a refresh of the Desk.
   const deskHaystack = (e) => [e.name, e.city, e.next, ...(e.dates || [e.date]).map((d) => `${d} ${fmtDate(d)}`)].join(" ").toLowerCase();
-  main.innerHTML = `<div class="view-head"><div><h2>Travel Desk</h2><p class="muted">Confirmed events in the next 120 days, soonest first, with the one thing to do next.</p></div></div>
-    <input type="search" id="deskSearch" placeholder="🔍 Search by client, city or date…" value="${escH(window.__deskSearch || "")}" autocomplete="off" style="width:100%; max-width:420px; margin:4px 0 12px;" />
+  const TABS = [["upcoming", "Upcoming"], ["travelled", "Travelled"], ["cancelled", "Cancelled"], ["arrange", "To arrange"]];
+  const tripHaystack = (l) => [l.lead_name, l.lead_city, l.label, l.from_city, l.to_city, l.booking_ref, l.preferred_service, l.mode === "stay" ? "hotel stay" : l.mode, ...(l.members || []).map((m) => m.name), ...[l.departure_at, l.arrival_at].map(tripDay).filter(Boolean).flatMap((x) => [x, fmtDate(x)])].join(" ").toLowerCase();
+  main.innerHTML = head + `<div class="td-head"><div class="td-tabs" role="tablist">${TABS.map(([id, t]) => `<button role="tab" data-td-tab="${id}">${t} <span></span></button>`).join("")}</div></div>
+    <input type="search" id="deskSearch" placeholder="🔍 Search by name, city, PNR or date…" value="${escH(window.__deskSearch || "")}" autocomplete="off" style="width:100%; max-width:420px; margin:12px 0;" />
     <div id="deskList"></div>`;
   const paintDesk = () => {
     const q = String(window.__deskSearch || "").trim().toLowerCase();
     const words = q.split(/\s+/).filter(Boolean);
-    const hit = (e) => !words.length || words.every((w) => deskHaystack(e).includes(w));
+    const hitIn = (hay) => words.every((w) => hay.includes(w));
+    const hit = (e) => hitIn(deskHaystack(e));
+    const shown = Object.fromEntries(Object.entries(trips).map(([k, v]) => [k, v.filter((l) => hitIn(tripHaystack(l)))]));
     const todo = d.events.filter((e) => !e.done && hit(e)), done = d.events.filter((e) => e.done && hit(e));
-    main.querySelector("#deskList").innerHTML = `
-      ${todo.length ? `<div class="section-label" style="margin:8px 0;">Needs action (${todo.length})</div>${todo.map(row).join("")}` : (q ? "" : `<div class="card"><div style="font-weight:600;">Nothing needs travel action right now.</div></div>`)}
+    main.querySelectorAll("[data-td-tab]").forEach((b) => {
+      const id = b.dataset.tdTab, n = id === "arrange" ? todo.length : shown[id].length;
+      b.setAttribute("aria-selected", String(id === travelDeskTab)); b.querySelector("span").textContent = n || "";
+    });
+    const list = main.querySelector("#deskList");
+    if (travelDeskTab === "arrange") {
+      list.innerHTML = `<p class="muted small" style="margin:0 0 8px;">Confirmed events in the next 120 days, soonest first, with the one thing to do next.</p>
+      ${todo.length ? todo.map(row).join("") : (q ? "" : `<div class="card"><div style="font-weight:600;">Nothing needs travel action right now.</div></div>`)}
       ${done.length ? `<details style="margin-top:14px;" ${q ? "open" : ""}><summary class="muted" style="cursor:pointer;">All set (${done.length})</summary><div style="margin-top:8px;">${done.map(row).join("")}</div></details>` : ""}
       ${q && !todo.length && !done.length ? `<div class="card"><div class="muted">No events match “${escH(q)}”.</div></div>` : ""}`;
-    wireDeskButtons();
+      return wireDeskButtons();
+    }
+    const rows = shown[travelDeskTab], page = rows.slice(0, travelDeskMore * 30);
+    let month = null;
+    list.innerHTML = page.length ? `<div class="td-list">${page.map((l) => {
+      const k = tripDay(l.departure_at).slice(0, 7), label = k ? new Date(k + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" }) : "Date not set";
+      const h = label !== month ? `<h3 class="td-month">${label}</h3>` : ""; month = label;
+      return h + tripCardHtml(l, travelDeskTab);
+    }).join("")}</div>${rows.length > page.length ? `<button class="btn-ghost" id="tdMore" style="display:block; margin:14px auto;">Show more (${rows.length - page.length})</button>` : ""}`
+      : `<div class="card"><div class="muted">${q ? `No trips match “${escH(q)}”.` : ({ upcoming: "No upcoming trips.", travelled: "No past trips yet.", cancelled: "No cancelled trips." })[travelDeskTab]}</div></div>`;
+    list.querySelector("#tdMore")?.addEventListener("click", () => { travelDeskMore++; paintDesk(); });
+    const legOf = (id) => all.find((l) => l.id === id);
+    list.querySelectorAll("[data-td-event]").forEach((b) => b.addEventListener("click", async () => { await openEvent(b.dataset.tdEvent, "details"); refreshOnClose(); }));
+    list.querySelectorAll("[data-td-edit]").forEach((b) => b.addEventListener("click", async () => {
+      const l = legOf(b.dataset.tdEdit);
+      if (l.lead_id && LEADS.some((x) => x.id === l.lead_id)) await openTravelPlanModal(l.lead_id); else openStandaloneTravelLegModal(l.id);
+      refreshOnClose();
+    }));
+    list.querySelectorAll("[data-td-cancel]").forEach((b) => b.addEventListener("click", async () => { if (await openCancelTrip(legOf(b.dataset.tdCancel))) renderTravelDesk(main); }));
+    list.querySelectorAll("[data-td-restore]").forEach((b) => b.addEventListener("click", async () => {
+      const l = legOf(b.dataset.tdRestore);
+      if (!confirm(`Restore ${tripRoute(l)}? It goes back to its event with the same travellers and tickets.${CURRENT_USER?.accessLevel === "admin" && !l.fare ? " If it had an unpaid ticket price, add that again." : ""}`)) return;
+      b.disabled = true;
+      try { await api(`/api/travel-legs/${l.id}/restore`, { method: "POST" }); renderTravelDesk(main); } catch (err) { alert(err.message); b.disabled = false; }
+    }));
   };
+  // Once the window opened from here closes, the Desk shows what changed.
+  const refreshOnClose = () => {
+    const mr = document.getElementById("modalRoot");
+    const obs = new MutationObserver(() => { if (!mr.querySelector(".modal-overlay")) { obs.disconnect(); if (currentTab === "traveldesk") renderTravelDesk(main); } });
+    obs.observe(mr, { childList: true, subtree: true });
+  };
+  main.querySelectorAll("[data-td-tab]").forEach((b) => b.addEventListener("click", () => { travelDeskTab = b.dataset.tdTab; travelDeskMore = 1; paintDesk(); }));
   const wireDeskButtons = () => {
   main.querySelectorAll("[data-desk-notravel]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
@@ -11236,15 +11370,14 @@ async function renderTravelDesk(main) {
   // Assign the team from here; when that window closes, the Desk refreshes with the new crew.
   main.querySelectorAll("[data-desk-team], [data-desk-event]").forEach((b) => b.addEventListener("click", async () => {
     await openEvent(b.dataset.deskEvent || b.dataset.deskTeam, b.dataset.deskEvent ? "details" : "team");
-    const mr = document.getElementById("modalRoot");
-    const obs = new MutationObserver(() => { if (!mr.querySelector(".modal-overlay")) { obs.disconnect(); if (currentTab === "traveldesk") renderTravelDesk(main); } });
-    obs.observe(mr, { childList: true, subtree: true });
+    refreshOnClose();
   }));
   main.querySelectorAll("[data-desk-open]").forEach((b) => b.addEventListener("click", async () => {
     await openTravelPlanModal(b.dataset.deskOpen);
+    refreshOnClose();
   }));
   };
-  main.querySelector("#deskSearch").addEventListener("input", (ev) => { window.__deskSearch = ev.target.value; paintDesk(); });
+  main.querySelector("#deskSearch").addEventListener("input", (ev) => { window.__deskSearch = ev.target.value; travelDeskMore = 1; paintDesk(); });
   paintDesk();
 }
 
@@ -14271,7 +14404,7 @@ async function renderDashboard(main) {
     }
   });
   const tdCard = main.querySelector("#travelDeskCard");
-  if (tdCard) tdCard.addEventListener("click", () => { currentTab = "traveldesk"; renderNav(); renderMain(); });
+  if (tdCard) tdCard.addEventListener("click", () => { currentTab = "traveldesk"; window.__deskSearch = ""; travelDeskTab = "arrange"; renderNav(); renderMain(); });
   main.querySelector("#dashRefreshBtn").addEventListener("click", async () => {
     const btn = main.querySelector("#dashRefreshBtn");
     btn.disabled = true;

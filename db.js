@@ -1153,6 +1153,13 @@ async function setup() {
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS meals TEXT");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS stay_note TEXT");
   await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS return_ticket JSONB");
+  // A cancelled trip is taken off its event and its people (kept in cancelled_was), so every list and reminder leaves it
+  // out by itself. Only the Travel Desk's Cancelled tab reads these columns.
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS cancelled_at TEXT");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS cancelled_by TEXT");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS cancelled_reason TEXT");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS cancelled_was JSONB");
+  await pool.query("ALTER TABLE travel_legs ADD COLUMN IF NOT EXISTS cancelled_lead_id TEXT REFERENCES leads(id) ON DELETE CASCADE");
   await pool.query("ALTER TABLE documents ADD COLUMN IF NOT EXISTS ticket_dir TEXT");
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS pay_day INTEGER"); // salary pay cycle starts on this day of the month (1 = calendar month) // going / return / NULL = both or one-way // return train/flight on a round-trip entry: {service, cls, dep, arr}
   // An artist who declined isn't owed their fee: unpaid fees of declined artists are removed (once here; later ones as they decline).

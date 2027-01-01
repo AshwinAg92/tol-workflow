@@ -234,7 +234,7 @@ async function refreshLegBooking(legId) {
   const n = (await pool.query("SELECT COUNT(*)::int AS n, COALESCE(SUM(booked), 0)::int AS b FROM travel_leg_members WHERE leg_id = $1", [legId])).rows[0];
   const now = new Date().toISOString();
   if (n.n > 0 && n.b === n.n) await pool.query("UPDATE travel_legs SET status = 'booked', booked_auto = 1, updated_at = $1 WHERE id = $2 AND COALESCE(status, 'not_booked') = 'not_booked'", [now, legId]);
-  else await pool.query("UPDATE travel_legs SET status = 'not_booked', booked_auto = 0, updated_at = $1 WHERE id = $2 AND status = 'booked' AND booked_auto = 1", [now, legId]);
+  else await pool.query("UPDATE travel_legs SET status = 'not_booked', booked_auto = 0, updated_at = $1 WHERE id = $2 AND status = 'booked' AND booked_auto = 1 AND cancelled_at IS NULL", [now, legId]);
 }
 // A new ticket: the only traveller, a hotel booking (everyone), or whoever the file is named after. Otherwise it asks.
 async function assignNewTicket(docId, legId, fileName) {
@@ -4095,6 +4095,7 @@ app.get("/api/travel-legs", requireAuth, requireCapability("assign_team"), async
           AND x.stage NOT IN ('Cancelled', 'Not Interested'))) AS called_off
     FROM travel_legs
     LEFT JOIN leads ON leads.id = travel_legs.lead_id
+    WHERE travel_legs.cancelled_at IS NULL
     ORDER BY travel_legs.departure_at ASC NULLS LAST, travel_legs.created_at ASC
   `);
   if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); legs = legs.filter((l) => l.lead_id && ids && ids.has(l.lead_id)); }
@@ -4109,6 +4110,77 @@ app.get("/api/travel-legs", requireAuth, requireCapability("assign_team"), async
     members: members.rows.filter((m) => m.leg_id === leg.id).map((m) => ({ teamId: m.team_id, name: m.team_name, booked: !!m.booked })),
     tickets: tickets.rows.filter((t) => t.travel_leg_id === leg.id).map((t) => ({ ...t, url: `/api/documents/${t.id}/file` })),
   }))));
+});
+
+// ---- Cancelled trips (Travel Desk → Cancelled). The journey leaves its event, its people and its trip, all remembered in
+// cancelled_was, so it drops out of every plan, reminder and busy check. Tickets and a paid fare stay. Restoring puts it back.
+app.get("/api/travel-legs/cancelled", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  let legs = (await pool.query(`SELECT tl.*, l.name AS lead_name, l.city AS lead_city, l.stage AS lead_stage FROM travel_legs tl LEFT JOIN leads l ON l.id = tl.cancelled_lead_id
+    WHERE tl.cancelled_at IS NOT NULL ORDER BY tl.cancelled_at DESC`)).rows;
+  if (isScopedManager(req.user)) { const ids = await assignedLeadIdSet(req.user); legs = legs.filter((l) => l.cancelled_lead_id && ids && ids.has(l.cancelled_lead_id)); }
+  const legIds = legs.map((l) => l.id);
+  const tickets = legIds.length ? (await pool.query(`SELECT ${DOC_LIST_COLUMNS} FROM documents WHERE travel_leg_id = ANY($1) ORDER BY uploaded_at ASC`, [legIds])).rows : [];
+  if (req.user.access_level === "admin") legs = await legFare.attachFares(pool, legs);
+  res.json(await hideAdminTravel(req.user, legs.map(({ cancelled_was: was, ...leg }) => ({
+    ...legForUser(leg, req.user), lead_id: leg.cancelled_lead_id,
+    members: ((was && was.members) || []).map((m) => ({ teamId: m.teamId, name: m.name, booked: !!m.booked })),
+    tickets: tickets.filter((t) => t.travel_leg_id === leg.id).map((t) => ({ ...t, url: `/api/documents/${t.id}/file` })),
+  }))));
+});
+const tripName = (l) => l.mode === "stay" ? `Hotel stay in ${l.to_city || l.from_city || "?"}` : `${TRAVEL_MODE_LABELS[l.mode] || "Travel"} ${[l.from_city, l.to_city].filter(Boolean).join(" → ")}`.trim();
+app.post("/api/travel-legs/:id/cancel", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  const leg = (await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0];
+  if (!leg) return res.status(404).json({ error: "This trip isn't there any more. Refresh the page." });
+  if (leg.cancelled_at) return res.status(409).json({ error: "This trip is already cancelled." });
+  if (isScopedManager(req.user) && !(await leadInManagerScope(req.user, leg.lead_id))) return scopeDeny(res);
+  if (await legIsAdminOnly(req.user, leg.id)) return res.status(403).json({ error: "Not available" });
+  const by = await actorName(req.user), now = new Date().toISOString(), reason = cleanText(req.body.reason, 200);
+  const client = await pool.connect();
+  let members;
+  try {
+    await client.query("BEGIN");
+    members = (await client.query("SELECT m.team_id AS \"teamId\", t.name, m.booked FROM travel_leg_members m JOIN team t ON t.id = m.team_id WHERE m.leg_id = $1", [leg.id])).rows;
+    const was = { lead_id: leg.lead_id, to_lead_id: leg.to_lead_id, from_lead_id: leg.from_lead_id, group_id: leg.group_id, trip_order: leg.trip_order, members };
+    const won = await client.query(`UPDATE travel_legs SET cancelled_at = $2, cancelled_by = $3, cancelled_reason = $4, cancelled_was = $5, cancelled_lead_id = lead_id,
+      lead_id = NULL, to_lead_id = NULL, from_lead_id = NULL, group_id = NULL, team_id = NULL, updated_at = $2 WHERE id = $1 AND cancelled_at IS NULL`, [leg.id, now, by, reason, JSON.stringify(was)]);
+    if (!won.rowCount) { await client.query("ROLLBACK"); return res.status(409).json({ error: "This trip is already cancelled." }); }
+    await client.query("DELETE FROM travel_leg_members WHERE leg_id = $1", [leg.id]);
+    if (leg.group_id) await client.query("UPDATE travel_legs SET group_id = NULL WHERE group_id = $1 AND (SELECT COUNT(*) FROM travel_legs x WHERE x.group_id = $1) = 1", [leg.group_id]);
+    await client.query("COMMIT");
+  } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; }
+  finally { client.release(); }
+  await legFare.dropUnpaidFare(pool, leg.id, unbillExpense);
+  const day = String(leg.departure_at || "").slice(0, 10), last = [day, String(leg.arrival_at || "").slice(0, 10)].sort().pop();
+  logActivity(req, `Cancelled trip: ${tripName(leg)}${isDayString(day) ? " on " + shortDay(day) : ""}${reason ? ` (${reason})` : ""}`, leg.lead_id || null);
+  res.json({ ok: true });
+  if (req.body.notify && (!last || last >= todayIST())) {
+    for (const m of members) await addTravelNotification(m.teamId, `${tripName(leg)}${isDayString(day) ? " on " + shortDay(day) : ""} is cancelled, so please don't travel on it. Your latest travel plan is in My Events.`, now).catch(() => {});
+  }
+});
+app.post("/api/travel-legs/:id/restore", requireAuth, requireCapability("assign_team"), async (req, res) => {
+  const leg = (await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0];
+  if (!leg || !leg.cancelled_at) return res.status(404).json({ error: "This trip isn't in Cancelled any more. Refresh the page." });
+  if (isScopedManager(req.user) && !(await leadInManagerScope(req.user, leg.cancelled_lead_id))) return scopeDeny(res);
+  const was = leg.cancelled_was || {};
+  const ids = (was.members || []).map((m) => m.teamId);
+  const people = ids.length ? (await pool.query("SELECT id FROM team WHERE id = ANY($1)", [ids])).rows.map((r) => r.id) : [];
+  const dups = leg.mode === "stay" ? [] : await sectorDuplicateNames({ leadId: leg.cancelled_lead_id || null, fromCity: leg.from_city, toCity: leg.to_city, departureAt: leg.departure_at, teamIds: people, excludeLegId: leg.id });
+  if (dups.length) return res.status(400).json({ error: `${dups.join(", ")} already ${dups.length > 1 ? "have" : "has"} another ${leg.from_city} → ${leg.to_city} journey for this event. Cancel that one first.` });
+  const live = async (id) => (id && (await pool.query("SELECT 1 FROM leads WHERE id = $1", [id])).rows.length ? id : null);
+  const group = was.group_id && (await pool.query("SELECT 1 FROM travel_legs WHERE group_id = $1", [was.group_id])).rows.length ? was.group_id : null;
+  const [to, from] = [await live(was.to_lead_id), await live(was.from_lead_id)];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`UPDATE travel_legs SET lead_id = cancelled_lead_id, to_lead_id = $2, from_lead_id = $3, group_id = $4, cancelled_at = NULL, cancelled_by = NULL,
+      cancelled_reason = NULL, cancelled_was = NULL, cancelled_lead_id = NULL, updated_at = $5 WHERE id = $1`, [leg.id, to, from, group, new Date().toISOString()]);
+    for (const t of people) await client.query("INSERT INTO travel_leg_members (id, leg_id, team_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [uuid(), leg.id, t]);
+    await client.query("COMMIT");
+  } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; }
+  finally { client.release(); }
+  await refreshLegBooking(leg.id);
+  logActivity(req, `Restored trip: ${tripName(leg)}`, leg.cancelled_lead_id || null);
+  res.json({ ok: true });
 });
 
 // Same person, same sector (from -> to), same event = a duplicate travel plan.
@@ -4353,6 +4425,7 @@ app.patch("/api/travel-legs/:id", requireAuth, requireCapability("assign_team"),
   if (isScopedManager(req.user)) { const lg = (await pool.query("SELECT lead_id FROM travel_legs WHERE id = $1", [req.params.id])).rows[0]; if (lg && !(await leadInManagerScope(req.user, lg.lead_id))) return scopeDeny(res); }
   const leg = (await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0];
   if (!leg) return res.status(404).json({ error: "Travel leg not found" });
+  if (leg.cancelled_at) return res.status(409).json({ error: "This trip is cancelled. Restore it in Travel Desk → Cancelled first." });
   if (await legIsAdminOnly(req.user, req.params.id)) return res.status(403).json({ error: "Not available" });
   {
     const curMembers = (await pool.query("SELECT team_id FROM travel_leg_members WHERE leg_id = $1", [req.params.id])).rows.map((r) => r.team_id);
@@ -4448,6 +4521,7 @@ app.post("/api/travel-legs/:id/tickets", requireAuth, requireCapability("assign_
   if (!req.file) return res.status(400).json({ error: "No file uploaded" });
   const leg = (await pool.query("SELECT * FROM travel_legs WHERE id = $1", [req.params.id])).rows[0];
   if (!leg) return res.status(404).json({ error: "Travel leg not found" });
+  if (leg.cancelled_at) return res.status(409).json({ error: "This trip is cancelled. Restore it in Travel Desk → Cancelled first." });
   const id = uuid();
   await pool.query(`
     INSERT INTO documents (id, lead_id, travel_leg_id, original_name, notes, uploaded_at, mime_type, file_data)
