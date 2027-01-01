@@ -9702,7 +9702,8 @@ async function openTravelShareModal(leadId) {
   const cap = (x) => (x ? x[0].toUpperCase() + x.slice(1) : "Travel");
   let data;
   try { data = await api(`/api/leads/${leadId}/travel-share`); } catch (err) { return alert(err.message); }
-  let selected = new Set(data.team.filter((t) => t.status !== "declined").map((t) => t.teamId));
+  data.team = data.team.filter((t) => t.status !== "declined");
+  let selected = new Set(data.team.map((t) => t.teamId));
   let msgOverride = null;
   let clientPhone = lead.whatsapp_number || lead.phone || "";
   let busy = false;
@@ -10265,17 +10266,18 @@ async function openTravelPlanModal(leadId) {
   if (!lead) return;
   const root = document.getElementById("modalRoot");
   root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card"><p class="muted small" style="padding:20px;">Loading…</p></div></div>`;
-  const [legs, assignments] = await Promise.all([
+  const [legs, allAssigned] = await Promise.all([
     api(`/api/leads/${leadId}/travel-legs`),
     api(`/api/leads/${leadId}/assignments`),
   ]);
+  const assignments = allAssigned.filter((a) => a.status !== "declined"); // someone who declined isn't on the line-up, so isn't offered a seat
   // A combo is one travel plan: everyone on any of its dates can be put on a journey, and each person's own dates are shown.
   const comboLeads = lead.combo_group_id ? LEADS.filter((x) => x.combo_group_id === lead.combo_group_id).sort((a, b) => String(a.date).localeCompare(String(b.date))) : [];
   const isCombo = comboLeads.length > 1;
   const playsOn = {}; // team_id -> [lead ids they are on]
   if (isCombo) {
     for (const cl of comboLeads) {
-      const list = cl.id === leadId ? assignments : await api(`/api/leads/${cl.id}/assignments`).catch(() => []);
+      const list = cl.id === leadId ? allAssigned : await api(`/api/leads/${cl.id}/assignments`).catch(() => []);
       list.filter((a) => a.status !== "declined").forEach((a) => { (playsOn[a.team_id] = playsOn[a.team_id] || []).push(cl.id); if (!assignments.some((x) => x.team_id === a.team_id)) assignments.push(a); });
     }
   }
@@ -10546,6 +10548,10 @@ async function openTravelPlanModal(leadId) {
     return `<option value="">Not linked</option>${cands.map((e) => `<option value="${e.id}" ${e.id === sel ? "selected" : ""}>${escH(e.name)}${e.city ? " — " + escH(e.city) : ""} (${fmtDate(e.date)})</option>`).join("")}`;
   }
 
+  // Who goes on to the next leg or night stay: the same people, less anyone no longer on the line-up.
+  const carryOn = (leg) => { const all = (leg.members || []).map((m) => m.teamId), on = all.filter((id) => assignments.some((a) => a.team_id === id)); return on.length ? on : all; };
+  // Editing a journey that still has someone who left the line-up: they stay listed and ticked, so saving never drops them unseen.
+  const offLineupOn = (leg) => (leg?.members || []).filter((m) => m.teamId && !assignments.some((a) => a.team_id === m.teamId)).map((m) => ({ team_id: m.teamId, team_name: escH(m.name), off: true }));
   function legForm({ leg, seed }) {
     const isNew = !leg;
     const src = leg || seed || null; // a new connecting leg starts from the previous leg's crew, type and mode
@@ -10562,10 +10568,10 @@ async function openTravelPlanModal(leadId) {
         </div>` : ""}
         <label>Who's travelling together on this journey?</label>
         <div class="rate-inclusions-grid" style="margin-bottom:10px;">
-          ${assignments.map((a) => `
+          ${[...assignments, ...offLineupOn(leg)].map((a) => `
             <label class="rate-inclusion-pill">
               <input type="checkbox" id="${prefix}Member_${a.team_id}" ${memberIds.includes(a.team_id) ? "checked" : ""} />
-              ${a.team_name}${a.team_base_city ? ` <span class="muted small">(${a.team_base_city})</span>` : ""}
+              ${a.team_name}${a.team_base_city ? ` <span class="muted small">(${a.team_base_city})</span>` : ""}${a.off ? ` <span class="small" style="color:#A6432B;">(not on the line-up)</span>` : ""}
             </label>
           `).join("")}
         </div>
@@ -10811,7 +10817,7 @@ async function openTravelPlanModal(leadId) {
         const city = v("#stCity"), inD = root.querySelector("#stIn").value, outD = root.querySelector("#stOut").value;
         if (!city) return alert("Enter the city for the stay.");
         if (inD && outD && outD < inD) return alert("Check-out is before check-in.");
-        const payload = { teamIds: (last.members || []).map((m) => m.teamId), legType: ["return", "return_onward"].includes(last.leg_type) ? "return" : "going", mode: "stay", status: root.querySelector("#stStatus").value,
+        const payload = { teamIds: carryOn(last), legType: ["return", "return_onward"].includes(last.leg_type) ? "return" : "going", mode: "stay", status: root.querySelector("#stStatus").value,
           fromCity: city, toCity: city, departureAt: inD || null, arrivalAt: outD || null, preferredService: v("#stHotel") || null, bookingRef: v("#stRef") || null, ...stayExtras(), groupWith: base.id, insertAfter: base.id };
         const draft = { id: "draft-stay", trip_order: base.trip_order != null ? Number(base.trip_order) + 0.5 : undefined, group_id: base.group_id || base.id, lead_id: leadId, mode: "stay", leg_type: payload.legType, from_city: city, to_city: city, departure_at: inD || null, arrival_at: outD || null, status: payload.status, members: last.members || [] };
         const issues = legProblems(draft, tcAssign, [...(tcAllLegs || []), { ...base, group_id: base.group_id || base.id }, draft]);
@@ -10834,7 +10840,7 @@ async function openTravelPlanModal(leadId) {
         const base = nextLegFrom;
         const members = legs.filter((x) => (base.group_id ? x.group_id === base.group_id : x.id === base.id)).sort(tripCmp);
         const last = members[members.length - 1];
-        const teamIds = (last.members || []).map((m) => m.teamId);
+        const teamIds = carryOn(last);
         const v = (id) => root.querySelector(id).value.trim();
         const payload = { teamIds, legType: ["return", "return_onward"].includes(last.leg_type) ? "return" : "going", mode: v("#nlMode") || null, status: root.querySelector("#nlStatus").value,
           fromCity: v("#nlFrom") || null, toCity: v("#nlTo") || null, departureAt: root.querySelector("#nlDep").value || null, bookingRef: v("#nlRef") || null, groupWith: base.id };
@@ -11027,7 +11033,7 @@ async function openTravelPlanModal(leadId) {
       btn.addEventListener("click", async () => {
         const isNew = btn.dataset.isNew === "true";
         const prefix = isNew ? "new" : "edit";
-        const teamIds = assignments.filter((a) => root.querySelector(`#${prefix}Member_${a.team_id}`)?.checked).map((a) => a.team_id);
+        const teamIds = [...root.querySelectorAll(`[id^="${prefix}Member_"]:checked`)].map((c) => c.id.slice(prefix.length + 7));
         if (teamIds.length === 0) return alert("Tick at least one artist for this journey.");
         const payload = {
           teamIds,
