@@ -405,7 +405,7 @@ function wireFareBox(root, p, leg, leadIdOf) {
     const on = Number(amt.value) > 0;
     drawBill(on);
     root.querySelector(`#${p}FareFromWrap`).style.visibility = on ? "visible" : "hidden";
-    hint.textContent = f ? (on ? "This is the entry in the event's expenses. Change it here or there, it's the same one." : "Saving with this blank removes it from the event's expenses.")
+    hint.textContent = f && (f.refunded || f.refundDue) ? "Keep this at what was paid. The refund is taken off by itself." : f ? (on ? "This is the entry in the event's expenses. Change it here or there, it's the same one." : "Saving with this blank removes it from the event's expenses.")
       : use.value ? "That expense will be tied to this journey. Nothing is added twice." : on ? "Saving adds this to the event's expenses. No need to enter it there." : "Fill this in and it goes to the event's expenses by itself.";
   };
   const pickUse = () => {
@@ -434,7 +434,9 @@ function readFareBox(root, p) {
   const pf = splitPayFrom(root.querySelector(`#${p}FareFrom`).value);
   return { fare: { amount: amt.value.trim() || null, mode: pf.mode, accountId: pf.accountId, useExpenseId: root.querySelector(`#${p}FareUse`).value || null, billClient: (() => { const b = root.querySelector(`#${p}FareBill`); return b.disabled ? undefined : b.checked; })() } };
 }
-const fareBilledText = (f) => !f || !f.billed ? "" : f.billed === "due" ? ` · 🔁 <span style="color:#B6752C;">client owes ${inr(f.billedAmount)}</span>` : ` · 🔁 <span style="color:#1C7A80;">client paid back ${inr(f.billedAmount)} ✓</span>`;
+const canRefund = (e) => !!e.paid && !e.team_id && e.category === "expense" && !e.payout_id && e.payment_mode !== "Adjusted against fee" && canPriceTickets();
+const expRefundText = (e) => refundText({ amount: Number(e.amount), refunded: Number(e.refunded || 0), refundDue: Number(e.refund_due || 0), noRefund: !!e.refund_none });
+const fareBilledText = (f) => !f || !f.billed || !f.billedAmount ? "" : f.billed === "due" ? ` · 🔁 <span style="color:#B6752C;">client owes ${inr(f.billedAmount)}</span>` : ` · 🔁 <span style="color:#1C7A80;">client paid back ${inr(f.billedAmount)} ✓</span>`;
 const fareSaved = (r) => { if (r && r.fareError) alert(r.fareError); };
 // Shared by both travel forms. `p` is the id prefix ("new", "edit" or "stl").
 function travelBookingFieldsHtml(p, leg) {
@@ -3679,7 +3681,8 @@ async function changeLeadStageOne(lead, newStage, { busy, done, alsoCancel = [] 
   } catch (err) { alert(err.message); }
   done();
   // A cancelled event with a line-up: offer the message to the team straight away.
-  if (newStage === "Cancelled" && ["Confirmed", "Tentative"].includes(lead.stage) && canAssignTeam()) openTellTeamCancelModal(lead);
+  if (newStage === "Cancelled" && ["Confirmed", "Tentative"].includes(lead.stage) && canAssignTeam()) openTellTeamCancelModal(lead, () => openEventRefunds([leadId, ...alsoCancel.map((d) => d.id)]));
+  else if (newStage === "Cancelled") openEventRefunds([leadId, ...alsoCancel.map((d) => d.id)]);
 }
 
 // ---------- Quotation ----------
@@ -7342,9 +7345,10 @@ async function openLeadPaymentsModal(leadId) {
       <div class="dash-stats" style="grid-template-columns:repeat(3,1fr); margin-bottom:8px; gap:8px;">
         <div class="card summary-card summary-card-compact"><div class="muted">Total</div><div class="mono big">${inr(grandTotal)}</div></div>
         <div class="card summary-card summary-card-compact"><div class="muted">Received</div><div class="mono big" style="color:${STAGE_COLOR.Confirmed}">${inr(received)}</div></div>
-        <div class="card summary-card summary-card-compact"><div class="muted">Balance due</div><div class="mono big" style="color:${balance > 0 ? "#A6432B" : "#1C7A80"};">${inr(balance)}</div></div>
+        <div class="card summary-card summary-card-compact"><div class="muted">${balance < 0 ? "You owe them" : "Balance due"}</div><div class="mono big" style="color:${balance ? "#A6432B" : "#1C7A80"};">${inr(Math.abs(balance))}</div></div>
       </div>
       <p class="muted small" style="margin:0 0 14px;">Professional fee ${inr(total)}${totalReimbursements > 0 ? ` + Reimbursements ${inr(totalReimbursements)}` : ""}</p>
+      ${balance < 0 && total && canPriceTickets() ? `<button class="btn-ghost full" id="lpReturn" style="margin-bottom:10px;">Record ${inr(-balance)} returned to the client</button>` : ""}
       ${balance > 0 && hasAccountsAccess() ? `
         <div class="lp-due">
           ${lead.stage === "Confirmed" ? `<label for="lpDueDate" style="margin:0;">Balance due by</label>
@@ -7471,6 +7475,11 @@ async function openLeadPaymentsModal(leadId) {
         }
       });
     }
+    body.querySelector("#lpReturn")?.addEventListener("click", async () => {
+      if (!(await openReturnExcess(leadId, -balance, lead.name))) return;
+      const [fp, fe] = await Promise.all([api(`/api/leads/${leadId}/payments`), api(`/api/expenses?leadId=${leadId}`)]);
+      draw(fp, fe); refreshLeads().catch(() => {});
+    });
     body.querySelectorAll(".re-edit").forEach((b) => b.addEventListener("click", () => { editingReimbId = b.dataset.id; draw(payments, expenses); }));
     body.querySelectorAll(".re-toexp").forEach((b) => b.addEventListener("click", async () => {
       const p = payments.find((x) => x.id === b.dataset.id);
@@ -8270,7 +8279,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const member = e.category === "reimbursement" ? (TEAM.find((m) => m.id === e.team_id)?.name || e.head.replace(/^Reimbursement — /, "")) : "";
     const pay = member
       ? `${/^Amount owed/.test(e.head || "") ? "Owed to" : /^Bonus/.test(e.head || "") ? "Bonus to" : "Paid by"} <b>${escH(member)}</b> · ${e.paid ? `<span style="color:var(--success);">${/^Bonus/.test(e.head || "") ? `given${e.payment_mode ? ` by ${e.payment_mode}` : ""}` : "paid back"}${e.payment_date ? ` ${fmtDate(e.payment_date)}` : ""}</span>` : Number(e.paid_amount) > 0 ? `${inr(e.paid_amount)} of ${inr(e.amount)} paid back` : `<span style="color:#B6752C;">owed to them in Team Manager</span>`}`
-      : `${e.paid ? `Paid${e.payment_mode ? ` · ${escH(modeWithAccount(e.payment_mode, e.account_id))}` : ""}` : "Pending"}`;
+      : `${e.paid ? `Paid${e.payment_mode ? ` · ${escH(modeWithAccount(e.payment_mode, e.account_id))}` : ""}` : "Pending"}${expRefundText(e)}`;
     const bill = e.billed_status ? ` · 🔁 Client pays back · ${e.billed_status === "due" ? `<span style="color:#B6752C;">due</span>` : `<span style="color:var(--success);">received ✓</span>`}` : "";
     return pay + bill;
   };
@@ -8279,7 +8288,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   // every row or go check Accounts.
   const paidOf = (e) => (e.paid ? Number(e.amount) : Math.min(Number(e.amount), Number(e.paid_amount) || 0));
   const spendHtml = (list) => {
-    const total = list.reduce((s, e) => s + Number(e.amount), 0), paid = list.reduce((s, e) => s + paidOf(e), 0);
+    const total = list.reduce((s, e) => s + netSpent(e), 0), paid = list.reduce((s, e) => s + paidOf(e) - Number(e.refunded || 0), 0);
     return !list.length ? "" : `<div class="ev-money"><div><span class="muted small">Total</span><b class="mono">${inr(total)}</b></div><div><span class="muted small">Paid</span><b class="mono" style="color:var(--success);">${inr(paid)}</b></div><div><span class="muted small">To pay</span><b class="mono" style="color:${total - paid > 0 ? "var(--danger)" : "var(--success)"};">${inr(total - paid)}</b></div></div>`;
   };
   const expenseRowHtml = (e) => {
@@ -8287,8 +8296,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     return `<div class="ev-exp">
       <div class="tp-ev-row">
         <span class="today-row-main"><b>${escH(claim ? (/^Bonus/.test(e.head || "") ? `Bonus${e.notes ? ` — ${e.notes}` : ""}` : e.notes || "Expense") : e.head)}</b><span class="muted small">${expenseStatusHtml(e)}</span>${e.travel_leg_id ? `<span class="muted small">🎫 From the travel plan</span>` : ""}${e.notes && !claim ? `<span class="muted small">📝 ${escH(e.notes)}</span>` : ""}</span>
-        <b class="mono">${inr(e.amount)}</b>
-        <span class="ev-exp-btns">${claim ? "" : `<button class="btn-ghost edit-expense-payment-btn" data-expense-id="${e.id}">${e.paid ? "Edit" : "Pay / edit"}</button>`}<button class="icon-btn remove-other-expense-btn" data-expense-id="${e.id}" aria-label="Remove ${escH(claim ? (e.notes || "expense") : e.head)}" title="Remove">🗑</button></span>
+        <b class="mono">${inr(netSpent(e))}</b>
+        <span class="ev-exp-btns">${canRefund(e) ? `<button class="btn-ghost exp-refund-btn" data-expense-id="${e.id}">Refund</button>` : ""}${claim ? "" : `<button class="btn-ghost edit-expense-payment-btn" data-expense-id="${e.id}">${e.paid ? "Edit" : "Pay / edit"}</button>`}<button class="icon-btn remove-other-expense-btn" data-expense-id="${e.id}" aria-label="Remove ${escH(claim ? (e.notes || "expense") : e.head)}" title="Remove">🗑</button></span>
       </div>
       ${claim ? "" : expensePaymentForm(e, { editHeadAmount: true })}
     </div>`;
@@ -8297,7 +8306,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const bonus = (e) => e.category === "reimbursement" && /^Bonus/.test(e.head || "");
     const groups = [["To pay", otherExpenses.filter((e) => e.category !== "reimbursement" && !e.paid)], ["Paid by us", otherExpenses.filter((e) => e.category !== "reimbursement" && e.paid)],
       ["Paid by the team", otherExpenses.filter((e) => e.category === "reimbursement" && !bonus(e))], ["🎁 Bonuses", otherExpenses.filter(bonus)]].filter(([, l]) => l.length);
-    return groups.map(([label, l]) => `<div class="ev-exp-group"><span>${label}</span><span class="mono">${inr(l.reduce((s, e) => s + Number(e.amount), 0))}</span></div>${l.map(expenseRowHtml).join("")}`).join("");
+    return groups.map(([label, l]) => `<div class="ev-exp-group"><span>${label}</span><span class="mono">${inr(l.reduce((s, e) => s + netSpent(e), 0))}</span></div>${l.map(expenseRowHtml).join("")}`).join("");
   };
 
   const statusLabel = { pending: "Pending response", accepted: "Accepted", declined: "Declined" };
@@ -8806,10 +8815,13 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     try { await api(`/api/expenses/${btn.dataset.expenseId}`, { method: "PATCH", body: JSON.stringify({ billToClient: !on }) }); openAssignTeamModal(leadId); }
     catch (err) { alert(err.message); btn.disabled = false; }
   }));
+  root.querySelectorAll(".exp-refund-btn").forEach((btn) => btn.addEventListener("click", async () => {
+    if (await openRefundModal({ expenseId: btn.dataset.expenseId })) { teamWindowState = { ...(teamWindowState || {}), leadId, tab: "money" }; openAssignTeamModal(leadId); }
+  }));
   root.querySelectorAll(".remove-other-expense-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!confirm("Remove this expense?")) return;
-      await api(`/api/expenses/${btn.dataset.expenseId}`, { method: "DELETE" });
+      try { await api(`/api/expenses/${btn.dataset.expenseId}`, { method: "DELETE" }); } catch (err) { return alert(err.message); }
       openAssignTeamModal(leadId);
     });
   });
@@ -10486,7 +10498,7 @@ async function openTravelPlanModal(leadId) {
         ${legWhenText(leg) ? `<div class="muted small" style="margin-top:6px;">${legWhenText(leg)}</div>` : ""}
         ${leg.booking_ref ? `<div class="muted small" style="margin-top:2px;">Ref: ${leg.booking_ref}</div>` : ""}
         ${leg.booked_by === "tol" ? `<div class="small" style="margin-top:4px;">🧾 Booked by Team TOL</div>` : leg.booked_by === "other" ? `<div class="small" style="margin-top:4px;">🧾 Booked by someone else</div>` : leg.booked_by === "artist" ? `<div class="small" style="margin-top:4px;">🧾 The artist arranges it</div>` : ""}
-        ${leg.fare ? `<div class="small" style="margin-top:2px;">💰 Ticket ${inr(leg.fare.amount)} · ${leg.fare.paid ? `paid${leg.fare.mode ? ` · ${escH(modeWithAccount(leg.fare.mode, leg.fare.accountId))}` : ""}` : `<span style="color:#B6752C;">not paid yet</span>`} <span class="muted">· in the event's expenses</span>${fareBilledText(leg.fare)}</div>` : ""}
+        ${leg.fare ? `<div class="small" style="margin-top:2px;">💰 Ticket ${inr(leg.fare.amount)} · ${leg.fare.paid ? `paid${leg.fare.mode ? ` · ${escH(modeWithAccount(leg.fare.mode, leg.fare.accountId))}` : ""}` : `<span style="color:#B6752C;">not paid yet</span>`} <span class="muted">· in the event's expenses</span>${refundText(leg.fare)}${fareBilledText(leg.fare)}</div>` : ""}
         ${leg.booked_by === "tol" && cancelText(leg) ? `<div class="small" style="margin-top:2px; color:${leg.cancel_policy === "none" ? "#A6432B" : "#1C7A80"};">🎫 ${escH(cancelText(leg))}</div>` : ""}
         ${leg.mode !== "stay" && lead.drums === "v_drums" && (leg.members || []).some((m) => isDrummer(TEAM.find((t) => t.id === m.teamId))) ? `<div class="small" style="margin-top:2px;">🥁 Drummer carries V-drums — allow for extra baggage</div>` : ""}
         ${leg.mode !== "stay" && (leg.preferred_service || leg.travel_class || leg.food_included) ? `<div class="small" style="margin-top:4px;">🎟 ${[leg.preferred_service ? escH(leg.preferred_service) : "", leg.travel_class ? "Class " + escH(leg.travel_class) : "", leg.food_included ? "Food " + FOOD_LABELS[leg.food_included].toLowerCase() : ""].filter(Boolean).join(" · ")}</div>` : ""}${leg.mode !== "stay" && leg.arrival_at && leg.return_ticket ? `<div class="small" style="margin-top:2px;">↩ Return ${[leg.return_ticket.service ? escH(leg.return_ticket.service) : "", leg.return_ticket.dep ? fmtTimeHM(leg.return_ticket.dep) : "", leg.return_ticket.arr ? "arr " + fmtTimeHM(leg.return_ticket.arr) : "", leg.return_ticket.cls ? "Class " + escH(leg.return_ticket.cls) : ""].filter(Boolean).join(" · ")}</div>` : ""}
@@ -11004,7 +11016,7 @@ async function openTravelPlanModal(leadId) {
     root.querySelectorAll("[data-delete-leg]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const gone = legs.find((l) => l.id === btn.dataset.deleteLeg)?.fare;
-        if (!confirm(`Delete this travel entry? Any attached tickets go with it.${gone ? gone.paid ? `\n\nIts ${inr(gone.amount)} ticket was paid, so it stays in the event's expenses. Remove it there if you got the money back.${gone.billed === "due" ? ` The client still owes ${inr(gone.billedAmount)} for it. To change that, use Cancel trip instead.` : ""}` : `\n\nIts unpaid ${inr(gone.amount)} ticket price is removed too.` : ""}`)) return;
+        if (!confirm(`Delete this travel entry? Any attached tickets go with it.${gone ? gone.paid ? `\n\nIts ${inr(gone.amount)} ticket was paid, so it stays in the event's expenses. If a refund is coming, use Cancel trip instead.${gone.billed === "due" ? ` The client still owes ${inr(gone.billedAmount)} for it. To change that, use Cancel trip instead.` : ""}` : `\n\nIts unpaid ${inr(gone.amount)} ticket price is removed too.` : ""}`)) return;
         await api(`/api/travel-legs/${btn.dataset.deleteLeg}`, { method: "DELETE" });
         const idx = legs.findIndex((l) => l.id === btn.dataset.deleteLeg);
         if (idx !== -1) legs.splice(idx, 1);
@@ -11243,13 +11255,14 @@ function tripCardHtml(l, tab) {
     ${!stay && back && back !== day ? `<div class="td-back">⇄ Return ${wd(back)}${rt.dep ? " · " + fmtTimeHM(rt.dep) : ""}${rt.service ? " · " + escH(rt.service) : ""}</div>` : ""}
     ${info.length ? `<div class="td-info">${info.map(([k, v]) => `<div><span>${k}</span><b>${escH(v)}</b></div>`).join("")}</div>` : ""}
     <div class="td-people">👤 ${people}</div>
-    <div class="td-sub">${l.lead_name ? `For ${escH(l.lead_name)}${l.lead_city ? ", " + escH(l.lead_city) : ""}` : escH(l.label || "Not linked to an event")}${who ? " · " + who : ""}${l.fare ? ` · Ticket ${inr(l.fare.amount)}${l.fare.paid ? " paid" : " not paid yet"}${fareBilledText(l.fare)}` : ""}</div>
+    <div class="td-sub">${l.lead_name ? `For ${escH(l.lead_name)}${l.lead_city ? ", " + escH(l.lead_city) : ""}` : escH(l.label || "Not linked to an event")}${who ? " · " + who : ""}${l.fare ? ` · Ticket ${inr(l.fare.amount)}${l.fare.paid ? " paid" : " not paid yet"}${refundText(l.fare)}${fareBilledText(l.fare)}` : l.split_refund ? ` · Shared fare ${inr(l.split_refund.amount)}${refundText(l.split_refund)}` : ""}</div>
     ${tab === "cancelled" && l.cancelled_at ? `<div class="td-note">Cancelled ${fmtDate(istDay(l.cancelled_at))}${l.cancelled_by ? " by " + escH(l.cancelled_by) : ""}${l.cancelled_reason ? " · " + escH(l.cancelled_reason) : ""}</div>` : ""}
     ${stillBooked ? `<div class="td-note">⚠ The ticket was booked. Cancel it with the airline, railway or hotel, then tap Mark cancelled.${cancelText(l) ? " " + escH(cancelText(l)) : ""}</div>` : ""}
     <div class="td-acts">
       ${(l.tickets || []).map((t, i) => `<a class="td-btn" href="${t.url}" target="_blank">🎫 Ticket${l.tickets.length > 1 ? " " + (i + 1) : ""}</a>`).join("")}
       ${l.lead_id && LEADS.some((x) => x.id === l.lead_id) ? `<button class="td-btn" data-td-event="${l.lead_id}">Open event</button>` : ""}
       ${tab !== "cancelled" ? `<button class="td-btn" data-td-edit="${l.id}">Edit</button><button class="td-btn td-red" data-td-cancel="${l.id}">Cancel trip</button>` : ""}
+      ${tab === "cancelled" && canPriceTickets() && legRefund(l) ? `<button class="td-btn" data-td-refund="${l.id}">Refund</button>` : ""}
       ${stillBooked ? `<button class="td-btn td-red" data-td-cancel="${l.id}">Mark cancelled</button>` : ""}
       ${tab === "cancelled" && l.cancelled_at && !["Cancelled", "Not Interested", "Deleted"].includes(l.lead_stage) ? `<button class="td-btn" data-td-restore="${l.id}">↩ Restore</button>` : ""}
     </div>
@@ -11257,12 +11270,148 @@ function tripCardHtml(l, tab) {
 }
 const istDay = (iso) => new Date(Date.parse(iso) + 5.5 * 3600e3).toISOString().slice(0, 10);
 
+// ---------- Refunds on what we've paid ----------
+// The payment stays as it was; a refund is taken off it, so only the difference counts as our cost.
+const netSpent = (e) => Number(e.amount) - Number(e.refunded || 0);
+const refundText = (x) => !x ? "" : `${x.refunded ? ` · ↩ <span style="color:#1C7A80;">${inr(x.refunded)} refunded</span>, cost ${inr(Number(x.amount) - x.refunded)}` : ""}${x.refundDue ? ` · ↩ <span style="color:#B6752C;">${inr(x.refundDue)} refund expected</span>` : ""}${x.noRefund && !x.refunded && !x.refundDue ? " · no refund" : ""}`;
+// What a journey's refund is entered against: its ticket, or the split when we paid a shared fare.
+const legRefund = (l) => l.fare && l.fare.paid ? { ...l.fare, ref: { expenseId: l.fare.expenseId } } : l.split_refund && l.split_refund.ours ? { ...l.split_refund, ref: { sharedCostId: l.split_refund.sharedCostId } } : null;
+function refundFieldsHtml(p, { price, left, first, later, mode, accountId, amount }) {
+  return `<select id="${p}State" aria-label="Refund">${later ? `<option value="">Not sure yet, remind me</option>` : ""}<option value="received">Refund received</option><option value="due">Refund expected</option>${first ? `<option value="none">No refund</option>` : ""}</select>
+    <div id="${p}Box" style="margin-top:8px;">
+      <div class="row-2"><div><label for="${p}Amt" style="margin-top:0;">Refund amount ₹</label><input id="${p}Amt" type="number" min="1" max="${left}" inputmode="decimal" value="${amount || ""}" placeholder="e.g. 15000" /></div>
+        <div id="${p}DateW"><label for="${p}Date" style="margin-top:0;">Received on</label><input id="${p}Date" type="date" data-no-clear max="${todayYmd()}" value="${todayYmd()}" /></div></div>
+      <div id="${p}AccW"><label for="${p}Acc">Came into</label><select id="${p}Acc">${payFromOptions(mode || "UPI", mode ? accountId : firstBank())}</select></div>
+    </div>
+    <div class="small" id="${p}Sum" style="margin-top:6px; font-weight:600;"></div>`;
+}
+function wireRefundFields(root, p, { price, already }) {
+  const q = (s) => root.querySelector("#" + p + s), st = q("State");
+  const draw = () => {
+    const v = st.value, n = Math.round(Number(q("Amt").value) || 0), cost = price - already;
+    q("Box").style.display = v === "received" || v === "due" ? "block" : "none";
+    q("DateW").style.visibility = v === "received" ? "visible" : "hidden"; q("AccW").style.display = v === "received" ? "block" : "none";
+    q("Sum").style.color = n > cost ? "#A6432B" : "#1C7A80";
+    q("Sum").textContent = v === "none" ? `The full ${inr(cost)} stays as the expense.` : !v ? "It waits in Refunds to collect on the Dashboard until you enter it."
+      : n > cost ? `That's more than the ${inr(cost)} left on this payment.` : !n ? "" : v === "received" ? `${inr(price)} paid − ${inr(already + n)} refunded = ${inr(cost - n)} counted as expense.`
+      : `It stays at ${inr(cost)} until the refund comes, then becomes ${inr(cost - n)}.`;
+  };
+  st.addEventListener("change", draw); q("Amt").addEventListener("input", draw); draw();
+}
+function readRefundFields(root, p) {
+  const q = (s) => root.querySelector("#" + p + s), v = q("State").value, a = splitPayFrom(q("Acc").value);
+  return !v ? null : v === "none" ? { status: "none" } : { status: v, amount: q("Amt").value, date: q("Date").value, mode: a.mode, accountId: a.accountId };
+}
+// One payment's refunds: what came back, what's expected, and a form for the next one. Opens on top; resolves true if anything changed.
+function openRefundModal(ref) {
+  return new Promise((resolve) => {
+    let changed = false, marking = null;
+    const box = document.createElement("div");
+    box.className = "modal-overlay m-open"; box.style.zIndex = "90";
+    const done = () => { box.remove(); resolve(changed); };
+    const qs = new URLSearchParams(ref).toString();
+    const draw = async () => {
+      let d;
+      try { [d] = await Promise.all([api("/api/refunds/item?" + qs), loadMoneyAccounts()]); } catch (e) { alert(e.message); return done(); }
+      const left = d.price - d.received - d.expected, was = marking && d.refunds.find((r) => r.id === marking);
+      const already = was ? d.received : d.received + d.expected;
+      box.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Refund" style="width:480px; max-width:96vw;">
+        <div class="modal-head"><h3>↩ Refund</h3><button class="icon-btn" aria-label="Close" data-x>${ICON_X}</button></div>
+        <div class="modal-body">
+          <div style="font-weight:700;">${escH(d.head)}</div>
+          ${d.event ? `<div class="muted small">${escH(d.event.name)} · ${fmtDate(d.event.date)}${d.event.city ? " · " + escH(d.event.city) : ""}</div>` : ""}
+          <div class="ev-money" style="margin:10px 0;"><div><span class="muted small">Paid</span><b class="mono">${inr(d.price)}</b></div><div><span class="muted small">Refunded</span><b class="mono" style="color:var(--success);">${inr(d.received)}</b></div><div><span class="muted small">Our cost</span><b class="mono">${inr(d.price - d.received)}</b></div></div>
+          ${d.shared ? `<p class="muted small" style="margin:0 0 8px;">This fare is shared between events. The refund is shared out in the same proportion.</p>` : ""}
+          ${d.refunds.map((r) => `<div class="dash-list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><div><b class="mono">${inr(r.amount)}</b><div class="muted small">${r.status === "received" ? `Received ${fmtDate(r.date)}${r.mode ? " · " + escH(modeWithAccount(r.mode, r.accountId)) : ""}` : `<span style="color:#B6752C;">Expected</span>`}</div></div>
+            <span style="display:flex; gap:6px;">${r.status === "due" && marking !== r.id ? `<button class="btn-primary" data-rf-got="${r.id}" style="font-size:12.5px; padding:5px 12px;">Received</button>` : ""}<button class="icon-btn" data-rf-del="${r.id}" aria-label="Remove refund of ${inr(r.amount)}">🗑</button></span></div>`).join("")}
+          ${was || left > 0 ? `<div class="section-label">${was ? "Enter what actually came" : d.refunds.length ? "Another refund" : "Enter the refund"}</div>${refundFieldsHtml("rf", { price: d.price, left, first: !d.refunds.length && !was, mode: d.mode, accountId: d.accountId, amount: was && was.amount })}` : `<p class="small" style="color:#1C7A80;">✓ The full amount is accounted for.</p>`}
+        </div>
+        <div class="modal-foot"><button class="btn-ghost" data-x>Close</button>${was || left > 0 ? `<button class="btn-primary" id="rfSave">Save refund</button>` : ""}</div></div>`;
+      if (box.querySelector("#rfState")) { if (was) box.querySelector("#rfState").style.display = "none"; wireRefundFields(box, "rf", { price: d.price, already: was ? already + d.expected - was.amount : already }); }
+      box.querySelectorAll("[data-rf-got]").forEach((b) => b.addEventListener("click", () => { marking = b.dataset.rfGot; draw(); }));
+      box.querySelectorAll("[data-rf-del]").forEach((b) => b.addEventListener("click", async () => {
+        const r = d.refunds.find((x) => x.id === b.dataset.rfDel);
+        if (!confirm(`Remove this refund of ${inr(r.amount)}?${r.status === "received" ? " The expense goes back up by that much." : ""}`)) return;
+        try { await api("/api/refunds/" + r.id, { method: "DELETE" }); changed = true; marking = null; draw(); } catch (e) { alert(e.message); }
+      }));
+      box.querySelector("#rfSave")?.addEventListener("click", async (ev) => {
+        const v = readRefundFields(box, "rf"), btn = ev.currentTarget;
+        if (v.status !== "none" && !(Number(v.amount) > 0)) return alert("Enter the refund amount.");
+        if (!was && d.refunds.some((r) => r.amount === Math.round(Number(v.amount))) && !confirm(`A refund of ${inr(v.amount)} is already entered here. Add another one?`)) return;
+        btn.disabled = true;
+        try {
+          await api("/api/refunds" + (was ? "/" + was.id : ""), { method: was ? "PATCH" : "POST", body: JSON.stringify({ ...ref, ...v }) });
+          changed = true; done();
+        } catch (e) { alert(e.message); btn.disabled = false; }
+      });
+    };
+    box.addEventListener("click", (e) => { if (e.target === box || e.target.closest("[data-x]")) done(); });
+    document.body.appendChild(box); draw();
+  });
+}
+// Refunds to collect: expected ones not in yet, and paid tickets on called-off trips where nothing is noted.
+const refundListHtml = (d) => {
+  const ago = (iso) => { const n = Math.floor((Date.now() - Date.parse(iso)) / 864e5); return n < 1 ? "since today" : `waiting ${n} day${n === 1 ? "" : "s"}`; };
+  const row = (x, i, kind) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; border-top:1px solid #EFE4D2; padding:8px 0;">
+    <div style="min-width:0;"><b>${escH(x.head)}</b><div class="muted small">${x.leadName ? `${escH(x.leadName)} · ${fmtDate(x.leadDate)}` : "General"}</div>
+      <div class="small" style="color:#B6752C;">${kind === "waiting" ? `${inr(x.amount)} of ${inr(x.price)} expected · ${ago(x.since)}` : `${x.why} · ${inr(x.price)} paid, refund not noted`}</div></div>
+    <button class="btn-ghost" data-rf-open="${kind}:${i}" style="font-size:12.5px; padding:6px 12px; flex-shrink:0;">${kind === "waiting" ? "Received" : "Enter refund"}</button></div>`;
+  return d.waiting.map((x, i) => row(x, i, "waiting")).join("") + d.ask.map((x, i) => row(x, i, "ask")).join("");
+};
+const wireRefundList = (el, d, after) => el.querySelectorAll("[data-rf-open]").forEach((b) => b.addEventListener("click", async () => {
+  const [kind, i] = b.dataset.rfOpen.split(":"), x = d[kind][i];
+  if (await openRefundModal(x.expenseId ? { expenseId: x.expenseId } : { sharedCostId: x.sharedCostId })) after();
+}));
+async function drawRefundsBox(id) {
+  if (!canPriceTickets()) return;
+  const d = await api("/api/refunds").catch(() => null), box = document.getElementById(id);
+  if (!box || !d) return;
+  const n = d.waiting.length + d.ask.length;
+  box.innerHTML = !n ? "" : `<div class="card" style="margin-bottom:16px; border-color:#C1602B;"><div class="section-label" style="margin-top:0;">↩ Refunds to collect (${n})</div>${refundListHtml(d)}</div>`;
+  wireRefundList(box, d, () => { drawRefundsBox(id); if (id === "expRefundsBox") drawExpenseLedger(document.getElementById("expLedger")); });
+}
+// After an event is cancelled: every paid ticket and hotel on it that could bring money back.
+async function openEventRefunds(leadIds) {
+  if (!canPriceTickets()) return;
+  const all = await api("/api/refunds").catch(() => null); if (!all) return;
+  const d = { waiting: [], ask: all.ask.filter((x) => leadIds.includes(x.leadId)) };
+  if (!d.ask.length) return;
+  const box = document.createElement("div");
+  box.className = "modal-overlay m-open"; box.style.zIndex = "85";
+  box.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Refunds for this event"><div class="modal-head"><h3>↩ Any refunds on this event?</h3><button class="icon-btn" aria-label="Close" data-x>${ICON_X}</button></div>
+    <div class="modal-body"><p class="small" style="margin-top:0;">These were already paid for. Cancel them with the airline, railway or hotel, then enter what comes back. Anything you leave stays in Refunds to collect on the Dashboard.</p>${refundListHtml(d)}</div>
+    <div class="modal-foot"><button class="btn-primary" data-x>Later</button></div></div>`;
+  box.addEventListener("click", (e) => { if (e.target === box || e.target.closest("[data-x]")) box.remove(); });
+  wireRefundList(box, d, () => { box.remove(); openEventRefunds(leadIds); });
+  document.body.appendChild(box);
+}
+// Giving a client back what they've overpaid, e.g. a ticket they'd paid for was refunded.
+function openReturnExcess(leadId, owed, name) {
+  return new Promise((resolve) => {
+    const box = document.createElement("div"); box.className = "modal-overlay m-open"; box.style.zIndex = "90";
+    const done = (v) => { box.remove(); resolve(v); };
+    box.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Return money" style="width:440px; max-width:96vw;"><div class="modal-head"><h3>Return money to ${escH(name)}</h3><button class="icon-btn" aria-label="Close" data-x>${ICON_X}</button></div>
+      <div class="modal-body"><p class="small" style="margin-top:0;">Send the money yourself first. This only records it.</p>
+        <div class="row-2"><div><label for="reAmt" style="margin-top:0;">Amount ₹</label><input id="reAmt" type="number" min="1" max="${owed}" inputmode="decimal" value="${owed}" /></div><div><label for="reDate" style="margin-top:0;">Returned on</label><input id="reDate" type="date" data-no-clear max="${todayYmd()}" value="${todayYmd()}" /></div></div>
+        <label for="reAcc">Paid from</label><select id="reAcc">${payFromOptions("UPI", firstBank())}</select></div>
+      <div class="modal-foot"><button class="btn-ghost" data-x>Cancel</button><button class="btn-primary" id="reGo">Save</button></div></div>`;
+    box.addEventListener("click", (e) => { if (e.target === box || e.target.closest("[data-x]")) done(false); });
+    box.querySelector("#reGo").addEventListener("click", async (e) => {
+      const a = splitPayFrom(box.querySelector("#reAcc").value), btn = e.currentTarget; btn.disabled = true;
+      try { await api(`/api/leads/${leadId}/return-excess`, { method: "POST", body: JSON.stringify({ amount: box.querySelector("#reAmt").value, date: box.querySelector("#reDate").value, mode: a.mode, accountId: a.accountId }) }); done(true); }
+      catch (err) { alert(err.message); btn.disabled = false; }
+    });
+    document.body.appendChild(box);
+  });
+}
 // Cancel one trip. Opens on top of whatever is showing, so the window underneath is kept. Resolves true once cancelled.
-function openCancelTrip(leg) {
+async function openCancelTrip(leg) {
+  if (canPriceTickets()) await loadMoneyAccounts();
   return new Promise((resolve) => {
     const booked = (leg.status || "not_booked") === "booked" || legGot(leg) > 0;
     const upcoming = !tripEnd(leg) || tripEnd(leg) >= todayYmd();
     const people = (leg.members || []).map((m) => m.name);
+    const lr = canPriceTickets() ? legRefund(leg) : null, rfUsed = lr ? (lr.refunded || 0) + (lr.refundDue || 0) : 0, rfLeft = lr ? lr.amount - rfUsed : 0, money = rfLeft > 0 ? lr : null;
     const box = document.createElement("div");
     box.className = "modal-overlay m-open"; box.style.zIndex = "90";
     box.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Cancel trip">
@@ -11271,10 +11420,11 @@ function openCancelTrip(leg) {
         <div style="font-weight:700; font-size:16px;">${tripIcon(leg)} ${escH(tripRoute(leg))}</div>
         <div class="muted small">${[legWhenText(leg), escH(people.join(", "))].filter(Boolean).join(" · ")}</div>
         ${booked ? `<div class="small" style="margin-top:10px; padding:8px 10px; background:#FBEFD9; border-radius:8px;">This trip is booked. Cancel the ticket with the airline, railway or hotel as well, because the CRM can't do that.${leg.booked_by === "tol" && cancelText(leg) ? `<br><b>${escH(cancelText(leg))}</b>` : ""}</div>` : ""}
-        ${leg.fare ? `<div class="small" style="margin-top:8px;">💰 ${leg.fare.paid ? `The ${inr(leg.fare.amount)} ticket was paid, so it stays in the event's expenses. When a refund comes, change the amount there.` : `The unpaid ${inr(leg.fare.amount)} ticket price is removed from the event's expenses${leg.fare.billed === "due" ? " and from what the client owes" : ""}.`}${leg.fare.billed === "received" ? ` The client already paid back ${inr(leg.fare.billedAmount)}. If you owe them any of it, settle it in the event's payments.` : ""}</div>` : ""}
+        ${leg.fare ? `<div class="small" style="margin-top:8px;">💰 ${leg.fare.paid ? `This ticket cost ${inr(leg.fare.amount)}.` : `The ${inr(leg.fare.amount)} ticket isn't paid yet, so it's removed from the event's expenses${leg.fare.billed === "due" ? " and from what the client owes" : ""}.`}${leg.fare.billed === "received" ? ` The client already paid back ${inr(leg.fare.billedAmount)}. If you owe them any of it, settle it in the event's payments.` : ""}</div>` : ""}
+        ${money ? `<label for="ctRfState">Is there a refund?</label>${refundFieldsHtml("ctRf", { price: money.amount, left: rfLeft, first: !rfUsed, later: true, mode: money.mode, accountId: money.accountId })}` : canPriceTickets() && leg.split_refund ? `<div class="small" style="margin-top:8px;">A client paid this shared fare, so any refund goes to them. Change the split if the shares change.</div>` : ""}
+        ${canPriceTickets() && leg.fare && !leg.fare.paid ? `<label for="ctFee">Cancellation charge to pay ₹ <span class="muted small">(leave blank if none)</span></label><input id="ctFee" type="number" min="1" inputmode="decimal" placeholder="Only this stays as the expense" />` : ""}
         ${leg.fare?.paid && leg.fare.billed === "due" ? `<label for="ctOwes">What does the client still owe for this ticket?</label>
-        <select id="ctOwes"><option value="full">The full ${inr(leg.fare.billedAmount)}</option><option value="part">Only the cancellation charge</option><option value="none">Nothing</option></select>
-        <input id="ctCharge" type="number" min="1" inputmode="decimal" placeholder="Cancellation charge ₹" aria-label="Cancellation charge" style="display:none; margin-top:6px;" />` : ""}
+        <select id="ctOwes"><option value="full">The price less any refund</option><option value="none">Nothing</option></select>` : ""}
         <label>Why? (optional)</label>
         <input id="ctReason" maxlength="200" list="ctReasons" placeholder="e.g. Event date changed" />
         <datalist id="ctReasons">${["Event cancelled", "Event date changed", "Artist changed", "Booked a different ticket", "Not needed any more"].map((r) => `<option value="${r}">`).join("")}</datalist>
@@ -11285,13 +11435,15 @@ function openCancelTrip(leg) {
     </div>`;
     const done = (v) => { box.remove(); resolve(v); };
     box.addEventListener("click", (e) => { if (e.target === box || e.target.closest("[data-x]")) done(false); });
-    const owes = box.querySelector("#ctOwes"), charge = box.querySelector("#ctCharge");
-    owes?.addEventListener("change", () => { charge.style.display = owes.value === "part" ? "block" : "none"; if (owes.value === "part") charge.focus(); });
+    const owes = box.querySelector("#ctOwes");
+    if (money) { if (leg.cancel_policy === "none" && !rfUsed) box.querySelector("#ctRfState").value = "none"; wireRefundFields(box, "ctRf", { price: money.amount, already: rfUsed }); }
     box.querySelector("#ctGo").addEventListener("click", async (e) => {
-      if (owes?.value === "part" && !(Math.round(Number(charge.value)) > 0)) return alert("Enter the cancellation charge the client still owes.");
+      const refund = money ? readRefundFields(box, "ctRf") : null;
+      if (refund && refund.status !== "none" && !(Number(refund.amount) > 0)) return alert("Enter the refund amount, or choose “Not sure yet, remind me”.");
       e.target.disabled = true;
       try {
-        await api(`/api/travel-legs/${leg.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: box.querySelector("#ctReason").value.trim(), notify: !!box.querySelector("#ctTell")?.checked, clientOwes: owes ? { keep: owes.value, amount: charge.value } : undefined }) });
+        const r = await api(`/api/travel-legs/${leg.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: box.querySelector("#ctReason").value.trim(), notify: !!box.querySelector("#ctTell")?.checked, clientOwes: owes ? { keep: owes.value } : undefined, refund: refund || undefined, charge: box.querySelector("#ctFee")?.value || undefined }) });
+        if (r && r.refundError) alert(r.refundError);
         done(true);
       } catch (err) { alert(err.message); e.target.disabled = false; }
     });
@@ -11374,10 +11526,11 @@ async function renderTravelDesk(main) {
       if (l.lead_id && LEADS.some((x) => x.id === l.lead_id)) await openTravelPlanModal(l.lead_id); else openStandaloneTravelLegModal(l.id);
       refreshOnClose();
     }));
+    list.querySelectorAll("[data-td-refund]").forEach((b) => b.addEventListener("click", async () => { if (await openRefundModal(legRefund(legOf(b.dataset.tdRefund)).ref)) renderTravelDesk(main); }));
     list.querySelectorAll("[data-td-cancel]").forEach((b) => b.addEventListener("click", async () => { if (await openCancelTrip(legOf(b.dataset.tdCancel))) renderTravelDesk(main); }));
     list.querySelectorAll("[data-td-restore]").forEach((b) => b.addEventListener("click", async () => {
       const l = legOf(b.dataset.tdRestore);
-      if (!confirm(`Restore ${tripRoute(l)}? It goes back to its event with the same travellers and tickets.${CURRENT_USER?.accessLevel === "admin" && !l.fare ? " If it had an unpaid ticket price, add that again." : ""}`)) return;
+      if (!confirm(`Restore ${tripRoute(l)}? It goes back to its event with the same travellers and tickets.${CURRENT_USER?.accessLevel === "admin" && !l.fare ? " If it had an unpaid ticket price, add that again." : ""}${[l.fare, l.split_refund].some((x) => x && (x.refunded || x.refundDue)) ? "\n\nIts old ticket was refunded. That stays recorded in the expenses, so enter the new ticket's price on the journey." : ""}`)) return;
       b.disabled = true;
       try { await api(`/api/travel-legs/${l.id}/restore`, { method: "POST" }); renderTravelDesk(main); } catch (err) { alert(err.message); b.disabled = false; }
     }));
@@ -11715,12 +11868,12 @@ async function drawExpenseLedger(box) {
     && (F.acc === "all" || (F.acc === "none" ? e.paid && !e.account_id : e.account_id === F.acc))
     && (!F.q || `${e.head} ${e.notes || ""} ${e._lead ? e._lead.name + " " + (e._lead.city || "") : "general"}`.toLowerCase().includes(F.q.toLowerCase()));
   const shown = rows.filter(pass).sort((a, b) => b._date.localeCompare(a._date) || String(b.created_at).localeCompare(String(a.created_at)));
-  const sum = (list) => list.reduce((t, e) => t + Number(e.amount || 0), 0);
+  const sum = (list) => list.reduce((t, e) => t + netSpent(e), 0);
   const total = sum(shown), paidT = sum(shown.filter((e) => e.paid)), unpaidT = total - paidT;
   const byAcc = {};
-  shown.filter((e) => e.paid).forEach((e) => { const k = e.account_id || "none"; byAcc[k] = (byAcc[k] || 0) + Number(e.amount); });
+  shown.filter((e) => e.paid).forEach((e) => { const k = e.account_id || "none"; byAcc[k] = (byAcc[k] || 0) + netSpent(e); });
   const byType = {};
-  shown.forEach((e) => { byType[e._type] = (byType[e._type] || 0) + Number(e.amount); });
+  shown.forEach((e) => { byType[e._type] = (byType[e._type] || 0) + netSpent(e); });
   const chip = (k, label, amt, kind) => `<button class="exp-chip ${(kind === "acc" ? F.acc : F.type) === k ? "on" : ""}" data-chip-${kind}="${escH(k)}">${escH(label)} <b class="mono">${inr(amt)}</b></button>`;
   const paidFrom = (e) => (e.paid ? escH(modeWithAccount(e.payment_mode, e.account_id) || "—") : `<span style="color:#B6752C;">Unpaid</span>`);
   const accOpts = `<option value="all">All accounts</option>${MONEY_ACCOUNTS.map((a) => `<option value="${escH(a.id)}" ${F.acc === a.id ? "selected" : ""}>${ACC_ICON[a.type]} ${escH(accName(a))}</option>`).join("")}<option value="none" ${F.acc === "none" ? "selected" : ""}>Other / not noted</option>`;
@@ -11745,10 +11898,10 @@ async function drawExpenseLedger(box) {
       ${shown.length ? `<table class="lg-table exp-table"><thead><tr><th>Date</th><th>Particulars</th><th>Type</th><th>Paid from</th><th style="text-align:right;">Amount</th></tr></thead><tbody>
         ${shown.map((e) => `<tr data-exp-open="${escH(e.id)}" style="cursor:pointer;">
           <td style="white-space:nowrap;">${e._date ? fmtDate(e._date) : "—"}</td>
-          <td><b>${escH(e.head)}</b><div class="muted small">${e._lead ? `${escH(e._lead.name)} · ${fmtDate(e._lead.date)}${e._lead.city ? " · " + escH(e._lead.city) : ""}` : "General"}${e.billed_status ? " · 🔁 client pays back" : ""}</div>${e.notes ? `<div class="muted small">📝 ${escH(e.notes)}</div>` : ""}</td>
+          <td><b>${escH(e.head)}</b><div class="muted small">${e._lead ? `${escH(e._lead.name)} · ${fmtDate(e._lead.date)}${e._lead.city ? " · " + escH(e._lead.city) : ""}` : "General"}${e.billed_status ? " · 🔁 client pays back" : ""}${expRefundText(e)}</div>${e.notes ? `<div class="muted small">📝 ${escH(e.notes)}</div>` : ""}</td>
           <td class="small" style="white-space:nowrap;">${EXP_TYPE_LABELS[e._type] || ""}</td>
           <td class="small">${paidFrom(e)}</td>
-          <td class="mono" style="text-align:right; white-space:nowrap;">${inr(e.amount)}</td></tr>`).join("")}
+          <td class="mono" style="text-align:right; white-space:nowrap;">${inr(netSpent(e))}</td></tr>`).join("")}
         </tbody><tfoot><tr><td colspan="4" style="text-align:right; font-weight:700;">Total</td><td class="mono" style="text-align:right; font-weight:700;">${inr(total)}</td></tr></tfoot></table>`
         : `<p class="muted" style="padding:14px;">No expenses match these filters.</p>`}
     </div>
@@ -11766,7 +11919,7 @@ async function drawExpenseLedger(box) {
   on("xfTeamPay", "click", (e) => { e.preventDefault(); openTeamPayFor(null); });
   on("xfExport", "click", () => {
     const data = shown.map((e) => ({ Date: e._date, "What for": e.head, Event: e._lead ? `${e._lead.name} (${e._lead.date})` : "General", City: e._lead ? e._lead.city || "" : "",
-      Type: (EXP_TYPE_LABELS[e._type] || "").replace(/^\S+ /, ""), "Paid from": e.paid ? modeWithAccount(e.payment_mode, e.account_id) : "Unpaid", Amount: Number(e.amount), Notes: e.notes || "" }));
+      Type: (EXP_TYPE_LABELS[e._type] || "").replace(/^\S+ /, ""), "Paid from": e.paid ? modeWithAccount(e.payment_mode, e.account_id) : "Unpaid", Amount: netSpent(e), "Before refund": Number(e.amount), Refunded: Number(e.refunded || 0), Notes: e.notes || "" }));
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), "Expenses");
     XLSX.writeFile(wb, `TOL-expenses${F.from ? "-" + F.from : ""}${F.to ? "-to-" + F.to : ""}.xlsx`);
   });
@@ -11794,7 +11947,7 @@ function openExpenseModal(e, onDone) {
       <label for="xmNotes">Notes</label><input id="xmNotes" maxlength="300" value="${escH(e.notes || "")}" placeholder="e.g. 5 people, bill with Ashwin" />
       ${e.team_id ? `<p class="muted small">This came from a team member — change who and how in Team Manager.</p>` : ""}
     </div>
-    <div class="modal-foot">${isNew ? "" : `<button class="btn-ghost" id="xmDel" style="color:#A6432B; margin-right:auto;">Delete</button>`}<button class="btn-ghost" id="xmCancel">Cancel</button><button class="btn-primary" id="xmSave">${isNew ? "Add expense" : "Save"}</button></div>
+    <div class="modal-foot">${isNew ? "" : `<button class="btn-ghost" id="xmDel" style="color:#A6432B; margin-right:auto;">Delete</button>${canRefund(e) ? `<button class="btn-ghost" id="xmRefund">↩ Refund</button>` : ""}`}<button class="btn-ghost" id="xmCancel">Cancel</button><button class="btn-primary" id="xmSave">${isNew ? "Add expense" : "Save"}</button></div>
   </div></div>`;
   const close = () => { root.innerHTML = ""; };
   root.querySelector("#xmClose").addEventListener("click", close);
@@ -11803,6 +11956,7 @@ function openExpenseModal(e, onDone) {
   let typeTouched = !isNew;
   typeSel.addEventListener("change", () => { typeTouched = true; });
   head.addEventListener("input", () => { if (!typeTouched) typeSel.value = guessExpTypeClient(head.value); });
+  root.querySelector("#xmRefund")?.addEventListener("click", async () => { if (await openRefundModal({ expenseId: e.id })) { close(); onDone && onDone(); } });
   root.querySelector("#xmDel")?.addEventListener("click", async () => {
     if (!confirm(`Delete "${e.head}"? This can't be undone.`)) return;
     try { await api(`/api/expenses/${e.id}`, { method: "DELETE" }); close(); onDone && onDone(); } catch (err) { alert(err.message); }
@@ -12076,7 +12230,7 @@ async function renderAccounts(main) {
     <div id="acctCards" style="margin-bottom:24px;"></div>
     </div>
 
-    <div data-acct-pane="expenses"><div id="expLedger"></div></div>
+    <div data-acct-pane="expenses"><div id="expRefundsBox"></div><div id="expLedger"></div></div>
 
     <div data-acct-pane="revenue"><div id="acctRevenue"></div></div>
 
@@ -12094,7 +12248,7 @@ async function renderAccounts(main) {
     main.querySelectorAll("[data-acct-tab]").forEach((b) => b.classList.toggle("on", b.dataset.acctTab === k));
     main.querySelectorAll("[data-acct-pane]").forEach((p) => { p.style.display = p.dataset.acctPane === k ? "" : "none"; });
     if (k === "ledgers") openLedgersModal(null, main.querySelector("#acctLedgers"));
-    if (k === "expenses") drawExpenseLedger(main.querySelector("#expLedger"));
+    if (k === "expenses") { drawExpenseLedger(main.querySelector("#expLedger")); drawRefundsBox("expRefundsBox"); }
     if (k === "reconcile") drawReconcile(main.querySelector("#acctReconcile"));
     if (k === "revenue") drawRevenue(main.querySelector("#acctRevenue"));
     // The top tiles belong to the event list; the Revenue tab has its own.
@@ -14002,6 +14156,7 @@ async function renderDashboard(main) {
     isAdmin ? Promise.resolve({ content: "" }) : api("/api/my/admin-note").catch(() => ({ content: "" })),
     isAdmin ? api("/api/admin/team-notes").catch(() => []) : Promise.resolve([]),
   ]);
+  fresh.then(() => setTimeout(() => drawRefundsBox("dashRefundsBox"), 0)).catch(() => {});
   // Events already shot whose social media content isn't finished.
   if (canCoordinate) api("/api/content/open").then(async (list) => {
     await fresh; await new Promise((r) => setTimeout(r, 0)); // drawn once the page itself is
@@ -14041,6 +14196,7 @@ async function renderDashboard(main) {
     </div>
     <div id="gcalSyncNote" class="small" style="display:none; margin:-6px 0 12px; padding:8px 12px; border-radius:8px;"></div>
     ${travelDeskSummary && travelDeskSummary.needsAction > 0 ? `<div class="card" id="travelDeskCard" style="margin-bottom:16px; cursor:pointer; border-color:#C1602B; display:flex; justify-content:space-between; align-items:center; gap:10px;"><div><b>✈ ${travelDeskSummary.needsAction} event${travelDeskSummary.needsAction > 1 ? "s" : ""} need travel action</b><div class="muted small">${escH(travelDeskSummary.events.filter((e) => !e.done).slice(0, 2).map((e) => `${e.name}: ${e.next}`).join(" · "))}</div></div><span class="btn-ghost" style="font-size:12px; padding:3px 10px;">Open Travel Desk →</span></div>` : ""}
+    <div id="dashRefundsBox"></div>
     ${canCoordinate ? `<div id="contentDueBox"></div>` : ""}
     ${CURRENT_USER?.isPerformer && !["performer", "admin"].includes(CURRENT_USER.accessLevel) && CURRENT_USER.teamId ? `<div id="myGigsBox"></div>` : ""}
     <div class="card" id="dashCalCard" style="margin-bottom:16px;">

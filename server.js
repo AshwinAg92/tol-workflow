@@ -316,6 +316,7 @@ async function saveReturnTicket(id, body) {
 }
 // The ticket price on a journey we book is that event's expense (one entry, shown in both places). Admins only.
 const legFare = require("./leg-fare");
+const refunds = require("./refunds");
 async function saveFareFor(req, legId, before) {
   if (req.body.fare === undefined || req.user.access_level !== "admin") return null;
   try {
@@ -758,6 +759,10 @@ app.get("/api/feed/money", async (req, res) => {
       if (fromAdv > 0) advLeft[r.team_id] -= fromAdv;
       if (amt - paidAmt - fromAdv > 0) owedRows.push({ ...r, id: paidAmt > 0 ? `${r.id}:left` : r.id, amount: amt - paidAmt - fromAdv });
     }
+    // Refunds that came in on things we'd paid for: cash back on its own day, so less money out.
+    (await pool.query(`SELECT r.id, r.refund_date AS date, r.amount, r.payment_mode AS mode, COALESCE(e.head, s.description) AS head, l.id AS event_id, l.name AS event_name, l.date AS event_date, l.city
+      FROM expense_refunds r LEFT JOIN expenses e ON e.id = r.expense_id LEFT JOIN shared_travel_costs s ON s.id = r.shared_cost_id LEFT JOIN leads l ON l.id = e.lead_id WHERE r.status = 'received'`)).rows
+      .forEach((r) => outflowRows.push({ ...r, id: `refund:${r.id}`, head: `Refund — ${r.head}`, category: "expense", amount: -Number(r.amount) }));
     const costsDue = {};
     owedRows.filter((r) => r.event_id).forEach((r) => { costsDue[r.event_id] = (costsDue[r.event_id] || 0) + (Number(r.amount) || 0); });
     // Team members on the line-up with no fee entered yet — the real cost will be higher.
@@ -4137,6 +4142,12 @@ app.post("/api/travel-legs/:id/cancel", requireAuth, requireCapability("assign_t
   if (await legIsAdminOnly(req.user, leg.id)) return res.status(403).json({ error: "Not available" });
   const owes = req.user.access_level === "admin" && req.body.clientOwes && typeof req.body.clientOwes === "object" ? req.body.clientOwes : null;
   if (owes && owes.keep === "part" && !(Math.round(Number(owes.amount)) > 0)) return res.status(400).json({ error: "Enter the cancellation charge the client still owes." });
+  // The refund on a paid ticket, or the charge for cancelling one not paid yet. Checked before anything is changed.
+  const admin = req.user.access_level === "admin", rf = admin && req.body.refund && typeof req.body.refund === "object" ? req.body.refund : null;
+  const fareT = rf ? await refunds.legTarget(pool, leg.id) : null;
+  const charge = admin && req.body.charge ? Math.round(Number(req.body.charge)) : 0;
+  if (charge < 0 || !Number.isFinite(charge)) return res.status(400).json({ error: "Enter the cancellation charge." });
+  if (fareT && rf.status !== "none") { const v = refunds.check(fareT, await refunds.rowsOf(pool, fareT), rf, todayIST()); if (v.error) return res.status(400).json(v); }
   const by = await actorName(req.user), now = new Date().toISOString(), reason = cleanText(req.body.reason, 200);
   const client = await pool.connect();
   let members;
@@ -4152,11 +4163,17 @@ app.post("/api/travel-legs/:id/cancel", requireAuth, requireCapability("assign_t
     await client.query("COMMIT");
   } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; }
   finally { client.release(); }
-  await legFare.dropUnpaidFare(pool, leg.id, unbillExpense);
+  if (!(charge > 0 && await legFare.chargeForCancel(pool, leg.id, charge))) await legFare.dropUnpaidFare(pool, leg.id, unbillExpense);
   await legFare.settleCancelledFare(pool, leg.id, owes, unbillExpense);
+  let refundError = null;
+  if (fareT && rf.status === "none") await refunds.setNone(pool, fareT, true);
+  else if (fareT) {
+    const r = await refunds.add(pool, fareT.col === "expense_id" ? { expenseId: fareT.id } : { sharedCostId: fareT.id }, rf, { today: todayIST(), by, accountOk: validPayAccount }).catch((e) => { console.error("Refund not saved:", e.message); return { error: "The trip is cancelled, but its refund didn't save. Enter it from Refunds to collect." }; });
+    if (r.error) refundError = r.error; else logRefund(req, r);
+  }
   const day = String(leg.departure_at || "").slice(0, 10), last = [day, String(leg.arrival_at || "").slice(0, 10)].sort().pop();
   logActivity(req, `Cancelled trip: ${tripName(leg)}${isDayString(day) ? " on " + shortDay(day) : ""}${reason ? ` (${reason})` : ""}`, leg.lead_id || null);
-  res.json({ ok: true });
+  res.json({ ok: true, refundError });
   if (req.body.notify && (!last || last >= todayIST())) {
     for (const m of members) await addTravelNotification(m.teamId, `${tripName(leg)}${isDayString(day) ? " on " + shortDay(day) : ""} is cancelled, so please don't travel on it. Your latest travel plan is in My Events.`, now).catch(() => {});
   }
@@ -4184,6 +4201,7 @@ app.post("/api/travel-legs/:id/restore", requireAuth, requireCapability("assign_
   finally { client.release(); }
   await refreshLegBooking(leg.id);
   // The trip is on again, so a client who was left owing only the cancellation charge owes the full ticket.
+  await legFare.releaseUsedFare(pool, leg.id);
   await pool.query("UPDATE payments p SET amount = e.amount FROM expenses e WHERE e.travel_leg_id = $1 AND p.expense_id = e.id AND p.status = 'due'", [leg.id]);
   logActivity(req, `Restored trip: ${tripName(leg)}`, leg.cancelled_lead_id || null);
   res.json({ ok: true });
@@ -5318,7 +5336,7 @@ app.get("/api/calendar", requireAuth, async (req, res) => {
 // fare) is theirs, not ours; a reimbursement withheld for a check-in isn't owed at all. Committed costs count whether or
 // not they've been paid yet; claims not approved don't count until they are.
 const NET_COST_SQL = `SELECT e.id, e.lead_id, e.team_id, e.category, e.head, e.notes, e.exp_type, e.amount::int AS gross,
-    GREATEST(0, e.amount - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.type = 'client_reimbursement' AND p.expense_id = e.id), 0)
+    GREATEST(0, e.amount - ${refunds.refundedSql("e")} - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.type = 'client_reimbursement' AND p.expense_id = e.id), 0)
       - CASE WHEN e.shared_cost_id IS NULL THEN 0 ELSE COALESCE((SELECT SUM(p.amount) FROM payments p JOIN shared_travel_costs s ON s.id = p.shared_cost_id
           WHERE p.type = 'client_reimbursement' AND p.shared_cost_id = e.shared_cost_id AND (p.lead_id = e.lead_id OR s.paid_by = e.lead_id)), 0) END)::int AS net
   FROM expenses e WHERE e.approved = 1 AND e.withheld_by IS NULL AND e.lead_id = ANY($1::text[])`;
@@ -5376,9 +5394,9 @@ app.get("/api/accounts/pnl", requireAuth, requireSection("accounts"), async (req
     id: l.id, name: l.name, date: l.date, city: l.city, eventType: l.event_type, stage: l.stage,
     revenue: Number(l.final_amount || l.quote_amount || 0), costs: byLead[l.id] || {},
   }));
-  const overheads = (await pool.query(`SELECT id, head, notes, category, exp_type, amount::int AS amount, paid,
+  const overheads = (await pool.query(`SELECT id, head, notes, category, exp_type, (amount - ${refunds.refundedSql("e")})::int AS amount, paid,
       CASE WHEN category = 'salary' THEN LEFT(created_at, 10) ELSE COALESCE(payment_date, LEFT(created_at, 10)) END AS date
-    FROM expenses WHERE lead_id IS NULL AND approved = 1 AND withheld_by IS NULL AND denied_at IS NULL`)).rows.map((e) => ({
+    FROM expenses e WHERE lead_id IS NULL AND approved = 1 AND withheld_by IS NULL AND denied_at IS NULL`)).rows.map((e) => ({
     id: e.id, date: e.date, amount: Number(e.amount), what: e.head, paid: !!e.paid,
     kind: e.category === "salary" ? "salaries" : e.category === "reimbursement" ? (/^Bonus/.test(e.head || "") ? "bonuses" : "claims") : (e.exp_type || guessExpType(`${e.head || ""} ${e.notes || ""}`)),
   }));
@@ -5411,8 +5429,8 @@ app.get("/api/accounts", requireAuth, requireSection("accounts"), async (req, re
   // Unapproved reimbursements aren't real commitments yet — they only count
   // toward expenses/profit once an admin approves them.
   const expenseSums = (await pool.query(`
-    SELECT lead_id, COALESCE(SUM(amount), 0) AS total
-    FROM expenses WHERE lead_id = ANY($1::text[]) AND approved = 1 GROUP BY lead_id
+    SELECT lead_id, COALESCE(SUM(amount - ${refunds.refundedSql("e")}), 0) AS total
+    FROM expenses e WHERE lead_id = ANY($1::text[]) AND approved = 1 GROUP BY lead_id
   `, [rows.map((r) => r.id)])).rows;
   const expensesByLead = {};
   expenseSums.forEach((e) => (expensesByLead[e.lead_id] = Number(e.total)));
@@ -5480,10 +5498,10 @@ app.get("/api/ledger", requireAuth, requireSection("accounts"), async (req, res)
   const leads = (await pool.query("SELECT * FROM leads WHERE stage IN ('Confirmed', 'Completed') ORDER BY date ASC")).rows;
   const payments = (await pool.query("SELECT * FROM payments ORDER BY payment_date ASC")).rows;
   const expenses = (await pool.query(`
-    SELECT expenses.*, team.name AS team_name FROM expenses
-    LEFT JOIN team ON team.id = expenses.team_id
-    WHERE expenses.approved = 1
-    ORDER BY expenses.created_at ASC
+    SELECT e.*, team.name AS team_name, ${refunds.refundedSql("e")} AS refunded FROM expenses e
+    LEFT JOIN team ON team.id = e.team_id
+    WHERE e.approved = 1
+    ORDER BY e.created_at ASC
   `)).rows;
   const net = await netCosts(leads.map((l) => l.id));
   const perLead = leads.map((l) => {
@@ -5495,7 +5513,7 @@ app.get("/api/ledger", requireAuth, requireSection("accounts"), async (req, res)
     // actually collected yet), so Balance doesn't go negative once a
     // reimbursement is settled or count a due amount as already in hand.
     const totalReceived = leadPayments.filter((p) => p.type === "payment" && p.status === "received").reduce((s, p) => s + p.amount, 0);
-    const totalExpenses = leadExpenses.reduce((s, e) => s + e.amount, 0);
+    const totalExpenses = leadExpenses.reduce((s, e) => s + e.amount - Number(e.refunded || 0), 0);
     const total = l.final_amount || l.quote_amount || 0;
     return { ...l, payments: leadPayments, expenses: leadExpenses, totalReceived, totalExpenses, netCost, profit: total - netCost, balance: total - totalReceived };
   });
@@ -5672,6 +5690,7 @@ app.put("/api/shared-travel/:id", requireAuth, requireSection("accounts"), requi
   const c = (await pool.query("SELECT * FROM shared_travel_costs WHERE id = $1", [req.params.id])).rows[0];
   if (!c) return res.status(404).json({ error: "Shared cost not found" });
   const got = (await pool.query("SELECT 1 FROM payments WHERE shared_cost_id = $1 AND type = 'client_reimbursement' AND status <> 'due' LIMIT 1", [c.id])).rows[0];
+  if ((await pool.query("SELECT 1 FROM expense_refunds WHERE shared_cost_id = $1", [c.id])).rows.length) return res.status(400).json({ error: "A refund is entered on this fare. Remove the refund first, then change the split." });
   if (got) return res.status(400).json({ error: "A share of this has already been marked received, so it can't be changed. Mark it due again in the client's payments first." });
   return saveSharedTravel(req, res, c);
 });
@@ -5704,6 +5723,7 @@ async function saveSharedTravel(req, res, replacing) {
   // A price already on this journey is replaced by the split (never counted twice); how it was paid carries over.
   const priced = legId && !replacing ? (await pool.query("SELECT id, payment_mode, account_id FROM expenses WHERE travel_leg_id = $1", [legId])).rows[0] : null;
   if (priced && (await pool.query("SELECT 1 FROM payments WHERE expense_id = $1 AND status <> 'due'", [priced.id])).rows.length) return res.status(400).json({ error: "A client has already paid this ticket back, so it can't be split now. Mark that payment due again first." });
+  if (priced && await refunds.enteredOn(pool, priced.id)) return res.status(400).json({ error: "A refund is entered on this ticket, so it can't be split now. Remove the refund first." });
   const paidFrom = priced || (replacing && paidBy === "us" ? (await pool.query("SELECT payment_mode, account_id FROM expenses WHERE shared_cost_id = $1 AND payment_mode IS NOT NULL LIMIT 1", [replacing.id])).rows[0] : null);
   const nameOf = (id) => leads.find((l) => l.id === id).name;
   const shares = parts.map((p) => ({ leadId: p.leadId, name: nameOf(p.leadId), amount: p.amount }));
@@ -5770,6 +5790,7 @@ app.delete("/api/shared-travel/:id", requireAuth, requireSection("accounts"), re
   const c = (await pool.query("SELECT * FROM shared_travel_costs WHERE id = $1", [req.params.id])).rows[0];
   if (!c) return res.status(404).json({ error: "Shared cost not found" });
   const got = (await pool.query("SELECT 1 FROM payments WHERE shared_cost_id = $1 AND type = 'client_reimbursement' AND status <> 'due' LIMIT 1", [c.id])).rows[0];
+  if ((await pool.query("SELECT 1 FROM expense_refunds WHERE shared_cost_id = $1", [c.id])).rows.length) return res.status(400).json({ error: "A refund is entered on this fare. Remove the refund first." });
   if (got) return res.status(400).json({ error: "A share of this has already been marked received. Mark it due again in the client's payments first." });
   const leadIds = (await pool.query("SELECT DISTINCT lead_id FROM payments WHERE shared_cost_id = $1", [c.id])).rows.map((r) => r.lead_id);
   await pool.query("DELETE FROM payments WHERE shared_cost_id = $1", [c.id]);
@@ -6044,6 +6065,12 @@ app.get("/api/transactions", requireAuth, requireSection("accounts"), async (req
     FROM payments p JOIN leads l ON l.id = p.lead_id
     WHERE p.type = 'refund' AND p.status = 'paid'
 
+    UNION ALL
+
+    SELECT 'in' AS direction, r.id, r.amount, r.refund_date AS date, r.payment_mode AS mode, COALESCE(l.name, 'General') AS party_name, 'Refund · ' || COALESCE(e.head, s.description) AS description
+    FROM expense_refunds r LEFT JOIN expenses e ON e.id = r.expense_id LEFT JOIN shared_travel_costs s ON s.id = r.shared_cost_id LEFT JOIN leads l ON l.id = e.lead_id
+    WHERE r.status = 'received'
+
     ORDER BY date DESC
     LIMIT 30
   `);
@@ -6055,8 +6082,8 @@ app.get("/api/expenses", requireAuth, requireSection("accounts"), async (req, re
   // Unapproved reimbursements live in their own approval queue (/api/reimbursements/pending)
   // rather than mixing into the general expenses list until an admin signs off on them.
   const { rows } = leadId
-    ? await pool.query("SELECT e.*, (SELECT p.status FROM payments p WHERE p.expense_id = e.id LIMIT 1) AS billed_status FROM expenses e WHERE e.lead_id = $1 AND e.approved = 1 ORDER BY e.created_at DESC", [leadId])
-    : await pool.query("SELECT e.*, (SELECT p.status FROM payments p WHERE p.expense_id = e.id LIMIT 1) AS billed_status FROM expenses e WHERE e.approved = 1 ORDER BY e.created_at DESC");
+    ? await pool.query("SELECT e.*, " + refunds.refundedSql("e") + " AS refunded, " + refunds.expectedSql("e") + " AS refund_due, (SELECT p.status FROM payments p WHERE p.expense_id = e.id LIMIT 1) AS billed_status FROM expenses e WHERE e.lead_id = $1 AND e.approved = 1 ORDER BY e.created_at DESC", [leadId])
+    : await pool.query("SELECT e.*, " + refunds.refundedSql("e") + " AS refunded, " + refunds.expectedSql("e") + " AS refund_due, (SELECT p.status FROM payments p WHERE p.expense_id = e.id LIMIT 1) AS billed_status FROM expenses e WHERE e.approved = 1 ORDER BY e.created_at DESC");
   res.json(rows);
 });
 
@@ -6073,6 +6100,67 @@ app.get("/api/my/artist-fee", requireAuth, async (req, res) => {
   res.json(row || null);
 });
 
+// ---------- Refunds on what we've paid (refunds.js) ----------
+const rs = (n) => "₹" + Number(n).toLocaleString("en-IN");
+function logRefund(req, r) { logActivity(req, `Refund ${r.status === "received" ? "received" : "expected"}: ${rs(r.amount)} on ${r.t.head} (${rs(r.t.price)})`, r.t.leadId || null); }
+const refundOpts = async (req) => ({ today: todayIST(), by: await actorName(req.user), accountOk: validPayAccount });
+const refundGate = [requireAuth, requireSection("accounts"), requireAdmin];
+app.get("/api/refunds", ...refundGate, async (req, res) => {
+  res.json(await refunds.pending(pool, (e) => ["travel", "stay"].includes(e.exp_type || guessExpType(`${e.head} ${e.notes || ""}`))));
+});
+app.get("/api/refunds/item", ...refundGate, async (req, res) => {
+  const t = await refunds.target(pool, req.query);
+  if (!t) return res.status(400).json({ error: "A refund can only be entered on something we've paid for." });
+  const rows = await refunds.rowsOf(pool, t);
+  const lead = t.leadId ? (await pool.query("SELECT name, date, city FROM leads WHERE id = $1", [t.leadId])).rows[0] : null;
+  res.json({ head: t.head, price: t.price, noRefund: t.none, shared: t.col === "shared_cost_id", mode: t.mode, accountId: t.accountId, event: lead || null, received: refunds.sum(rows, "received"), expected: refunds.sum(rows, "due"),
+    refunds: rows.map((r) => ({ id: r.id, amount: Number(r.amount), status: r.status, date: r.refund_date, mode: r.payment_mode, accountId: r.account_id, note: r.note || "" })) });
+});
+app.post("/api/refunds", ...refundGate, async (req, res) => {
+  if (req.body.status === "none") {
+    const t = await refunds.target(pool, req.body);
+    if (!t) return res.status(400).json({ error: "This expense isn't there any more. Refresh the page." });
+    if ((await refunds.rowsOf(pool, t)).length) return res.status(400).json({ error: "A refund is already entered on this. Remove it first." });
+    await refunds.setNone(pool, t, true);
+    logActivity(req, `No refund on ${t.head} (${rs(t.price)})`, t.leadId || null);
+    return res.json({ ok: true });
+  }
+  const r = await refunds.add(pool, req.body, req.body, await refundOpts(req));
+  if (r.error) return res.status(400).json({ error: r.error });
+  logRefund(req, r);
+  res.status(201).json({ ok: true });
+});
+app.patch("/api/refunds/:id", ...refundGate, async (req, res) => {
+  const r = await refunds.change(pool, req.params.id, req.body, await refundOpts(req));
+  if (r.error) return res.status(400).json({ error: r.error });
+  logRefund(req, r);
+  res.json({ ok: true });
+});
+app.delete("/api/refunds/:id", ...refundGate, async (req, res) => {
+  const r = await refunds.remove(pool, req.params.id);
+  if (r.error) return res.status(400).json({ error: r.error });
+  if (r.t) logActivity(req, `Removed a refund: ${rs(r.amount)} on ${r.t.head}`, r.t.leadId || null);
+  res.json({ ok: true });
+});
+// The client has paid more than they now owe (a ticket they'd paid back was refunded). Giving it back is a payment the
+// other way, so their total received, the account it left and every balance follow by themselves.
+app.post("/api/leads/:id/return-excess", ...refundGate, async (req, res) => {
+  const main = await comboMainId(req.params.id), ids = await comboLeadIds(main);
+  const lead = (await pool.query("SELECT id, name, final_amount, quote_amount FROM leads WHERE id = $1", [main])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Event not found" });
+  const s = (await pool.query(`SELECT COALESCE(SUM(amount) FILTER (WHERE type = 'payment' AND status = 'received'), 0) AS got, COALESCE(SUM(amount) FILTER (WHERE type = 'client_reimbursement' AND status = 'due'), 0) AS due FROM payments WHERE lead_id = ANY($1)`, [ids])).rows[0];
+  const extra = Number(s.got) - Number(s.due) - Number(lead.final_amount || lead.quote_amount || 0), amount = Math.round(Number(req.body.amount));
+  if (!(amount > 0)) return res.status(400).json({ error: "Enter the amount returned." });
+  if (amount > extra) return res.status(400).json({ error: extra > 0 ? `You owe them ${rs(extra)}, so it can't be more than that.` : "Nothing is owed back to this client." });
+  const date = isDayString(req.body.date) ? req.body.date : todayIST();
+  if (date > todayIST()) return res.status(400).json({ error: "The date can't be in the future." });
+  const id = uuid();
+  await pool.query("INSERT INTO payments (id, lead_id, amount, payment_date, payment_mode, notes, type, status, created_at) VALUES ($1,$2,$3,$4,$5,$6,'payment','received',$7)", [id, main, -amount, date, cleanText(req.body.mode, 60), "Returned to the client", new Date().toISOString()]);
+  await setPayAccount("payments", id, req.body.accountId);
+  logActivity(req, `Returned to ${lead.name}: ${rs(amount)}`, main);
+  res.status(201).json({ ok: true });
+});
+
 // A cost the client pays back: one 'client_reimbursement' due on the event's (combo's main) payments, linked to the
 // expense so it follows it. Called when an expense is billed to the client, or a claim is approved that way.
 async function billExpenseToClient(expenseId) {
@@ -6084,6 +6172,7 @@ async function billExpenseToClient(expenseId) {
   const id = uuid();
   await pool.query(`INSERT INTO payments (id, lead_id, amount, payment_date, payment_mode, notes, type, status, created_at, expense_id)
     VALUES ($1,$2,$3,$4,NULL,$5,'client_reimbursement','due',$6,$7)`, [id, await comboMainId(e.lead_id), Number(e.amount), todayIST(), what, new Date().toISOString(), expenseId]);
+  await refunds.syncBills(pool, { col: "expense_id", id: expenseId });
   return id;
 }
 // Stop billing it: a reimbursement still due goes; one the client already paid stays (unlinked) as a record.
@@ -6110,7 +6199,7 @@ app.get("/api/accounts/reconcile", requireAuth, requireSection("accounts"), requ
     FROM leads WHERE stage IN ('Confirmed', 'Completed') ORDER BY date ASC`)).rows;
   const groups = new Map();
   for (const l of leads) { const k = l.combo_group_id || l.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(l); }
-  const exps = (await pool.query(`SELECT id, lead_id, head, notes, amount, paid, paid_amount, exp_type, payment_date, created_at FROM expenses
+  const exps = (await pool.query(`SELECT id, lead_id, head, notes, (amount - ${refunds.refundedSql("e")}) AS amount, paid, paid_amount, exp_type, payment_date, created_at FROM expenses e
     WHERE approved = 1 AND category = 'expense' AND lead_id IS NOT NULL`)).rows;
   const out = [];
   for (const [, ls] of groups) {
@@ -6186,7 +6275,7 @@ app.patch("/api/money-accounts/:id", requireAuth, requireSection("accounts"), re
 });
 app.delete("/api/money-accounts/:id", requireAuth, requireSection("accounts"), requireAdmin, async (req, res) => {
   const used = (await pool.query(`SELECT (SELECT COUNT(*) FROM expenses WHERE account_id = $1) + (SELECT COUNT(*) FROM payments WHERE account_id = $1)
-    + (SELECT COUNT(*) FROM team_payouts WHERE account_id = $1) + (SELECT COUNT(*) FROM card_settlements WHERE account_id = $1 OR from_account_id = $1) AS n`, [req.params.id])).rows[0];
+    + (SELECT COUNT(*) FROM team_payouts WHERE account_id = $1) + (SELECT COUNT(*) FROM expense_refunds WHERE account_id = $1) + (SELECT COUNT(*) FROM card_settlements WHERE account_id = $1 OR from_account_id = $1) AS n`, [req.params.id])).rows[0];
   if (Number(used.n) > 0) return res.status(400).json({ error: "This account already has entries — hide it instead, so its ledger stays." });
   await pool.query("DELETE FROM money_accounts WHERE id = $1", [req.params.id]);
   res.status(204).end();
@@ -6204,7 +6293,10 @@ app.get("/api/money-accounts/:id/ledger", requireAuth, requireSection("accounts"
     .forEach((r) => rows.push({ id: r.id, type: "payout", date: r.paid_on, what: `Paid to ${r.name}`, note: [r.reference, r.note].filter(Boolean).join(" · "), mode: r.mode || "", event: "", amount: -Number(r.amount) }));
   (await pool.query(`SELECT p.id, p.amount, p.payment_date, p.payment_mode, p.notes, p.type, p.lead_id, l.name AS lead_name, l.date AS lead_date FROM payments p LEFT JOIN leads l ON l.id = p.lead_id
     WHERE p.account_id = $1 AND p.status = 'received'`, [acc.id])).rows
-    .forEach((r) => rows.push({ id: r.id, type: "receipt", date: r.payment_date, what: r.type === "client_reimbursement" ? "Reimbursement received" : "Payment received", note: r.notes || "", mode: r.payment_mode || "", event: ev(r), leadId: r.lead_id, amount: Number(r.amount) }));
+    .forEach((r) => rows.push({ id: r.id, type: "receipt", date: r.payment_date, what: Number(r.amount) < 0 ? "Returned to the client" : r.type === "client_reimbursement" ? "Reimbursement received" : "Payment received", note: r.notes || "", mode: r.payment_mode || "", event: ev(r), leadId: r.lead_id, amount: Number(r.amount) }));
+  (await pool.query(`SELECT r.id, r.amount, r.refund_date, r.payment_mode, r.note, COALESCE(e.head, s.description) AS head, e.lead_id, l.name AS lead_name, l.date AS lead_date
+    FROM expense_refunds r LEFT JOIN expenses e ON e.id = r.expense_id LEFT JOIN shared_travel_costs s ON s.id = r.shared_cost_id LEFT JOIN leads l ON l.id = e.lead_id WHERE r.account_id = $1 AND r.status = 'received'`, [acc.id])).rows
+    .forEach((r) => rows.push({ id: r.id, type: "refund", date: r.refund_date, what: `Refund · ${r.head}`, note: r.note || "", mode: r.payment_mode || "", event: ev(r), leadId: r.lead_id, amount: Number(r.amount) }));
   (await pool.query(`SELECT s.*, a.name AS card_name, f.name AS from_name FROM card_settlements s JOIN money_accounts a ON a.id = s.account_id LEFT JOIN money_accounts f ON f.id = s.from_account_id
     WHERE s.account_id = $1 OR s.from_account_id = $1`, [acc.id])).rows.forEach((r) => {
     if (r.account_id === acc.id) rows.push({ id: r.id, type: "settle", date: r.paid_on, what: `Bill paid${r.from_name ? " from " + r.from_name : ""}`, note: r.note || "", mode: "", event: "", amount: Number(r.amount) });
@@ -6273,6 +6365,9 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
   const exp = (await pool.query("SELECT * FROM expenses WHERE id = $1", [req.params.id])).rows[0];
   if (!exp) return res.status(404).json({ error: "Expense not found" });
   const { head, amount, paid, notes, paymentDate, paymentMode, billToClient } = req.body;
+  const back = await refunds.enteredOn(pool, exp.id);
+  if (back && amount !== undefined && Number(amount) < back) return res.status(400).json({ error: `A refund of ₹${back.toLocaleString("en-IN")} is entered on this, so the amount can't be less than that. Keep it at what was paid; the refund is taken off by itself.` });
+  if (back && paid !== undefined && !paid) return res.status(400).json({ error: "A refund is entered on this, so it can't be marked not paid. Remove the refund first." });
   const partPaid = !exp.paid && Number(exp.paid_amount || 0) > 0;
   if (partPaid && paid !== undefined && !paid) return res.status(400).json({ error: "Part of this was paid through Team Manager. Undo that payment there instead." });
   // A paid amount can be corrected (the record only — no money moves); a Team Manager payment's
@@ -6314,7 +6409,7 @@ app.patch("/api/expenses/:id", requireAuth, requireSection("accounts"), requireA
     await pool.query("UPDATE expenses SET lead_id = $1 WHERE id = $2", [to ? to.id : null, exp.id]);
   }
   // A billed cost keeps the client's reimbursement in step (while it's still due).
-  if (amount !== undefined) await pool.query("UPDATE payments SET amount = $1 WHERE expense_id = $2 AND status = 'due'", [newAmount, exp.id]);
+  if (amount !== undefined) await refunds.syncBills(pool, { col: "expense_id", id: exp.id });
   if (billToClient === true) await billExpenseToClient(exp.id);
   if (billToClient === false) await unbillExpense(exp.id);
   if (correctingPaid) {
@@ -6360,6 +6455,7 @@ app.delete("/api/expenses/:id", requireAuth, requireSection("accounts"), require
     }
   }
   if (exp && (exp.payout_id || (!exp.paid && Number(exp.paid_amount) > 0))) return res.status(400).json({ error: "This was paid through Team Manager. Undo that payment there before removing it." });
+  if (await refunds.enteredOn(pool, req.params.id)) return res.status(400).json({ error: "A refund is entered on this. Remove the refund first, then delete it." });
   if ((await pool.query("SELECT 1 FROM payments WHERE expense_id = $1 AND payment_mode = 'Adjusted against fee'", [req.params.id])).rows.length) {
     return res.status(400).json({ error: "This was adjusted against the client's fee — remove it in Payments & receipts instead." });
   }
@@ -8392,15 +8488,17 @@ async function eventMoneyHtml(s, lead, comboIds) {
   const billed = Number((await pool.query("SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE lead_id = ANY($1) AND type = 'client_reimbursement' AND status = 'due'", [comboIds])).rows[0].t);
   // Tickets we booked for them are named one by one; anything else billed stays as one line.
   const tickets = (await pool.query(`SELECT p.amount, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.cancelled_at FROM payments p JOIN expenses e ON e.id = p.expense_id JOIN travel_legs tl ON tl.id = e.travel_leg_id
-    WHERE p.lead_id = ANY($1) AND p.type = 'client_reimbursement' AND p.status = 'due' ORDER BY tl.departure_at ASC NULLS LAST`, [comboIds])).rows;
+    WHERE p.lead_id = ANY($1) AND p.type = 'client_reimbursement' AND p.status = 'due' AND p.amount > 0 ORDER BY tl.departure_at ASC NULLS LAST`, [comboIds])).rows;
   const otherBilled = billed - tickets.reduce((a, t) => a + Number(t.amount), 0);
   const fee = Number(lead.final_amount || 0), paid = pays.reduce((a, p) => a + Number(p.amount || 0), 0), balance = Math.max(0, fee + billed - paid);
+  const backToThem = Math.min(Math.max(0, paid - fee - billed), Number((await pool.query(`SELECT COALESCE(SUM(r.amount), 0) AS t FROM expense_refunds r WHERE r.status = 'received'
+    AND EXISTS (SELECT 1 FROM payments p WHERE p.lead_id = ANY($1) AND p.type = 'client_reimbursement' AND (p.expense_id = r.expense_id OR p.shared_cost_id = r.shared_cost_id))`, [comboIds])).rows[0].t));
   const moneyBox = fee ? `<h2>Your booking amount</h2><div class="c">
       <div class="r"><span>Agreed fee</span><span><b>${rupee(fee)}</b></span></div>
       ${tickets.map((t) => `<div class="r"><span>${t.cancelled_at ? "Cancelled ticket" : "Ticket we booked"}</span><span>${rupee(t.amount)} <span class="m">${escHtml([tripName(t), t.departure_at ? fmtWall(String(t.departure_at).slice(0, 10)) : ""].filter(Boolean).join(" · "))}</span></span></div>`).join("")}
       ${otherBilled > 0 ? `<div class="r"><span>Costs billed to you</span><span>${rupee(otherBilled)} <span class="m">(e.g. food while travelling)</span></span></div>` : ""}
-      ${pays.map((p) => `<div class="r"><span>Paid ${escHtml(fmtWall(String(p.payment_date).slice(0, 10)))}</span><span>${rupee(p.amount)}${p.payment_mode ? ` <span class="m">· ${escHtml(p.payment_mode)}</span>` : ""}</span></div>`).join("")}
-      <div class="r" style="font-size:17px"><span><b>${balance ? "Balance to pay" : "Balance"}</b></span><span><b style="color:${balance ? "#A6432B" : "#1C7A80"}">${balance ? rupee(balance) : "✓ Fully paid — thank you!"}</b></span></div>
+      ${pays.map((p) => `<div class="r"><span>${Number(p.amount) < 0 ? "Returned to you" : "Paid"} ${escHtml(fmtWall(String(p.payment_date).slice(0, 10)))}</span><span>${rupee(Math.abs(Number(p.amount)))}${p.payment_mode ? ` <span class="m">· ${escHtml(p.payment_mode)}</span>` : ""}</span></div>`).join("")}
+      <div class="r" style="font-size:17px"><span><b>${balance ? "Balance to pay" : backToThem ? "We owe you" : "Balance"}</b></span><span><b style="color:${balance ? "#A6432B" : "#1C7A80"}">${balance ? rupee(balance) : backToThem ? `${rupee(backToThem)} <span class="m">(ticket refund)</span>` : "✓ Fully paid — thank you!"}</b></span></div>
       ${balance && (lead.balance_due_date || lead.date) ? `<div class="m" style="margin-top:6px">Please pay the balance by ${escHtml(fmtWall(String(lead.balance_due_date || lead.date).slice(0, 10)))}.</div>` : ""}
     </div>` : `<h2>Your booking amount</h2><div class="c m">The agreed amount will appear here.</div>`;
   const payBox = bankText || (qrId && qrId !== "none") ? `<h2>How to pay</h2><div class="c"><div style="white-space:pre-wrap">${escHtml(bankText)}</div>${qrId && qrId !== "none" ? `<div style="margin-top:10px"><a class="btn" href="/api/documents/${encodeURIComponent(qrId)}/file" target="_blank" rel="noopener">📱 Payment QR code</a></div>` : ""}</div>` : "";

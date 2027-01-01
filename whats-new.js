@@ -85,4 +85,6 @@ module.exports = [
     body: "The trip cards and the smoother feel now reach everyone. Artists get a Travel tab in their app and on their link, with Upcoming, Travelled and Cancelled trips. Clients see the same style of cards in the travel plan on their link. The accept, feedback and registration pages have the smoother touch too." },
   { n: 40, date: "2027-01-01", for: ["admin"], title: "🔁 Tickets the client pays back",
     body: "When Team TOL books a journey, tick Client pays this back under the ticket price. The amount is added to what the client owes, and their event page lists the ticket. Change the price and the amount they owe follows. If the trip is cancelled, you choose whether they still owe the full price, only the cancellation charge, or nothing." },
+  { n: 41, date: "2027-01-01", for: ["admin"], title: "↩ Refunds on cancelled tickets",
+    body: "Cancel a paid trip and enter the refund: received, expected or none. ₹22,000 paid and ₹15,000 back counts as a ₹7,000 expense, and the refund shows in the account it came into. Expected refunds wait in Refunds to collect on the Dashboard. If a manager cancels a trip or a whole event is called off, its paid tickets appear there too. You can also tap Refund on any paid expense." },
 ];

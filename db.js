@@ -1733,6 +1733,25 @@ Warmly,
   await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS exp_type TEXT");
   // The price of a journey we book: this expense is that journey's fare (one each). See leg-fare.js.
   await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS travel_leg_id TEXT REFERENCES travel_legs(id) ON DELETE SET NULL");
+  // Refunds on things we paid for (refunds.js). Tied to the expense, or to the split when the fare was shared.
+  await pool.query(`CREATE TABLE IF NOT EXISTS expense_refunds (
+      id TEXT PRIMARY KEY,
+      expense_id TEXT REFERENCES expenses(id) ON DELETE CASCADE,
+      shared_cost_id TEXT REFERENCES shared_travel_costs(id) ON DELETE CASCADE,
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      status TEXT NOT NULL,
+      refund_date TEXT,
+      payment_mode TEXT,
+      account_id TEXT,
+      note TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      CHECK ((expense_id IS NULL) <> (shared_cost_id IS NULL))
+    )`);
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_refunds_expense ON expense_refunds(expense_id)");
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_refunds_shared ON expense_refunds(shared_cost_id)");
+  await pool.query("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS refund_none BOOLEAN NOT NULL DEFAULT false");
+  await pool.query("ALTER TABLE shared_travel_costs ADD COLUMN IF NOT EXISTS refund_none BOOLEAN NOT NULL DEFAULT false");
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_exp_travel_leg ON expenses(travel_leg_id) WHERE travel_leg_id IS NOT NULL");
   // How much of the final quote was set aside for what it includes (travel, stay, food, local transfers).
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS travel_budget INTEGER");
