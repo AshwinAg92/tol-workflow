@@ -871,33 +871,17 @@ const NAV = [
   { id: "social", label: "Social media" },
   { id: "settings", label: "Settings" },
 ];
-// Purely visual grouping for the sidebar — a small uppercase label is shown
-// once before the first item of each group so the nav reads as a few
-// clusters (Overview / Pipeline / Operations / Admin) instead of one flat
-// list of ten equally-weighted items.
-const NAV_GROUPS = {
-  dashboard: "Overview",
-  leads: "Pipeline",
-  quotation: "Pipeline",
-  accounts: "Pipeline",
-  teampay: "Pipeline",
-  myevents: "Pipeline",
-  myrevenue: "Pipeline",
-  mycash: "Pipeline",
-  tasks: "Operations",
-  calendar: "Operations",
-  panchang: "Operations",
-  traveldesk: "Operations",
-  travelcal: "Operations",
-  documents: "Operations",
-  b2b: "Operations",
-  team: "Operations",
-  ratings: "Admin",
-  website: "Admin",
-  social: "Admin",
-  settings: "Admin",
-  myprofile: "Account",
-};
+// The menu shows these few sections; the screens in each are tabs at the top of the page. Anything not listed sits under More.
+const NAV_SECTIONS = [
+  { id: "today", label: "Today", screens: ["dashboard"] },
+  { id: "mine", label: "My work", screens: ["myevents", "myrevenue", "mycash"] },
+  { id: "leads", label: "Leads", screens: ["leads", "quotation", "b2b"] },
+  { id: "events", label: "Calendar", screens: ["calendar", "panchang"] },
+  { id: "travel", label: "Travel", screens: ["traveldesk", "travelcal"] },
+  { id: "money", label: "Money", screens: ["accounts"] },
+  { id: "team", label: "Team", screens: ["teampay", "team", "tasks", "ratings"] },
+];
+let navMoreOpen = false;
 // "settings", "website", and "travelcal" are admin/permission-gated directly
 // in renderNav and aren't something a manager can be granted piecemeal, so
 // they're excluded from the staff permission checklist.
@@ -2427,78 +2411,83 @@ function renderNav() {
     if (n.id === "teampay") return CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess();
     return n.id === "dashboard" || !Array.isArray(perms) || perms.includes(n.id);
   });
-  const overviewEnd = visibleNav.filter((n) => NAV_GROUPS[n.id] === "Overview").length;
-  if (CURRENT_USER?.isPerformer && CURRENT_USER.accessLevel !== "performer") {
-    visibleNav = [...visibleNav.slice(0, overviewEnd), { id: "myevents", label: "My Events" }, ...visibleNav.slice(overviewEnd)];
-  }
+  if (CURRENT_USER?.isPerformer && CURRENT_USER.accessLevel !== "performer") visibleNav.push({ id: "myevents", label: "My Events" });
   // Personal tools for any non-admin login that's tied to a team member: their own
   // revenue (fees) and a private cash tracker. Neither shows company money.
-  if (CURRENT_USER && CURRENT_USER.accessLevel !== "admin" && CURRENT_USER.teamId) {
-    const at = visibleNav.findIndex((n) => n.id === "myevents");
-    const extra = [{ id: "myrevenue", label: "My Revenue" }, { id: "mycash", label: "My Cash" }];
-    visibleNav = at >= 0 ? [...visibleNav.slice(0, at + 1), ...extra, ...visibleNav.slice(at + 1)] : [...visibleNav.slice(0, overviewEnd), ...extra, ...visibleNav.slice(overviewEnd)];
-  }
+  if (CURRENT_USER && CURRENT_USER.accessLevel !== "admin" && CURRENT_USER.teamId) visibleNav.push({ id: "myrevenue", label: "My Revenue" }, { id: "mycash", label: "My Cash" });
   // Every login tied to a team member gets their own profile: details, travel needs, ID cards, bank and login.
   if (CURRENT_USER?.teamId) visibleNav = [...visibleNav, { id: "myprofile", label: "👤 My Profile" }];
   visibleNav = [...visibleNav, { id: "whatsnew", label: "✨ What's new" }];
   if ((currentTab === "team" || currentTab === "musicians") && visibleNav.some((n) => n.id === "teampay")) { currentTab = "teampay"; teamPayView.tab = "team"; }
   if (!visibleNav.some((n) => n.id === currentTab)) currentTab = "dashboard";
 
-  function navRow(id, label, inFavList = false) {
+  const find = (id) => visibleNav.find((n) => n.id === id);
+  const sections = NAV_SECTIONS.map((x) => ({ ...x, items: x.screens.map(find).filter(Boolean) })).filter((x) => x.items.length)
+    // A login that can't open a section's main screen sees the name of what it can open (a manager's "Team" is just Chats).
+    .map((x) => (x.items.length === 1 && !["teampay", "team"].includes(x.items[0].id) && x.items[0].id !== x.screens[0] ? { ...x, label: x.items[0].label } : x));
+  const rest = visibleNav.filter((n) => !NAV_SECTIONS.some((x) => x.screens.includes(n.id)));
+  const here = sections.find((x) => x.items.some((n) => n.id === currentTab));
+
+  function openScreen(id) {
+    // Opening Leads from the menu starts with a clean name/city search (not whatever was typed or jumped to last time).
+    if (id === "traveldesk") { window.__deskSearch = ""; travelDeskTab = "upcoming"; travelDeskKind = "all"; } // opening the Desk from the menu starts with an empty search
+    if (id === "leads") {
+      leadsSearch = ""; leadsOnlyId = ""; leadsCityFilter = "";
+      leadsStageFilter = "all"; leadsDateFilter = ""; leadsQuoteDateFilter = "";
+      leadsB2bOnly = false; leadsClashOnly = false; leadsDueOnly = false; leadsNoAdvanceOnly = false;
+    }
+    currentTab = id;
+    renderNav();
+    renderMain();
+    closeMobileSidebar();
+  }
+  function navRow(id, label, { active = currentTab === id, star = true, grip = false } = {}) {
     const isFav = isNavFavorite(id);
     const row = el(`
       <div class="nav-row" data-nav-id="${id}">
-        ${inFavList ? `<span class="nav-grip" title="Drag to reorder" aria-label="Drag to reorder">⠿</span>` : ""}
-        <button class="nav-item${currentTab === id ? " nav-item-active" : ""}">${label}</button>
-        <button class="nav-star-btn${isFav ? " nav-star-active" : ""}" title="${isFav ? "Remove from favourites" : "Add to favourites"}">${isFav ? "★" : "☆"}</button>
+        ${grip ? `<span class="nav-grip" title="Drag to reorder" aria-label="Drag to reorder">⠿</span>` : ""}
+        <button class="nav-item${active ? " nav-item-active" : ""}"${active ? ' aria-current="page"' : ""}>${label}</button>
+        ${star ? `<button class="nav-star-btn${isFav ? " nav-star-active" : ""}" title="${isFav ? "Unpin from the menu" : "Pin to the menu"}" aria-label="${isFav ? "Unpin" : "Pin"} ${label}">${isFav ? "★" : "☆"}</button>` : ""}
       </div>
     `);
-    row.querySelector(".nav-item").addEventListener("click", () => {
-      // Opening Leads from the menu starts with a clean name/city search (not whatever was typed or jumped to last time).
-      if (id === "traveldesk") { window.__deskSearch = ""; travelDeskTab = "upcoming"; travelDeskKind = "all"; } // opening the Desk from the menu starts with an empty search
-      if (id === "leads") {
-        leadsSearch = ""; leadsOnlyId = ""; leadsCityFilter = "";
-        leadsStageFilter = "all"; leadsDateFilter = ""; leadsQuoteDateFilter = "";
-        leadsB2bOnly = false; leadsClashOnly = false; leadsDueOnly = false; leadsNoAdvanceOnly = false;
-      }
-      currentTab = id;
-      renderNav();
-      renderMain();
-      closeMobileSidebar();
-    });
-    row.querySelector(".nav-star-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleNavFavorite(id);
-    });
+    row.querySelector(".nav-item").addEventListener("click", () => openScreen(id));
+    row.querySelector(".nav-star-btn")?.addEventListener("click", (e) => { e.stopPropagation(); toggleNavFavorite(id); });
     return row;
   }
 
-  const favorites = visibleNav.filter((n) => isNavFavorite(n.id));
+  sections.forEach((x) => nav.appendChild(navRow(x.items[0].id, x.label, { active: here === x, star: false })));
+  // Favourites: any other screen they want one tap away. A section's own first screen is in the menu already.
+  const favorites = visibleNav.filter((n) => isNavFavorite(n.id) && !sections.some((x) => x.items[0].id === n.id));
   if (favorites.length > 0) {
-    nav.appendChild(el(`<div class="nav-group-label">Favourites</div>`));
+    nav.appendChild(el(`<div class="nav-group-label">Pinned</div>`));
     const favList = el(`<div class="nav-fav-list"></div>`);
     favorites
       .sort((a, b) => CURRENT_USER.navFavorites.indexOf(a.id) - CURRENT_USER.navFavorites.indexOf(b.id))
-      .forEach(({ id, label }) => favList.appendChild(navRow(id, label, favorites.length > 1)));
+      .forEach(({ id, label }) => favList.appendChild(navRow(id, label, { grip: favorites.length > 1 })));
     nav.appendChild(favList);
     if (favorites.length > 1) wireFavDrag(favList);
   }
+  const inMore = rest.some((n) => n.id === currentTab), open = navMoreOpen || inMore;
+  const more = el(`<button type="button" class="nav-item nav-more" aria-expanded="${open}">More <span aria-hidden="true">${open ? "▴" : "▾"}</span></button>`);
+  more.addEventListener("click", () => { if (inMore && open) return; navMoreOpen = !open; renderNav(); });
+  nav.appendChild(more);
+  if (open) { const box = el(`<div class="nav-more-list"></div>`); rest.forEach(({ id, label }) => box.appendChild(navRow(id, label, { star: id !== "whatsnew" }))); nav.appendChild(box); }
 
-  let lastGroup = null;
-  visibleNav.forEach(({ id, label }) => {
-    const group = NAV_GROUPS[id];
-    if (group && group !== lastGroup) {
-      nav.appendChild(el(`<div class="nav-group-label">${group}</div>`));
-      lastGroup = group;
-    }
-    nav.appendChild(navRow(id, label));
-  });
+  // The section's other screens, as tabs above the page.
+  const sub = document.getElementById("subnav");
+  if (sub) {
+    const tabs = here && here.items.length > 1 ? here.items : [];
+    sub.hidden = !tabs.length;
+    sub.innerHTML = tabs.map((n) => `<button type="button" data-sub="${n.id}"${n.id === currentTab ? ' aria-current="page"' : ""}>${n.label}</button>`).join("")
+      + (tabs.length && currentTab !== here.items[0].id ? `<button type="button" class="subnav-pin" title="${isNavFavorite(currentTab) ? "Unpin from the menu" : "Pin to the menu"}" aria-label="${isNavFavorite(currentTab) ? "Unpin from the menu" : "Pin to the menu"}">${isNavFavorite(currentTab) ? "★" : "☆"}</button>` : "");
+    sub.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => openScreen(b.dataset.sub)));
+    sub.querySelector(".subnav-pin")?.addEventListener("click", () => toggleNavFavorite(currentTab));
+    const on = sub.querySelector("[aria-current]"); if (on) sub.scrollLeft = Math.max(0, on.offsetLeft - sub.offsetLeft - 40);
+  }
   document.getElementById("sidebarFoot").innerHTML = `
     <div>${CURRENT_USER ? `${CURRENT_USER.name || CURRENT_USER.username} <span class="muted">(${CURRENT_USER.accessLevel})</span>` : ""}</div>
-    ${CURRENT_USER?.accessLevel === "admin" ? `<a href="#" id="myRatingsLink" style="color:#C1602B; display:block; margin:2px 0;">⭐ Artist ratings</a>` : ""}
     <button type="button" class="logout-btn" id="logoutLink">⏻ Log out</button>
   `;
-  document.getElementById("myRatingsLink")?.addEventListener("click", (e) => { e.preventDefault(); currentTab = "ratings"; renderNav(); renderMain(); window.scrollTo(0, 0); });
   const logoutLink = document.getElementById("logoutLink");
   if (logoutLink) logoutLink.addEventListener("click", (e) => { e.preventDefault(); handleLogout(); });
 }
