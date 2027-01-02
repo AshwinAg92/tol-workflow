@@ -418,10 +418,11 @@ function confirmDateClash(lead, onProceed) {
 let leadsSelected = new Set();
 // Phones draw lead cards in batches and show them short until "More" is tapped.
 // The width must match the 860px breakpoint in styles.css.
-const LEADS_PHONE_BATCH = 25;
+const LEADS_PHONE_BATCH = 40;
 let leadsShown = LEADS_PHONE_BATCH;
 let leadsShownKey = "";
 let leadsFiltersOpen = false;
+let leadsSelecting = false; // tick boxes show only while choosing leads for a bulk action
 const leadsExpanded = new Set();
 const isPhoneWidth = () => window.matchMedia("(max-width: 860px)").matches;
 let dashActivityPage = 1;
@@ -2992,6 +2993,54 @@ async function openLeadDetailModal(lead) {
   }
 }
 
+// Name, city or phone number, whichever way the number was typed.
+function leadMatches(l, q) {
+  const t = q.trim().toLowerCase(), n = t.replace(/\D/g, "");
+  return l.name.toLowerCase().includes(t) || cardSome(l, (d) => (d.city || "").toLowerCase().includes(t)) || (n.length >= 4 && [l.phone, l.whatsapp_number].some((p) => String(p || "").replace(/\D/g, "").includes(n)));
+}
+// The one thing worth knowing about a lead right now, for its slim line. act: "follow" or "reply" when someone should write.
+function leadNow(l) {
+  const today = todayYmd(), days = cardDates(l), money = hasAccountsAccess(), last = days[days.length - 1].date;
+  const out = (text, tone = "", act = "") => ({ text, tone, act });
+  if (OPEN_STAGES.includes(l.stage)) {
+    const ask = quoteAsk(l), look = quoteLooked(l), qe = quoteExpiry(l), phone = l.phone || l.whatsapp_number;
+    if (ask) return out("🙌 " + quoteAskText(ask), "ok", phone ? "reply" : "");
+    if (l.stage === "Tentative" && last && last < today) return out("Date has passed. Confirm or release it", "danger");
+    const due = isDueToday(l), opened = look ? "👀 Opened the quote " + timeAgo(look.last_viewed_at) : "";
+    if (l.snooze_until && l.snooze_until > today) return out(["💤 Snoozed until " + fmtDate(l.snooze_until), opened].filter(Boolean).join(" · "));
+    const next = FollowPlan.nextDue(l, today);
+    const text = due ? (l.last_followup_at ? "Follow up, last " + timeAgo(l.last_followup_at) : "Not followed up yet") : next > today ? "Next follow-up " + fmtDate(next) : "";
+    return out([opened, text, qe ? qe.text : ""].filter(Boolean).join(" · "), due ? "warn" : opened ? "ok" : "", due && phone ? "follow" : "");
+  }
+  if (l.stage === "Confirmed") {
+    if (last && last < today) return out("Event is over. Mark it completed", "warn");
+    const day = days.filter((d) => !d.date || d.date >= today).map((d) => [readiness(d), d]).filter(([x]) => x).sort((a, b) => b[0].left.length - a[0].left.length)[0];
+    if (day) return day[0].all ? out("✅ Everything is ready", "ok") : out(`${day[0].done} of ${day[0].total} ready. Needs ${day[0].left.slice(0, 3).map((x) => x.short).join(", ")}${day[0].left.length > 3 ? " and more" : ""}`, readyTone(day[0], day[1]));
+    return out(money && cardSome(l, noAdvance) ? "No advance received yet" : "", "warn");
+  }
+  if (l.stage === "Completed") { const m = comboMain(l) || l, left = (m.final_amount || m.quote_amount || 0) - (m.received || 0) + (m.reimbursement_due || 0); return money && left > 0 ? out(inr(left) + " still to come", "danger") : out(l.thanked_at ? "🙏 Thanked" : ""); }
+  if (l.stage === "Cancelled") return money && l.refund_due ? out("Refund due " + inr(l.refund_due), "danger") : money && (l.received || 0) - (l.refund_paid || 0) > 0 && !l.cancel_settled_at ? out("Decide the refund", "warn") : out(l.cancellation_reason || "");
+  return out(l.not_interested_reason || "");
+}
+function leadRowHtml(l, open, canPick) {
+  const days = cardDates(l), d0 = days[0].date, now = leadNow(l), main = comboMain(l) || l, amount = hasAccountsAccess() && (main.final_amount || main.quote_amount), isOpen = OPEN_STAGES.includes(l.stage);
+  const dt = d0 ? new Date(d0 + "T00:00:00") : null, hot = isOpen && days.find((d) => isHot(d.date)), clash = isOpen && cardClashes(l).length > 0, perDay = days.length > 1 && l.stage === "Confirmed";
+  const tags = [l.is_b2b ? '<span class="lr-tag b2b">B2B</span>' : "", hot ? `<span class="lr-tag hot" title="${escH(hotWhy(hotOn(hot.date)))}">🔥 Hot</span>` : "", clash ? '<span class="lr-tag clash">⚠ Same date</span>' : "", l.notes ? '<span class="lr-note" title="Has a sticky note">📌</span>' : ""].join("");
+  const act = now.act === "reply" ? `<button type="button" class="lr-act on lr-reply" data-lead-id="${l.id}" aria-label="Reply to ${escH(l.name)}">💬<span> Reply</span></button>`
+    : now.act === "follow" ? `<button type="button" class="lr-act on followup-btn" data-lead-id="${l.id}" aria-label="Follow up with ${escH(l.name)}">💬<span> Follow up</span></button>`
+    : l.stage === "Confirmed" && canAssignTeam() && !perDay ? `<button type="button" class="lr-act open-event-btn" data-lead-id="${l.id}" aria-label="Open ${escH(l.name)}'s event">📂<span> Open</span></button>` : "";
+  return `<div class="lr">
+    ${canPick ? `<input type="checkbox" class="lead-bulk-checkbox" data-lead-id="${l.id}" aria-label="Select ${escH(l.name)}" ${leadsSelected.has(l.id) ? "checked" : ""} />` : ""}
+    <button type="button" class="lr-main" data-lead-row="${l.id}" aria-expanded="${open}">
+      <span class="lr-date">${dt ? `<b>${dt.getDate()}</b><span>${dt.toLocaleDateString("en-IN", { month: "short" })}${d0.slice(0, 4) !== todayYmd().slice(0, 4) ? " ’" + d0.slice(2, 4) : ""}</span>` : "<b>?</b><span>No date</span>"}</span>
+      <span class="lr-body"><span class="lr-top"><span class="lr-name">${escH(l.name)}</span>${tags}</span>
+        <span class="lr-sub"><span class="lr-s2" aria-hidden="true" style="--c:${STAGE_COLOR[l.stage] || "#8A6A54"}">${l.stage} · </span>${escH([days.length > 1 ? "Combo: " + days.map((d) => packageName(d.event_type) + (d.date ? " " + new Date(d.date + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "")).join(", ") : packageName(l.event_type), l.city, amount ? inr(amount) : ""].filter(Boolean).join(" · "))}</span>
+        ${now.text ? `<span class="lr-now ${now.tone}">${escH(now.text)}</span>` : ""}</span>
+      <span class="lr-stage" style="--c:${STAGE_COLOR[l.stage] || "#8A6A54"}">${l.stage}</span>
+    </button>${act}
+  </div>`;
+}
+
 async function renderLeadsLog(main, skipRefresh) {
   // LEADS is only otherwise updated after specific actions (adding/editing/
   // deleting a lead, etc.) -- if a new query comes in from the public form
@@ -3023,7 +3072,7 @@ async function renderLeadsLog(main, skipRefresh) {
       if (l.stage !== "Tentative" && cardDates(l).every((d) => d.date && d.date < todayStr)) return false;
       return true;
     })
-    .filter((l) => leadsOnlyId || !leadsSearch || l.name.toLowerCase().includes(leadsSearch.toLowerCase()))
+    .filter((l) => leadsOnlyId || !leadsSearch || leadMatches(l, leadsSearch))
     .filter((l) => !leadsCityFilter || cardSome(l, (d) => (d.city || "").toLowerCase().includes(leadsCityFilter.toLowerCase())))
     .filter((l) => !leadsDateFilter || cardSome(l, (d) => d.date === leadsDateFilter))
     .filter((l) => !leadsQuoteDateFilter || cardSome(l, (d) => (d.last_quoted_at || "").slice(0, 10) === leadsQuoteDateFilter))
@@ -3038,64 +3087,37 @@ async function renderLeadsLog(main, skipRefresh) {
   // A changed filter or sort starts the phone list again from the first batch.
   const filterKey = [leadsFilter, leadsStageFilter, leadsSearch, leadsCityFilter, leadsDateFilter, leadsQuoteDateFilter, leadsB2bOnly, leadsClashOnly, leadsDueOnly, leadsNoAdvanceOnly, leadsOnlyId, leadsSortBy].join("|");
   if (filterKey !== leadsShownKey) { leadsShownKey = filterKey; leadsShown = LEADS_PHONE_BATCH; }
-  const activeFilterCount = [leadsCityFilter, leadsDateFilter, leadsQuoteDateFilter, leadsStageFilter !== "all", leadsB2bOnly, leadsClashOnly, leadsDueOnly, leadsNoAdvanceOnly].filter(Boolean).length;
+  const activeFilterCount = [leadsCityFilter, leadsDateFilter, leadsQuoteDateFilter, leadsFilter !== "all", leadsB2bOnly].filter(Boolean).length; // the rest show as buttons of their own
+  const cards = leadCards(LEADS), anyFilter = activeFilterCount || leadsSearch || leadsOnlyId || leadsStageFilter !== "all" || leadsClashOnly || leadsDueOnly || leadsNoAdvanceOnly;
+  const n = { due: cards.filter(isDueToday).length, clash: cards.filter((l) => OPEN_STAGES.includes(l.stage) && cardSome(l, (d) => d.date && d.date >= todayStr && dateClashes(d).length > 0)).length,
+    adv: hasAccountsAccess() ? cards.filter((l) => cardSome(l, noAdvance)).length : 0, second: hasLeadsAccess() ? secondChanceLeads().length : 0 };
+  const quick = (id, on, label, count) => (count || on ? `<button type="button" id="${id}" aria-pressed="${on}">${label} <span class="mono">${count}</span></button>` : "");
 
   main.innerHTML = `
     <div class="view-head">
       <div>
         <h2>Leads</h2>
-        <p class="muted">Every query received, across every format.</p>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">${hasAccountsAccess() ? `<button class="btn-ghost" id="quickConfirmBtn">⚡ Quick confirm</button>` : ""}<button class="btn-primary" id="newLeadBtn">+ New lead</button></div>
+      <div class="leads-head-acts">${hasAccountsAccess() ? `<button class="btn-ghost" id="quickConfirmBtn">⚡ Quick confirm</button>` : ""}<button class="btn-ghost" id="copyLinkBtn" title="${shareLink}">🔗 Form link</button><button class="btn-primary" id="newLeadBtn">+ New lead</button></div>
     </div>
 
-    <div class="card leads-share-card${leadsFiltersOpen ? " leads-filters-open" : ""}" style="margin-bottom:18px;">
-      <div class="section-label">Share this form with a new query</div>
-      <div class="share-box">
-        <input readonly value="${shareLink}" id="shareLinkInput" />
-        <button class="btn-ghost" id="copyLinkBtn">Copy</button>
-      </div>
-      <p class="muted small" style="margin-top:8px;">Submissions land here automatically as a new lead in "New".</p>
+    <div class="leads-find">
+      <input id="leadsSearchInput" type="search" placeholder="Search name, city or phone" aria-label="Search leads" value="${escH(leadsSearch)}" />
+      <button class="btn-ghost" id="leadsFiltersToggle" aria-expanded="${leadsFiltersOpen}">⚙ Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
     </div>
-
-    <div class="card" style="margin-bottom:14px;">
-      <div class="upload-form leads-filters${leadsFiltersOpen ? " leads-filters-open" : ""}" style="margin-bottom:0;">
-        <input id="leadsSearchInput" placeholder="Search by name…" value="${leadsSearch}" style="flex:1; min-width:160px;" />
-        <button class="btn-ghost filters-toggle" id="leadsFiltersToggle">⚙ Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
-        <input id="leadsCityInput" placeholder="Search by city…" value="${leadsCityFilter}" style="flex:1; min-width:160px;" />
-        <div style="display:flex; flex-direction:column; gap:3px;">
-          <label class="muted small" for="leadsDateInput">Event date</label>
-          <div style="display:flex; align-items:center; gap:4px;">
-            <input id="leadsDateInput" data-no-clear type="date" value="${leadsDateFilter}" />
-            ${leadsDateFilter ? `<button class="btn-ghost" id="clearEventDateBtn" style="padding:4px 8px;" title="Clear event date">✕</button>` : ""}
-          </div>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:3px;">
-          <label class="muted small" for="leadsQuoteDateInput">Quote sent on</label>
-          <div style="display:flex; align-items:center; gap:4px;">
-            <input id="leadsQuoteDateInput" data-no-clear type="date" value="${leadsQuoteDateFilter}" />
-            ${leadsQuoteDateFilter ? `<button class="btn-ghost" id="clearQuoteDateBtn" style="padding:4px 8px;" title="Clear quote date">✕</button>` : ""}
-          </div>
-        </div>
-        <select id="leadsStageSelect">
-          <option value="all">All open leads</option>
-          ${CONFIG.stages.map((s) => `<option value="${s}" ${leadsStageFilter === s ? "selected" : ""}>${s}</option>`).join("")}
-        </select>
-        <select id="leadsSortSelect">
-          <option value="date" ${leadsSortBy === "date" ? "selected" : ""}>Sort: Event date (soonest)</option>
-          <option value="followup" ${leadsSortBy === "followup" ? "selected" : ""}>Sort: Longest without follow-up</option>
-          <option value="newest" ${leadsSortBy === "newest" ? "selected" : ""}>Sort: Newest submitted</option>
-        </select>
-        <button class="btn-ghost${leadsB2bOnly ? " filter-chip-active" : ""}" id="leadsB2bToggle" style="${leadsB2bOnly ? "background:#8A5FA8; color:#fff; border-color:#8A5FA8;" : ""}">🏢 B2B only</button>
-        ${(() => { const n = leadCards(LEADS).filter((l) => OPEN_STAGES.includes(l.stage) && cardSome(l, (d) => d.date && d.date >= todayStr && dateClashes(d).length > 0)).length; return `<button class="btn-ghost${leadsClashOnly ? " filter-chip-active" : ""}" id="leadsClashToggle" style="${leadsClashOnly ? "background:#C1602B; color:#fff; border-color:#C1602B;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}">⚠️ Same-date clashes${n ? ` (${n})` : ""}</button>`; })()}
-        ${hasAccountsAccess() ? (() => { const n = leadCards(LEADS).filter((l) => cardSome(l, noAdvance)).length; return `<button class="btn-ghost${leadsNoAdvanceOnly ? " filter-chip-active" : ""}" id="leadsNoAdvanceToggle" style="${leadsNoAdvanceOnly ? "background:#B6752C; color:#fff; border-color:#B6752C;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}" title="Confirmed events that are still to happen and have no payment received yet.">💰 No advance${n ? ` (${n})` : ""}</button>`; })() : ""}
-        ${(() => { const n = leadCards(LEADS).filter(isDueToday).length; return `<button class="btn-ghost${leadsDueOnly ? " filter-chip-active" : ""}" id="leadsDueToggle" style="${leadsDueOnly ? "background:#1C7A80; color:#fff; border-color:#1C7A80;" : ""}" title="Open leads never followed up, quiet for 3+ days, or with a quote about to lapse. Snoozed leads are left out.">\uD83D\uDCDE Today's follow-ups${n ? ` (${n})` : ""}</button>`; })()}
-        ${(() => { const n = hasLeadsAccess() ? secondChanceLeads().length : 0; return n ? `<button class="btn-ghost" id="secondChanceBtn" title="Closed enquiries whose date is still free">🌱 Second chance (${n})</button>` : ""; })()}
-        ${(leadsSearch || leadsOnlyId || leadsCityFilter || leadsDateFilter || leadsQuoteDateFilter || leadsStageFilter !== "all" || leadsB2bOnly || leadsClashOnly || leadsDueOnly || leadsNoAdvanceOnly) ? `<button class="btn-ghost" id="clearAllFilters">Clear filters</button>` : ""}
-      </div>
+    <div class="card leads-more-filters" ${leadsFiltersOpen ? "" : "hidden"}>
+      <div><label for="leadsPkgSelect">Experience</label><select id="leadsPkgSelect"><option value="all">All (${baseFiltered.length})</option>${CONFIG.packages.map((p) => `<option value="${p.id}"${leadsFilter === p.id ? " selected" : ""}>${p.name} (${countFor(p.id)})</option>`).join("")}</select></div>
+      <div><label for="leadsSortSelect">Sort by</label><select id="leadsSortSelect">
+        <option value="date" ${leadsSortBy === "date" ? "selected" : ""}>Event date (soonest)</option>
+        <option value="followup" ${leadsSortBy === "followup" ? "selected" : ""}>Longest without follow-up</option>
+        <option value="newest" ${leadsSortBy === "newest" ? "selected" : ""}>Newest submitted</option></select></div>
+      <div><label for="leadsCityInput">City</label><input id="leadsCityInput" value="${escH(leadsCityFilter)}" /></div>
+      <div><label for="leadsDateInput">Event date</label><div class="lf-date"><input id="leadsDateInput" data-no-clear type="date" value="${leadsDateFilter}" />${leadsDateFilter ? '<button class="btn-ghost" id="clearEventDateBtn" aria-label="Clear event date">✕</button>' : ""}</div></div>
+      <div><label for="leadsQuoteDateInput">Quote sent on</label><div class="lf-date"><input id="leadsQuoteDateInput" data-no-clear type="date" value="${leadsQuoteDateFilter}" />${leadsQuoteDateFilter ? '<button class="btn-ghost" id="clearQuoteDateBtn" aria-label="Clear quote date">✕</button>' : ""}</div></div>
+      <div class="tv-kinds"><button type="button" id="leadsB2bToggle" aria-pressed="${leadsB2bOnly}">🏢 B2B only</button></div>
     </div>
-
-    <div class="filter-row" id="filterRow"></div>
+    <div class="tv-kinds leads-stages" role="group" aria-label="Status">${["all", ...CONFIG.stages].map((x) => { const c = x === "all" ? 0 : cards.filter((l) => l.stage === x).length; return x !== "all" && !c && leadsStageFilter !== x ? "" : `<button type="button" data-lstage="${x}" aria-pressed="${leadsStageFilter === x}">${x === "all" ? "All active" : x}${c ? ` <span class="mono">${c}</span>` : ""}</button>`; }).join("")}</div>
+    <div class="tv-kinds leads-quick" role="group" aria-label="Show only">${quick("leadsDueToggle", leadsDueOnly, "📞 To follow up", n.due)}${quick("leadsClashToggle", leadsClashOnly, "⚠ Same date", n.clash)}${quick("leadsNoAdvanceToggle", leadsNoAdvanceOnly, "💰 No advance", n.adv)}${n.second ? `<button type="button" id="secondChanceBtn" title="Closed enquiries whose date is still free">🌱 Second chance <span class="mono">${n.second}</span></button>` : ""}${anyFilter ? '<button type="button" id="clearAllFilters" class="lf-clear">✕ Clear</button>' : ""}</div>
     <div id="leadsSelectAllRow" style="margin-bottom:6px;"></div>
     <div id="leadsBulkBar"></div>
     <div id="leadsRows"></div>
@@ -3134,27 +3156,18 @@ async function renderLeadsLog(main, skipRefresh) {
   if (clearEventDateBtn) clearEventDateBtn.addEventListener("click", () => { leadsDateFilter = ""; renderLeadsLog(main, true); });
   const clearQuoteDateBtn = main.querySelector("#clearQuoteDateBtn");
   if (clearQuoteDateBtn) clearQuoteDateBtn.addEventListener("click", () => { leadsQuoteDateFilter = ""; renderLeadsLog(main, true); });
-  main.querySelector("#leadsStageSelect").addEventListener("change", (e) => { leadsStageFilter = e.target.value; renderLeadsLog(main, true); });
+  main.querySelectorAll("[data-lstage]").forEach((b) => b.addEventListener("click", () => { leadsStageFilter = b.dataset.lstage; leadsOnlyId = ""; renderLeadsLog(main, true); }));
+  main.querySelector("#leadsPkgSelect").addEventListener("change", (e) => { leadsFilter = e.target.value; renderLeadsLog(main, true); });
+  ["leads-stages", "leads-quick"].forEach((c) => { const row = main.querySelector("." + c), on = row.querySelector('[aria-pressed="true"]'); if (on) row.scrollLeft = Math.max(0, on.offsetLeft - row.offsetLeft - 40); });
   main.querySelector("#leadsSortSelect").addEventListener("change", (e) => { leadsSortBy = e.target.value; renderLeadsLog(main, true); });
   main.querySelector("#leadsB2bToggle").addEventListener("click", () => { leadsB2bOnly = !leadsB2bOnly; renderLeadsLog(main, true); });
-  main.querySelector("#leadsClashToggle").addEventListener("click", () => { leadsClashOnly = !leadsClashOnly; renderLeadsLog(main, true); });
-  main.querySelector("#leadsDueToggle").addEventListener("click", () => { leadsDueOnly = !leadsDueOnly; renderLeadsLog(main, true); });
+  main.querySelector("#leadsClashToggle")?.addEventListener("click", () => { leadsClashOnly = !leadsClashOnly; renderLeadsLog(main, true); });
+  main.querySelector("#leadsDueToggle")?.addEventListener("click", () => { leadsDueOnly = !leadsDueOnly; renderLeadsLog(main, true); });
   main.querySelector("#leadsNoAdvanceToggle")?.addEventListener("click", () => { leadsNoAdvanceOnly = !leadsNoAdvanceOnly; renderLeadsLog(main, true); });
   const clearAllBtn = main.querySelector("#clearAllFilters");
-  if (clearAllBtn) clearAllBtn.addEventListener("click", () => { leadsSearch = ""; leadsOnlyId = ""; leadsCityFilter = ""; leadsDateFilter = ""; leadsQuoteDateFilter = ""; leadsStageFilter = "all"; leadsB2bOnly = false; leadsClashOnly = false; leadsDueOnly = false; leadsNoAdvanceOnly = false; renderLeadsLog(main, true); });
+  if (clearAllBtn) clearAllBtn.addEventListener("click", () => { leadsFilter = "all"; leadsSearch = ""; leadsOnlyId = ""; leadsCityFilter = ""; leadsDateFilter = ""; leadsQuoteDateFilter = ""; leadsStageFilter = "all"; leadsB2bOnly = false; leadsClashOnly = false; leadsDueOnly = false; leadsNoAdvanceOnly = false; renderLeadsLog(main, true); });
 
-  const filterRow = main.querySelector("#filterRow");
-  const allChip = el(`<button class="filter-chip${leadsFilter === "all" ? " filter-chip-active" : ""}">All <span class="mono">${baseFiltered.length}</span></button>`);
-  allChip.addEventListener("click", () => { leadsFilter = "all"; renderLeadsLog(main, true); });
-  filterRow.appendChild(allChip);
-
-  CONFIG.packages.forEach((p) => {
-    const chip = el(`<button class="filter-chip${leadsFilter === p.id ? " filter-chip-active" : ""}">${p.name} <span class="mono">${countFor(p.id)}</span></button>`);
-    chip.addEventListener("click", () => { leadsFilter = p.id; renderLeadsLog(main, true); });
-    filterRow.appendChild(chip);
-  });
-
-  if (!skipRefresh) leadsSelected.clear();
+  if (!skipRefresh) { leadsSelected.clear(); leadsSelecting = false; }
   const rows = main.querySelector("#leadsRows");
   const sorted = filtered.slice().sort((a, b) => {
     if (leadsDueOnly) {
@@ -3180,13 +3193,16 @@ async function renderLeadsLog(main, skipRefresh) {
   // so it never silently pulls in leads the user can't see right now.
   const selectAllRow = main.querySelector("#leadsSelectAllRow");
   const bulkSelectableIds = shownLeads.filter((l) => hasLeadsAccess() && ["New", "Follow-up", "Interested", "Tentative", "Completed"].includes(l.stage)).map((l) => l.id);
-  if (bulkSelectableIds.length > 0) {
+  const countText = `${sorted.length} ${sorted.length === 1 ? "lead" : "leads"}`;
+  const pickBtn = (label) => `<button type="button" class="lr-pick" id="leadsPickBtn">${label}</button>`;
+  if (!leadsSelecting) selectAllRow.innerHTML = `<div class="lr-count"><span>${countText}</span>${bulkSelectableIds.length ? pickBtn("Select") : ""}</div>`;
+  else if (bulkSelectableIds.length > 0) {
     const allSelected = bulkSelectableIds.every((id) => leadsSelected.has(id));
-    selectAllRow.innerHTML = `
+    selectAllRow.innerHTML = `<div class="lr-count">
       <label style="display:flex; align-items:center; gap:8px; cursor:pointer; width:fit-content;">
         <input type="checkbox" id="leadsSelectAllCheckbox" ${allSelected ? "checked" : ""} style="width:18px; height:18px;" />
         <span class="small muted">${allSelected ? `Deselect all (${bulkSelectableIds.length})` : `Select all ${bulkSelectableIds.length} shown`}</span>
-      </label>
+      </label>${pickBtn("Done")}</div>
     `;
     selectAllRow.querySelector("#leadsSelectAllCheckbox").addEventListener("change", (e) => {
       if (e.target.checked) bulkSelectableIds.forEach((id) => leadsSelected.add(id));
@@ -3198,12 +3214,16 @@ async function renderLeadsLog(main, skipRefresh) {
         cb.checked = leadsSelected.has(cb.dataset.leadId);
       });
       const nowAllSelected = bulkSelectableIds.every((id) => leadsSelected.has(id));
-      selectAllRow.querySelector("span").textContent = nowAllSelected ? `Deselect all (${bulkSelectableIds.length})` : `Select all ${bulkSelectableIds.length} shown`;
+      selectAllRow.querySelector("label span").textContent = nowAllSelected ? `Deselect all (${bulkSelectableIds.length})` : `Select all ${bulkSelectableIds.length} shown`;
       renderLeadsBulkBar(main);
     });
   } else {
-    selectAllRow.innerHTML = "";
+    selectAllRow.innerHTML = `<div class="lr-count"><span>${countText}</span>${pickBtn("Done")}</div>`;
   }
+  selectAllRow.querySelector("#leadsPickBtn")?.addEventListener("click", () => { leadsSelecting = !leadsSelecting; if (!leadsSelecting) leadsSelected.clear(); renderLeadsLog(main, true); });
+  rows.classList.toggle("selecting", leadsSelecting);
+  const byMonth = leadsSortBy === "date" && !leadsDueOnly && leadsStageFilter !== "Follow-up" && sorted.length > 6;
+  let month = "";
 
   if (sorted.length === 0) {
     rows.innerHTML = `<div class="board-empty">No queries match these filters</div>`;
@@ -3265,13 +3285,13 @@ async function renderLeadsLog(main, skipRefresh) {
       const stageSelect = (x) => `<select class="stage-select" data-lead-id="${x.id}" aria-label="Status" style="color:${STAGE_COLOR[x.stage]}; flex-shrink:0; width:auto;">
               ${stageOptionsFor(x).map((s) => `<option value="${s}" ${s === x.stage ? "selected" : ""}>${s}</option>`).join("")}
             </select>`;
+      const m = (days[0].date || "").slice(0, 7);
+      if (byMonth && m !== month) { month = m; rows.appendChild(el(`<div class="lr-month">${m ? new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" }) : "No date yet"}</div>`)); }
       const card = el(`
-        <div class="card lead-card${expanded ? " lead-expanded" : ""}" style="margin-bottom:12px;">
+        <div class="lead-slim${expanded ? " open" : ""}">${leadRowHtml(l, expanded, canBulkSelect)}<div class="lead-card lead-open" id="lead-${l.id}">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
             <div style="display:flex; gap:10px; align-items:flex-start;">
-              ${canBulkSelect ? `<input type="checkbox" class="lead-bulk-checkbox" data-lead-id="${l.id}" ${leadsSelected.has(l.id) ? "checked" : ""} style="margin-top:4px; width:18px; height:18px; flex-shrink:0;" />` : ""}
               <div>
-                <div class="lead-name">${l.name}${l.is_b2b ? ` <span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:600; vertical-align:middle;">B2B</span>` : ""}</div>
                 <div class="muted small">${l.phone ? `<a href="tel:${l.phone.replace(/\s+/g, "")}" style="color:inherit; text-decoration:underline;">${l.phone}</a>` : ""}</div>
                 ${quotePageLine(l)}
                 ${hasAccountsAccess() && noAdvance(l) ? `<div class="small" style="color:#B6752C; font-weight:600;">💰 No advance received yet</div>` : ""}
@@ -3406,15 +3426,16 @@ async function renderLeadsLog(main, skipRefresh) {
             ${hasLeadsAccess() && l.stage !== "Completed" ? `<button class="btn-ghost edit-lead-btn" data-lead-id="${l.id}">✎ Edit</button>` : ""}
             ${CURRENT_USER?.accessLevel === "admin" && l.stage !== "Completed" ? `<button class="btn-ghost delete-lead-btn" data-lead-id="${l.id}" data-lead-name="${l.name}" style="color:#A6432B;">🗑 Delete</button>` : ""}
             ${l.stage === "Completed" ? `<span class="muted small">🔒 Completed — locked</span>` : ""}
-            <button class="btn-ghost lead-more-btn">${expanded ? "Less" : "More"}</button>
           </div>
-        </div>
+        </div></div>
       `);
-      card.querySelector(".lead-more-btn").addEventListener("click", (e) => {
-        const open = card.classList.toggle("lead-expanded");
+      card.querySelector(".lr-main").addEventListener("click", (e) => {
+        if (leadsSelecting) { card.querySelector(".lead-bulk-checkbox")?.click(); return; }
+        const open = card.classList.toggle("open");
         if (open) leadsExpanded.add(l.id); else leadsExpanded.delete(l.id);
-        e.target.textContent = open ? "Less" : "More";
+        e.currentTarget.setAttribute("aria-expanded", String(open));
       });
+      card.querySelector(".lr-reply")?.addEventListener("click", () => replyToHold(l));
       rows.appendChild(card);
     });
     if (shownLeads.length < sorted.length) {
@@ -3442,7 +3463,7 @@ async function renderLeadsLog(main, skipRefresh) {
         const allBoxes = Array.from(main.querySelectorAll(".lead-bulk-checkbox"));
         const nowAllSelected = allBoxes.length > 0 && allBoxes.every((b) => leadsSelected.has(b.dataset.leadId));
         selectAllCb.checked = nowAllSelected;
-        const label = selectAllCb.parentElement.querySelector("span");
+        const label = selectAllCb.parentElement.querySelector("span"); // the tick box sits in its own label
         if (label) label.textContent = nowAllSelected ? `Deselect all (${allBoxes.length})` : `Select all ${allBoxes.length} shown`;
       }
     });
@@ -3703,7 +3724,7 @@ async function renderLeadsLog(main, skipRefresh) {
     navigator.clipboard.writeText(shareLink);
     const btn = main.querySelector("#copyLinkBtn");
     btn.textContent = "Copied";
-    setTimeout(() => (btn.textContent = "Copy"), 1500);
+    setTimeout(() => (btn.textContent = "🔗 Form link"), 1500);
   });
 }
 

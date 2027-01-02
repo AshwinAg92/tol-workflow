@@ -132,7 +132,46 @@ nav { display:flex; flex-direction:column; gap:2px; }
 .combo-day-top { display:flex; justify-content:space-between; align-items:center; gap:10px; }
 .lead-card-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
 .lead-card-actions .btn-ghost { font-size:12.5px; padding:6px 10px; }
-.lead-more-btn, .filters-toggle { display:none; }
+.filters-toggle { display:none; }
+/* Leads: one slim line each; tap to open everything about it. */
+.leads-head-acts { display:flex; gap:8px; flex-wrap:wrap; }
+.leads-find { display:flex; gap:8px; margin-bottom:10px; }
+.leads-find input { flex:1; min-width:0; font:inherit; font-size:16px; padding:10px 14px; border:1px solid #E3CBA6; border-radius:12px; background:#FFFDF8; color:var(--ink); }
+.leads-find .btn-ghost { white-space:nowrap; }
+.leads-more-filters { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px 14px; align-items:end; margin-bottom:12px; padding:14px; }
+.leads-more-filters[hidden] { display:none; }
+.leads-more-filters label { margin-top:0; }
+.lf-date { display:flex; gap:6px; } .lf-date .btn-ghost { padding:4px 10px; }
+.leads-stages { margin-bottom:8px; } .leads-quick { margin-bottom:12px; }
+.leads-stages .mono, .leads-quick .mono { opacity:.7; font-size:12px; }
+.tv-kinds .lf-clear { border-color:transparent; background:none; color:#A6432B; }
+.lr-count { display:flex; justify-content:space-between; align-items:center; min-height:34px; font-size:13px; color:var(--muted); }
+.lr-count label { display:flex; align-items:center; gap:8px; cursor:pointer; } .lr-count input { width:20px; height:20px; }
+.lr-pick { background:none; border:0; font:inherit; font-weight:600; color:#8F4519; cursor:pointer; padding:8px 4px; }
+.lr-month { font-size:13px; font-weight:700; color:#7A3E1C; margin:16px 2px 7px; }
+.lead-slim { background:#FFFDF8; border:1px solid var(--hairline); border-radius:12px; margin-bottom:7px; overflow:hidden; }
+.lead-slim.open { border-color:#DDB98A; box-shadow:var(--shadow-sm); margin-bottom:12px; }
+.lr { display:flex; align-items:center; gap:8px; padding-right:10px; }
+.lr-main { flex:1; min-width:0; display:flex; align-items:center; gap:12px; text-align:left; background:none; border:0; font:inherit; color:inherit; padding:10px 0 10px 12px; cursor:pointer; }
+.lr .lead-bulk-checkbox { display:none; width:20px; height:20px; margin:0 0 0 12px; flex:none; }
+.selecting .lr .lead-bulk-checkbox { display:block; }
+.lr-date { flex:none; width:48px; text-align:center; line-height:1.15; } .lr-date b { display:block; font-size:19px; } .lr-date span { font-size:12px; color:var(--muted); white-space:nowrap; }
+.lr-body { flex:1; min-width:0; display:block; } .lr-body > span { display:block; }
+.lr-body > .lr-top { display:flex; align-items:center; gap:6px; min-width:0; }
+.lr-name { font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lr-sub { font-size:13px; color:#7A5D49; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lr-now { font-size:13px; margin-top:1px; color:#7A5D49; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lr-now.ok { color:#1C6B3A; } .lr-now.warn { color:#8A5A1F; } .lr-now.danger { color:#A6432B; font-weight:600; }
+.lr-tag { flex:none; font-size:11px; font-weight:700; border-radius:6px; padding:1px 6px; background:#F4E6CF; color:#6B4A33; }
+.lr-tag.b2b { background:#EFE6F5; color:#6B4488; } .lr-tag.hot { background:#F7E4DF; color:#A6432B; } .lr-tag.clash { background:#FBEFD9; color:#8A5A1F; }
+.lr-note { flex:none; font-size:12px; }
+.lr-stage { flex:none; display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:600; color:#5B4636; }
+.lr-s2 { display:none; font-weight:600; } .lr-s2::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--c); margin-right:5px; }
+.lr-stage::before { content:""; width:9px; height:9px; border-radius:50%; background:var(--c); }
+.lr-act { flex:none; font:inherit; font-size:13px; font-weight:600; border-radius:10px; padding:8px 12px; border:1px solid #E3CBA6; background:#fff; color:#6B4A33; cursor:pointer; white-space:nowrap; }
+.lr-act.on { background:#8F4519; border-color:#8F4519; color:#fff; }
+.lead-open { display:none; border:0; border-top:1px solid var(--hairline); border-radius:0; box-shadow:none; margin:0; padding:12px 14px 14px; }
+.lead-slim.open .lead-open { display:block; }
 .list-show-more { display:block; width:100%; margin-top:4px; }
 .lead-details-panel { margin-top:10px; padding:10px 12px; background:var(--cream); border-radius:8px; font-size:12.5px; line-height:1.5; }
 
@@ -460,15 +499,13 @@ select.stage-select { width:auto; padding:4px 6px; font-size:12px; border-radius
   /* Leads and Accounts: search stays up front, everything else sits behind one button,
      and cards stay short until "More". The full layout stays on wider screens. */
   .filters-toggle { display:inline-block; white-space:nowrap; flex-shrink:0; }
-  .leads-filters { flex-wrap:wrap; }
-  .leads-filters #leadsSearchInput { flex:1 1 0 !important; min-width:0 !important; }
-  .leads-filters:not(.leads-filters-open) > :not(#leadsSearchInput):not(#leadsFiltersToggle):not(#clearAllFilters) { display:none !important; }
-  .leads-share-card:not(.leads-filters-open) { display:none; }
-  #filterRow { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; padding-bottom:4px; margin-bottom:10px; }
-  #filterRow .filter-chip { flex-shrink:0; white-space:nowrap; }
-  .lead-card:not(.lead-expanded) .lead-extra { display:none; }
-  .lead-card:not(.lead-expanded) .lead-card-actions .btn-ghost:not(.lead-more-btn):nth-child(n+4) { display:none; }
-  .lead-more-btn { display:inline-block; }
+  .tv-kinds.leads-stages, .tv-kinds.leads-quick { margin-bottom:10px; }
+  .leads-head-acts { gap:6px; flex-wrap:nowrap; } .leads-head-acts button { padding:9px 11px; white-space:nowrap; }
+  .lr-act { min-width:44px; min-height:42px; padding:8px 10px; font-size:16px; } .lr-act span { display:none; }
+  .lr-main { gap:10px; padding-left:8px; }
+  .lr-body > .lr-top { padding-right:2px; }
+  .lr-stage { display:none; } .lr-s2 { display:inline; }
+  .lr-now, .lr-sub { white-space:normal; display:-webkit-box !important; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
   .lead-card-actions .btn-ghost, .lead-card .quote-lead-btn { min-height:38px; }
   select.stage-select { min-height:38px; font-size:13px; }
   .list-show-more { min-height:42px; }
