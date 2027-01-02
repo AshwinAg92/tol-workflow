@@ -127,3 +127,5 @@ details[open] > summary .tv-more { transform:rotate(180deg); }
 .tv-fit .tv-end { grid-column:4; grid-row:1; flex-direction:column; align-items:flex-end; }
 .tv-fit .tv-more { position:absolute; right:12px; bottom:9px; }
 .tv-fit .tv-open { padding-left:12px; }
+.tv-foot summary { cursor:pointer; color:#8F4519; font-weight:600; }
+.tv-sub b { color:#2B2420; }

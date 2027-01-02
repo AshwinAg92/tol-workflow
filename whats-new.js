@@ -111,4 +111,6 @@ module.exports = [
     body: "The menu now has a few main sections, with the rest under More. Related screens are tabs at the top of the page: Quotation and B2B Contacts are in Leads, for example. Tap ☆ on any screen's tab or in More to pin it to the menu." },
   { n: 53, date: "2027-01-02", for: ["admin", "manager"], title: "📄 One page for each event",
     body: "Opening an event now shows everything on one page instead of tabs. Each section has a line saying how it stands, and opens when you tap it. Travel uses the same slim lines as the Travel Desk. A combo has buttons at the top to switch between its dates." },
+  { n: 54, date: "2027-01-02", for: ["admin", "manager"], title: "🧳 Clearer upcoming travel",
+    body: "The Travel Calendar's list and the travel on your Today screen now look like the Travel Desk: one card per event, showing who is booked, who isn't and the hotel. In the calendar list, each card also names anyone without travel. Tapping an event in the calendar opens its travel straight away." },
 ];

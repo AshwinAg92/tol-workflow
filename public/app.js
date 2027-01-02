@@ -5441,7 +5441,8 @@ function prevEventNoteHtml(lead, legsAll, assignments) {
 function eventTravelGaps(lead, legsAll, assignments) {
   const norm = (v) => String(v || "").trim().toLowerCase();
   const travelling = new Set();
-  legsAll.filter((l) => l.lead_id === lead.id).forEach((l) => (l.members || []).forEach((m) => travelling.add(m.teamId)));
+  const own = new Set(comboDates(lead).map((x) => x.id).concat(lead.id));
+  legsAll.filter((l) => own.has(l.lead_id) || own.has(l.to_lead_id)).forEach((l) => (l.members || []).forEach((m) => travelling.add(m.teamId)));
   return assignments.filter((a) => a.lead_id === lead.id && a.status !== "declined").filter((a) => {
     const m = TEAM.find((x) => x.id === a.team_id);
     const bc = norm(m?.base_city), ec = norm(lead.city);
@@ -5462,38 +5463,15 @@ function sameDayGigFor(busy, teamId, lead) {
   return b ? { label: b.label, slot: slotLabel(sameDayGig(b, lead)) } : null;
 }
 
-function openTravelEventModal(lead, legsAll, ctx, onClose) {
-  const root = document.getElementById("modalRoot");
-  const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  const crew = ctx.assignments.filter((a) => a.lead_id === lead.id);
-  const gaps = eventTravelGaps(lead, legsAll, ctx.assignments);
-  const evLegs = legsAll.filter((l) => l.lead_id === lead.id);
-  const stColor = { accepted: "#1C7A80", pending: "#B6752C", declined: "#A6432B", cancel_requested: "#A6432B" };
-  root.innerHTML = `
-    <div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:520px;">
-      <div class="modal-head"><h3>${esc(lead.name)} <span class="muted" style="font-weight:400; font-size:14px;">${lead.city ? "(" + esc(lead.city) + ", " : "("}${fmtDate(lead.date)})</span></h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
-      <div class="modal-body">
-        ${prevEventNoteHtml(lead, legsAll, ctx.assignments)}
-        <div class="muted small" style="margin:12px 0 4px; font-weight:600; text-transform:uppercase;">Travel &amp; stay</div>
-        ${eventTravelHtml(lead, legsAll, ctx.assignments)}
-      </div>
-      <div class="modal-foot"><button class="btn-ghost" id="evAllot">Allot crew</button><button class="btn-primary" id="evTravel">Plan travel</button></div>
-    </div></div>`;
-  const close = () => { root.innerHTML = ""; if (onClose) onClose(); };
-  root.querySelector("#closeModal").addEventListener("click", close);
-  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
-  root.querySelector("#evAllot").addEventListener("click", () => { openAssignTeamModal(lead.id); });
-  root.querySelector("#evTravel").addEventListener("click", () => { openTravelPlanModal(lead.id); });
-}
-
 async function renderTravelCalendar(main) {
-  main.innerHTML = `<div class="view-head"><div><h2>Travel Calendar</h2></div></div><p class="muted">Loading…</p>`;
+  if (!main.querySelector("#travelCalList")) main.innerHTML = `<div class="view-head"><div><h2>Travel Calendar</h2></div></div><p class="muted">Loading…</p>`;
   let legs;
   let tcCtx = { assignments: [], busy: [] };
   try {
     legs = (await api("/api/travel-legs")).filter((l) => !l.called_off); // a cancelled event's journeys stay on that event only
     tcCtx = await api("/api/travel-context").catch(() => tcCtx);
     await refreshLeads().catch(() => {});
+    if (currentTab !== "travelcal") return;
   } catch (err) {
     main.innerHTML = `<div class="view-head"><div><h2>Travel Calendar</h2></div></div><p class="muted small">Couldn't load travel data.</p>`;
     return;
@@ -5544,12 +5522,11 @@ async function renderTravelCalendar(main) {
     </div>
     <div id="travelCalHidden"></div>
     <div class="card">${calendarGridMarkup()}</div>
-    <div class="section-label" style="margin-top:20px;">Upcoming events</div>
-    <div id="travelCalEvents"></div>
-    <div class="section-label" style="margin-top:20px;">Upcoming travel</div>
+    <div class="section-label" style="margin-top:20px;">Upcoming events &amp; travel</div>
     <div id="travelCalList"></div>
   `;
 
+  const redo = () => { if (currentTab === "travelcal") renderTravelCalendar(main); };
   const filterToggle = main.querySelector("#travelCalFilterToggle");
   const filterBody = main.querySelector("#travelCalFilterBody");
   const filterChevron = main.querySelector("#travelCalFilterChevron");
@@ -5668,7 +5645,7 @@ async function renderTravelCalendar(main) {
     calCells.querySelectorAll(".tc-event").forEach((pill) => {
       pill.addEventListener("click", () => {
         const lead = LEADS.find((l) => l.id === pill.dataset.eventId);
-        if (lead) openTravelEventModal(lead, legs, tcCtx, () => renderTravelCalendar(main));
+        if (lead) { openEvent(lead.id, "travel"); refreshAfterModal(redo); }
       });
     });
     calCells.querySelectorAll(".cal-event[data-leg-id]").forEach((pill) => {
@@ -5686,75 +5663,46 @@ async function renderTravelCalendar(main) {
   main.querySelector("#nextMonth").addEventListener("click", () => { travelCalMonth++; if (travelCalMonth > 12) { travelCalMonth = 1; travelCalYear++; } redraw(); });
 
   const listEl = main.querySelector("#travelCalList");
-  const eventsListEl = main.querySelector("#travelCalEvents");
-  function redrawEvents() {
-    const today = todayYmd();
-    const stColor = { accepted: "#1C7A80", pending: "#B6752C", declined: "#A6432B", cancel_requested: "#A6432B" };
-    const upEvents = visibleEvents().filter((l) => l.date >= today).sort((a, b) => a.date.localeCompare(b.date));
-    eventsListEl.innerHTML = upEvents.length === 0 ? `<p class="muted small">No upcoming events${travelCalSelectedIds === null ? "" : " for the selected people"}.</p>` : "";
-    upEvents.forEach((l) => {
-      const crew = tcCtx.assignments.filter((a) => a.lead_id === l.id);
-      const gaps = eventTravelGaps(l, legs, tcCtx.assignments);
-      const d = new Date(l.date + "T00:00:00");
-      const card = el(`
-        <div class="card" style="margin-bottom:8px; cursor:pointer; display:flex; gap:12px; align-items:flex-start; border-left:4px solid #1F6F43;">
-          <div style="flex-shrink:0; text-align:center; min-width:42px;">
-            <div style="font-size:21px; font-weight:700; line-height:1.1;">${d.getDate()}</div>
-            <div class="muted small" style="text-transform:uppercase;">${d.toLocaleDateString("en-IN", { month: "short" })}</div>
-          </div>
-          <div style="flex:1; min-width:0;">
-            <div style="font-weight:600;">🎤 ${l.name}${l.city ? ` <span class="muted small" style="font-weight:400;">· ${l.city}</span>` : ""}</div>
-            <div class="small" style="margin-top:2px;">${crew.length ? crew.map((a) => `<span style="color:${stColor[a.status] || "#666"}; margin-right:8px;">${TEAM.find((m) => m.id === a.team_id)?.name || "?"}${a.status === "pending" ? " ⏳" : a.status === "declined" ? " ✕" : a.status === "accepted" ? " ✓" : ""}</span>`).join("") : `<span style="color:#A6432B;">No crew allotted yet</span>`}</div>
-            ${gaps.length ? `<div class="small" style="color:#A6432B; font-weight:600; margin-top:2px;">⚠ No travel planned: ${gaps.join(", ")}</div>` : ""}
-            ${(() => { const rows = eventCrewIds(l, legs, tcCtx.assignments).map((id) => { const a = artistEventTravel(l, id, legs); const nm = a.member?.name || "?"; if (a.local) return `<div class="small muted">${nm}: 🏠 local</div>`; if (!a.goingIn.length) return ""; return `<div class="small">${nm}: ${a.goingIn.map((x) => `➡ ${dayShort(x.date)}`).join(", ")} · ${a.returnOut.length ? a.returnOut.map((x) => `${x.type === "onward" ? "🔗" : "⬅"} ${dayShort(x.date)}`).join(", ") : `<span style="color:#A6432B;">⬅ ⚠ none</span>`} · 🌙 ${a.nights.length ? [...new Set(a.nights.map((n) => n.city))].join("/") : "—"}</div>`; }).filter(Boolean); return rows.length ? `<div style="margin-top:4px;">${rows.join("")}</div>` : ""; })()}
-            <div style="margin-top:6px;">${prevEventNoteHtml(l, legs, tcCtx.assignments)}</div>
-          </div>
-        </div>`);
-      card.addEventListener("click", () => openTravelEventModal(l, legs, tcCtx, () => renderTravelCalendar(main)));
-      eventsListEl.appendChild(card);
-    });
-  }
-
+  let showAll = false;
+  // One card per event with its journeys and hotel, plus anyone who still has no travel.
   function redrawList() {
-    redrawEvents();
-    const today = todayYmd();
-    // Sort/filter by whichever date is actually set — a leg logged with only
-    // a return date (no departure known yet) should still show up here.
-    const upcoming = visibleLegs()
-      .filter((l) => (l.departure_at || l.arrival_at) && (l.departure_at || l.arrival_at).slice(0, 10) >= today)
-      .sort((a, b) => (a.departure_at || a.arrival_at).localeCompare(b.departure_at || b.arrival_at));
-    listEl.innerHTML = upcoming.length === 0 ? `<p class="muted small">Nothing upcoming.</p>` : "";
-    upcoming.forEach((leg) => {
-      const names = leg.members.map((m) => m.name).join(", ") || "No one added yet";
-      const statusColor = leg.status === "not_booked" ? "#B6752C" : "#1C7A80";
-      const route = joinRoute(leg.from_city, leg.to_city) || leg.lead_city || "";
-      const primaryDt = leg.departure_at || leg.arrival_at;
-      const dateObj = primaryDt ? new Date(primaryDt) : null;
-      const card = el(`
-        <div class="card" style="margin-bottom:8px; cursor:pointer; display:flex; gap:12px; align-items:flex-start;">
-          <div style="flex-shrink:0; text-align:center; min-width:42px;">
-            <div style="font-size:21px; font-weight:700; line-height:1.1;">${dateObj ? dateObj.getDate() : "—"}</div>
-            <div class="muted small" style="text-transform:uppercase;">${dateObj ? dateObj.toLocaleDateString("en-IN", { month: "short" }) : ""}</div>
-          </div>
-          <div style="flex:1; min-width:0;">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-              <div style="font-weight:600;">${legTypeBadge(leg.leg_type)}${route || legLabel(leg)}</div>
-              <span class="tag" style="color:${statusColor}; flex-shrink:0;">${legStatusText(leg)}</span>
-            </div>
-            <div class="muted small">${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${leg.arrival_at && leg.departure_at ? ` · returns ${new Date(leg.arrival_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}</div>
-            <div class="muted small">${legLabel(leg)} · ${names}</div>
-            ${leg.lead_id && LEADS.find((x) => x.id === leg.lead_id) ? `<div style="margin-top:6px;">${prevEventNoteHtml(LEADS.find((x) => x.id === leg.lead_id), legs, tcCtx.assignments)}</div>` : ""}
-            ${leg.notes ? `<div style="font-weight:700; margin-top:4px;">📝 ${leg.notes}</div>` : ""}
-            ${leg.manager_notes ? `<div style="font-weight:700; margin-top:4px;">🗒 Manager: ${leg.manager_notes}</div>` : ""}
-          </div>
-        </div>
-      `);
-      card.addEventListener("click", () => {
-        if (leg.lead_id) openLegTravelPlan(leg, card);
-        else openStandaloneTravelLegModal(leg.id, () => renderTravelCalendar(main));
-      });
-      listEl.appendChild(card);
+    const today = todayYmd(), sel = travelCalSelectedIds;
+    const rows = visibleLegs().filter((l) => !tripEnd(l) || tripEnd(l) >= today), done = new Set();
+    visibleEvents().filter((l) => l.stage === "Confirmed" && l.date >= today).forEach((e) => {
+      const key = e.combo_group_id || e.id;
+      if (done.has(key)) return;
+      done.add(key);
+      const dates = comboDates(e).filter(isBookedEvent), ids = new Set(comboDates(e).map((x) => x.id)), mine = legs.filter((l) => ids.has(l.lead_id) || ids.has(l.to_lead_id));
+      const base = { id: "p" + e.id, lead_id: e.id, lead_name: e.name, lead_city: e.city, departure_at: e.date, members: [] };
+      if (e.no_travel) return rows.push({ ...base, plan: "No travel needed", planBadge: "Sorted" });
+      const crew = tcCtx.assignments.filter((a) => ids.has(a.lead_id) && a.status !== "declined" && (sel === null || sel.has(a.team_id)));
+      const names = new Set(crew.map((a) => TEAM.find((m) => m.id === a.team_id)?.name));
+      const gaps = [...new Set(dates.flatMap((d) => eventTravelGaps(d, legs, tcCtx.assignments)))].filter((n) => names.has(n));
+      if (gaps.length) rows.push({ ...base, plan: `No travel yet for ${gaps.join(", ")}`, planBadge: "To plan" });
+      else if (!rows.some((l) => ids.has(l.lead_id) || ids.has(l.to_lead_id))) rows.push({ ...base, plan: crew.length ? "Nothing planned yet" : "No team picked yet", planBadge: "To plan" });
+      const h = hotelLine(e, mine);
+      if (h) rows.push(h);
     });
+    const groups = tripGroups(rows, "upcoming"), page = showAll ? groups : groups.slice(0, 8);
+    let month = null;
+    listEl.innerHTML = !groups.length ? `<p class="muted small">Nothing upcoming${sel === null ? "" : " for the selected people"}.</p>` : `<div class="tv-list">${page.map((g) => {
+      const k = (g.day || "").slice(0, 7), label = k ? new Date(k + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" }) : "Date not set";
+      const h = label !== month ? `<h3 class="td-month">${label}</h3>` : "";
+      month = label;
+      return h + tripGroupHtml(g, "upcoming", 0, null, g.lead ? eventPeopleHtml(g.lead) : "");
+    }).join("")}</div>${groups.length > page.length ? `<button class="btn-ghost" id="tcMore" style="display:block; margin:14px auto;">Show more events (${groups.length - page.length})</button>` : ""}`;
+    listEl.querySelector("#tcMore")?.addEventListener("click", () => { showAll = true; redrawList(); });
+    wireTripRows(listEl, legs, redo);
+  }
+  // Who has accepted, when each person arrives and leaves, and the event before this one.
+  function eventPeopleHtml(lead) {
+    const rows = eventCrewIds(lead, legs, tcCtx.assignments).map((id) => {
+      const a = artistEventTravel(lead, id, legs), ids = comboDates(lead).map((x) => x.id).concat(lead.id);
+      const st = tcCtx.assignments.find((x) => ids.includes(x.lead_id) && x.team_id === id && x.status !== "declined")?.status;
+      const go = a.local ? "local" : !a.goingIn.length ? "no travel yet" : `${a.goingIn.map((x) => "in " + dayShort(x.date)).join(", ")} · ${a.returnOut.length ? a.returnOut.map((x) => (x.type === "onward" ? "on " : "back ") + dayShort(x.date)).join(", ") : '<b style="color:#A6432B;">no way back</b>'}`;
+      return `<div><b>${escH(a.member?.name || "Someone")}</b> ${st === "accepted" ? "✓" : st ? "waiting to accept" : "not on the line-up"} · ${go}</div>`;
+    });
+    return `<details><summary>Team, arrivals and the event before</summary><div style="display:grid; gap:4px; margin:8px 0 4px;">${rows.join("") || "<div>No team picked yet.</div>"}${prevEventNoteHtml(lead, legs, tcCtx.assignments)}</div></details>`;
   }
   redrawList();
 
@@ -11629,6 +11577,7 @@ function tripPeopleHtml(l, tab) {
 function tripRowHtml(l, tab) {
   const day = tripDay(l.departure_at), back = tripDay(l.arrival_at), stay = l.mode === "stay", rt = tripRt(l), lead = tripLead(l);
   const dot = (x) => x.filter(Boolean).map((v) => escH(v)).join(" · "), by = TRIP_BOOKER[l.booked_by] || (lead ? "Client" : "");
+  if (l.plan) return Trips.row({ cls: l.planBadge === "Sorted" ? "ok" : "miss", icon: "🧳", day, title: "Travel", sub: escH(l.plan), badge: l.planBadge, links: "" });
   if (l.noHotel) return Trips.row({ cls: "miss", icon: "🏨", day, title: "Hotel", sub: l.noHotel, badge: "Not added yet", links: `<button class="td-btn" data-td-hotel="${lead}" data-leg="${l.nearLeg}">+ Add</button>` });
   if (l.fromDetails) return Trips.row({ cls: "ok", icon: "🏨", day, title: escH(l.preferred_service), time: dot([l.address]), sub: dot([l.phone, "From the event's contacts"]), badge: "Hotel given", links: "" });
   const stillBooked = tab === "cancelled" && !l.cancelled_at && l.status === "booked";
@@ -11638,7 +11587,7 @@ function tripRowHtml(l, tab) {
   const noTicket = tab === "upcoming" && !stay && l.status === "booked" ? (l.members || []).filter((m) => !m.booked).map((m) => m.name) : [];
   const more = [
     (l.members || []).length ? `<div>👤 ${dot(l.members.map((m) => m.name))}</div>` : "",
-    dot([by && (tripIsBooked(l) ? `${by} booked it` : `${by} books it`), stay && l.meals ? "Meals: " + String(l.meals).split(",").join(", ") : "", l.stay_note, l.notes]) ,
+    dot([by && (tripIsBooked(l) ? `${by} booked it` : `${by} books it`), stay && l.meals ? "Meals: " + String(l.meals).split(",").join(", ") : "", l.stay_note]),
     l.fare ? `<div>💰 Ticket ${inr(l.fare.amount)}${l.fare.paid ? " paid" : " not paid yet"}${refundText(l.fare)}${fareBilledText(l.fare)}</div>` : l.split_refund ? `<div>💰 Shared fare ${inr(l.split_refund.amount)}${refundText(l.split_refund)}</div>` : "",
     noTicket.length ? `<div style="color:#8A5410;">🎫 No ticket attached yet for ${dot(noTicket)}</div>` : "",
   ].filter(Boolean).map((x) => (x.startsWith("<div") ? x : `<div>${x}</div>`)).join("");
@@ -11653,7 +11602,8 @@ function tripRowHtml(l, tab) {
     time: stay ? dot([l.to_city || l.from_city, back ? `check-out ${fmtDate(back)}` : "", Trips.nights(day, back)]) : [l.departure_time, l.arrival_time].filter(Boolean).map(fmtTimeHM).join(" – "),
     sub: [dot([stay ? "" : l.preferred_service, l.travel_class, l.rooms ? `${l.rooms} room${Number(l.rooms) === 1 ? "" : "s"}` : "", l.booking_ref ? `${stay ? "Booking" : "PNR"} ${l.booking_ref}` : ""]),
       !stay && back && back !== day ? `⇄ Return ${fmtDate(back)}${rt.dep ? " · " + fmtTimeHM(rt.dep) : ""}${rt.service ? " · " + escH(rt.service) : ""}` : "",
-      on ? `Goes on to ${dot([on.name, on.city, fmtDate(on.date)])}` : ""].filter(Boolean).join("<br>"),
+      on ? `Goes on to ${dot([on.name, on.city, fmtDate(on.date)])}` : "",
+      l.notes ? `<b>📝 ${escH(l.notes)}</b>` : "", l.manager_notes ? `<b>🗒 Manager: ${escH(l.manager_notes)}</b>` : ""].filter(Boolean).join("<br>"),
     who: tripPeopleHtml(l, tab), links: (l.tickets || []).map((t, i) => `<a class="td-btn" href="${t.url}" target="_blank">🎫${l.tickets.length > 1 ? " " + (i + 1) : " Ticket"}</a>`).join(""),
     more: more + (acts ? `<div class="td-acts">${acts}</div>` : ""),
     note: [tab === "cancelled" && l.cancelled_at ? `Cancelled ${fmtDate(istDay(l.cancelled_at))}${l.cancelled_by ? " by " + escH(l.cancelled_by) : ""}${l.cancelled_reason ? " · " + escH(l.cancelled_reason) : ""}` : "",
@@ -11668,7 +11618,7 @@ function hotelLine(e, mine) {
   if (h && h.name) return { ...base, id: "h" + e.id, fromDetails: true, preferred_service: h.name, address: h.address, phone: h.phone };
   const own = mine.filter((l) => ids.has(l.lead_id)).sort(byTripDay), into = own.filter((l) => !String(l.leg_type || "").startsWith("return"));
   if (!own.some((l) => !tripEnd(l) || tripEnd(l) >= today)) return null;
-  return { ...base, id: "n" + e.id, noHotel: Agreement.inc(comboMain(e) || e).includes("hotel") ? "TOL arranges the hotel for this event. Add it once booked." : "The client arranges the hotel for this event. Add it once they share it.", nearLeg: (into[into.length - 1] || own[0]).id };
+  return { ...base, id: "n" + e.id, noHotel: Agreement.inc(comboMain(e) || e).includes("hotel") ? "TOL arranges it. Add it once booked." : "The client arranges it. Add it once shared.", nearLeg: (into[into.length - 1] || own[0]).id };
 }
 // One event's journeys and hotels (every date of a combo) as the Travel Desk shows them, for the event window.
 function eventTrips(lead, legs) {
@@ -11691,6 +11641,32 @@ function wireEventTrips(root, lead, legs) {
   on("data-td-hotel", (b) => plan(`[data-next-stay="${b.dataset.leg}"]`));
   on("data-td-cancel", async (b) => { if (await openCancelTrip(legs.find((l) => l.id === b.dataset.tdCancel))) again(); });
 }
+// The buttons on a list of trips (Travel Desk, Travel Calendar, Today). done() runs once whatever they open is closed.
+function wireTripRows(root, legs, done) {
+  const on = (k, fn) => root.querySelectorAll(`[${k}]`).forEach((b) => b.addEventListener("click", () => fn(b)));
+  const legOf = (id) => legs.find((l) => l.id === id);
+  on("data-td-event", async (b) => { await openEvent(b.dataset.tdEvent, "details"); refreshAfterModal(done); });
+  on("data-desk-open", async (b) => { await openTravelPlanModal(b.dataset.deskOpen); refreshAfterModal(done); });
+  on("data-td-edit", async (b) => {
+    const l = legOf(b.dataset.tdEdit);
+    if (l.lead_id && LEADS.some((x) => x.id === l.lead_id)) { await openTravelPlanModal(l.lead_id); document.querySelector(`#modalRoot [data-edit-leg="${l.id}"]`)?.click(); } else openStandaloneTravelLegModal(l.id);
+    refreshAfterModal(done);
+  });
+  on("data-td-hotel", async (b) => { await openTravelPlanModal(b.dataset.tdHotel); document.querySelector(`#modalRoot [data-next-stay="${b.dataset.leg}"]`)?.click(); refreshAfterModal(done); });
+  on("data-td-cancel", async (b) => { if (await openCancelTrip(legOf(b.dataset.tdCancel))) done(); });
+}
+// Waits until every window is closed. One window giving way to another leaves a short gap, which doesn't count.
+function refreshAfterModal(done) {
+  const mr = document.getElementById("modalRoot");
+  let t = null;
+  const check = () => {
+    clearTimeout(t);
+    if (!mr.querySelector(".modal-overlay")) t = setTimeout(() => { obs.disconnect(); done(); }, 700);
+  };
+  const obs = new MutationObserver(check);
+  obs.observe(mr, { childList: true, subtree: true });
+  check();
+}
 // The trips of one tab, gathered under the event they're for (a combo's dates are one event).
 function tripGroups(list, tab) {
   const by = new Map();
@@ -11710,17 +11686,17 @@ function tripGroups(list, tab) {
   const dir = tab === "upcoming" ? 1 : -1;
   return groups.sort((a, b) => dir * (a.day || "9999").localeCompare(b.day || "9999"));
 }
-function tripGroupHtml(g, tab, doneBefore, whole) {
+function tripGroupHtml(g, tab, doneBefore, whole, foot) {
   // Booked so far counts every trip of the event, even while a filter shows only some.
-  const l = g.first, real = (whole || g.legs).filter((x) => !x.noHotel && !x.fromDetails), ok = real.filter(tripIsBooked).length;
+  const l = g.first, real = (whole || g.legs).filter((x) => !x.noHotel && !x.fromDetails && !x.plan), ok = real.filter(tripIsBooked).length;
   const sameMonth = g.dates.length > 1 && g.dates.every((d) => d.slice(0, 7) === g.dates[0].slice(0, 7));
   const name = g.lead ? g.lead.name : l.lead_name || l.label || "Other travel", city = g.lead ? g.lead.city : l.lead_city;
   const next = g.dates.find((d) => d >= todayYmd());
   return Trips.group({ day: g.day || null, days: sameMonth ? g.dates.map((d) => Number(d.slice(8))).join(" + ") : "", title: escH(name),
     sub: [g.lead ? [...new Set(comboDates(g.lead).map((x) => packageName(x.event_type)))].join(" + ") : tripLead(l) ? "" : "Not linked to an event", city, g.dates.length > 1 && !sameMonth ? g.dates.map(fmtDate).join(" + ") : "", tab === "upcoming" && g.lead ? (next ? Trips.inDays(next) : "event done") : ""].filter(Boolean).map((x) => escH(x)).join(" · "),
-    right: tab === "upcoming" && real.length ? (ok === real.length ? `<span class="ok">✓ All booked</span>` : `${ok} of ${real.length} booked<i><u style="width:${Math.round(ok / real.length * 100)}%"></u></i>`) : "",
+    right: tab === "upcoming" && real.length ? (ok === real.length ? (g.legs.some((x) => x.planBadge === "To plan") ? `${ok} booked, more to plan` : `<span class="ok">✓ All booked</span>`) : `${ok} of ${real.length} booked<i><u style="width:${Math.round(ok / real.length * 100)}%"></u></i>`) : "",
     acts: g.lead ? `<button class="td-btn" data-td-event="${g.lead.id}">Open event</button>${tab === "upcoming" ? `<button class="td-btn" data-desk-open="${g.lead.id}">+ Travel</button>` : ""}` : "",
-    rows: g.legs.map((x) => tripRowHtml(x, tab)).join(""), foot: doneBefore ? `✓ ${doneBefore} earlier trip${doneBefore === 1 ? "" : "s"} on this event already travelled` : "" });
+    rows: g.legs.map((x) => tripRowHtml(x, tab)).join(""), foot: foot ? foot : doneBefore ? `✓ ${doneBefore} earlier trip${doneBefore === 1 ? "" : "s"} on this event already travelled` : "" });
 }
 const istDay = (iso) => new Date(Date.parse(iso) + 5.5 * 3600e3).toISOString().slice(0, 10);
 
@@ -11976,6 +11952,7 @@ async function renderTravelDesk(main) {
       ${todo.length ? todo.map(row).join("") : (q ? "" : `<div class="card"><div style="font-weight:600;">Nothing needs travel action right now.</div></div>`)}
       ${done.length ? `<details style="margin-top:14px;" ${q ? "open" : ""}><summary class="muted" style="cursor:pointer;">All set (${done.length})</summary><div style="margin-top:8px;">${done.map(row).join("")}</div></details>` : ""}
       ${q && !todo.length && !done.length ? `<div class="card"><div class="muted">No events match “${escH(q)}”.</div></div>` : ""}`;
+      wireTripRows(list, all, refreshDesk);
       return wireDeskButtons();
     }
     const rows = tripGroups(shown[travelDeskTab].filter((l) => inDeskKind(l, travelDeskKind)), travelDeskTab), page = rows.slice(0, travelDeskMore * 20);
@@ -11990,16 +11967,9 @@ async function renderTravelDesk(main) {
       : `<div class="card" style="margin-top:12px;"><div class="muted">${q ? `No trips match “${escH(q)}”.` : travelDeskKind !== "all" ? (travelDeskKind === "tobook" ? "Nothing left to book." : "None here.") : ({ upcoming: "No upcoming trips.", travelled: "No past trips yet.", cancelled: "No cancelled trips." })[travelDeskTab]}</div></div>`;
     list.querySelector("#tdMore")?.addEventListener("click", () => { travelDeskMore++; paintDesk(); });
     const legOf = (id) => all.find((l) => l.id === id);
-    list.querySelectorAll("[data-td-event]").forEach((b) => b.addEventListener("click", async () => { await openEvent(b.dataset.tdEvent, "details"); refreshOnClose(); }));
-    list.querySelectorAll("[data-td-edit]").forEach((b) => b.addEventListener("click", async () => {
-      const l = legOf(b.dataset.tdEdit);
-      if (l.lead_id && LEADS.some((x) => x.id === l.lead_id)) { await openTravelPlanModal(l.lead_id); document.querySelector(`#modalRoot [data-edit-leg="${l.id}"]`)?.click(); } else openStandaloneTravelLegModal(l.id);
-      refreshOnClose();
-    }));
-    list.querySelectorAll("[data-td-hotel]").forEach((b) => b.addEventListener("click", async () => { await openTravelPlanModal(b.dataset.tdHotel); document.querySelector(`#modalRoot [data-next-stay="${b.dataset.leg}"]`)?.click(); refreshOnClose(); }));
+    wireTripRows(list, all, refreshDesk);
     wireDeskButtons();
     list.querySelectorAll("[data-td-refund]").forEach((b) => b.addEventListener("click", async () => { if (await openRefundModal(legRefund(legOf(b.dataset.tdRefund)).ref)) renderTravelDesk(main); }));
-    list.querySelectorAll("[data-td-cancel]").forEach((b) => b.addEventListener("click", async () => { if (await openCancelTrip(legOf(b.dataset.tdCancel))) renderTravelDesk(main); }));
     list.querySelectorAll("[data-td-restore]").forEach((b) => b.addEventListener("click", async () => {
       const l = legOf(b.dataset.tdRestore);
       if (!confirm(`Restore ${tripRoute(l)}? It goes back to its event with the same travellers and tickets.${CURRENT_USER?.accessLevel === "admin" && !l.fare ? " If it had an unpaid ticket price, add that again." : ""}${[l.fare, l.split_refund].some((x) => x && (x.refunded || x.refundDue)) ? "\n\nIts old ticket was refunded. That stays recorded in the expenses, so enter the new ticket's price on the journey." : ""}`)) return;
@@ -12007,12 +11977,7 @@ async function renderTravelDesk(main) {
       try { await api(`/api/travel-legs/${l.id}/restore`, { method: "POST" }); renderTravelDesk(main); } catch (err) { alert(err.message); b.disabled = false; }
     }));
   };
-  // Once the window opened from here closes, the Desk shows what changed.
-  const refreshOnClose = () => {
-    const mr = document.getElementById("modalRoot");
-    const obs = new MutationObserver(() => { if (!mr.querySelector(".modal-overlay")) { obs.disconnect(); if (currentTab === "traveldesk") renderTravelDesk(main); } });
-    obs.observe(mr, { childList: true, subtree: true });
-  };
+  const refreshDesk = () => { if (currentTab === "traveldesk") renderTravelDesk(main); };
   main.querySelectorAll("[data-td-tab]").forEach((b) => b.addEventListener("click", () => { travelDeskTab = b.dataset.tdTab; travelDeskMore = 1; paintDesk(); }));
   const wireDeskButtons = () => {
   main.querySelectorAll("[data-desk-notravel]").forEach((b) => b.addEventListener("click", async () => {
@@ -12022,11 +11987,7 @@ async function renderTravelDesk(main) {
   // Assign the team from here; when that window closes, the Desk refreshes with the new crew.
   main.querySelectorAll("[data-desk-team], [data-desk-event]").forEach((b) => b.addEventListener("click", async () => {
     await openEvent(b.dataset.deskEvent || b.dataset.deskTeam, b.dataset.deskEvent ? "details" : "team");
-    refreshOnClose();
-  }));
-  main.querySelectorAll("[data-desk-open]").forEach((b) => b.addEventListener("click", async () => {
-    await openTravelPlanModal(b.dataset.deskOpen);
-    refreshOnClose();
+    refreshAfterModal(refreshDesk);
   }));
   };
   main.querySelector("#deskSearch").addEventListener("input", (ev) => { window.__deskSearch = ev.target.value; travelDeskMore = 1; paintDesk(); });
@@ -14846,36 +14807,19 @@ async function renderDashboard(main) {
     ${canAssignTeam() ? `
     <div class="card" style="margin-bottom:16px;">
       <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">
-        <span>🧳 Upcoming travel</span>
+        <span>🧳 ${CURRENT_USER?.teamId ? "Your upcoming travel" : "Upcoming travel"}</span>
         <button class="btn-ghost" id="dashSeeTravelCalBtn" style="font-size:12px; padding:3px 8px;">See Travel Calendar</button>
       </div>
       ${(() => {
-        const today = todayYmd();
-        const mine = CURRENT_USER?.teamId
-          ? travelLegs.filter((l) => l.members.some((m) => m.teamId === CURRENT_USER.teamId))
-          : travelLegs;
-        const upcomingTravel = mine
-          .filter((l) => !l.called_off && (l.departure_at || l.arrival_at) && (l.departure_at || l.arrival_at).slice(0, 10) >= today)
-          .sort((a, b) => (a.departure_at || a.arrival_at).localeCompare(b.departure_at || b.arrival_at))
-          .slice(0, 5);
-        if (upcomingTravel.length === 0) return `<p class="muted small">Nothing upcoming.</p>`;
-        return upcomingTravel.map((leg) => {
-          const label = leg.lead_id ? `${leg.lead_name}${leg.lead_city ? ` (${leg.lead_city})` : ""}` : (leg.label || "Travel");
-          const route = joinRoute(leg.from_city, leg.to_city);
-          const dt = leg.departure_at || leg.arrival_at;
-          const statusColor = leg.status === "not_booked" ? "#B6752C" : "#1C7A80";
-          return `
-            <div class="dash-list-item dash-travel-item-click" data-open-travel-leg="${leg.id}" data-lead-id="${leg.lead_id || ""}">
-              <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-                <div>${route || label} <span class="mono muted small">${dt ? fmtDate(dt.slice(0, 10)) : ""}</span></div>
-                <span class="tag" style="color:${statusColor}; flex-shrink:0; font-size:11px;">${legStatusText(leg)}</span>
-              </div>
-              <div class="muted">${TRAVEL_MODE_LABELS[leg.mode] || "Mode not set"}${leg.lead_id ? ` · ${label}` : ""}</div>
-              ${leg.notes ? `<div style="font-weight:700; margin-top:3px;">📝 ${leg.notes}</div>` : ""}
-              ${leg.manager_notes ? `<div style="font-weight:700; margin-top:3px;">🗒 Manager: ${leg.manager_notes}</div>` : ""}
-            </div>
-          `;
-        }).join("");
+        const today = todayYmd(), live = travelLegs.filter((l) => !l.called_off);
+        const mine = live.filter((l) => (!tripEnd(l) || tripEnd(l) >= today) && (!CURRENT_USER?.teamId || (l.members || []).some((m) => m.teamId === CURRENT_USER.teamId)));
+        const groups = tripGroups(mine, "upcoming").slice(0, 3);
+        if (!groups.length) return `<p class="muted small">Nothing upcoming.</p>`;
+        groups.filter((g) => g.lead && g.lead.stage === "Confirmed").forEach((g) => {
+          const ids = new Set(comboDates(g.lead).map((x) => x.id)), h = hotelLine(g.lead, live.filter((l) => ids.has(l.lead_id) || ids.has(l.to_lead_id)));
+          if (h) g.legs = [...g.legs, h].sort(byTripDay);
+        });
+        return `<div class="tv-list tv-fit" id="dashTrips">${groups.map((g) => tripGroupHtml(g, "upcoming")).join("")}</div>`;
       })()}
     </div>
     ` : ""}
@@ -15114,12 +15058,8 @@ async function renderDashboard(main) {
   main.querySelectorAll(".dash-list-item-click").forEach((row) => {
     row.addEventListener("click", () => openEventForCurrentUser(row.dataset.leadId));
   });
-  main.querySelectorAll(".dash-travel-item-click").forEach((row) => {
-    row.addEventListener("click", () => {
-      if (row.dataset.leadId) openTravelPlanModal(row.dataset.leadId);
-      else openStandaloneTravelLegModal(row.dataset.openTravelLeg, () => renderDashboard(main));
-    });
-  });
+  const dashTrips = main.querySelector("#dashTrips");
+  if (dashTrips) wireTripRows(dashTrips, travelLegs, () => { if (currentTab === "dashboard") renderDashboard(main); });
   const seeTravelCalBtn = main.querySelector("#dashSeeTravelCalBtn");
   if (seeTravelCalBtn) {
     seeTravelCalBtn.addEventListener("click", (e) => {
