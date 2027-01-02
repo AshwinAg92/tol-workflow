@@ -82,7 +82,7 @@
   /* ---------- reels (same size and arrows as "Follow along" on the home page) ---------- */
   .reel-wrap.hidden{display:none;}
   .reel-wrap{position:relative;}
-  .reel-track{display:flex; gap:18px; overflow-x:auto; padding-bottom:12px; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;}
+  .reel-track{display:flex; gap:18px; overflow-x:auto; overflow-anchor:none; padding-bottom:12px; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;}
   .reel-track::-webkit-scrollbar{height:8px;}
   .reel-track::-webkit-scrollbar-thumb{background:var(--hairline); border-radius:4px;}
   .reel-track .instagram-media{scroll-snap-align:start; flex-shrink:0; margin:0 !important; width:250px !important; min-width:250px !important; max-width:250px !important;}
@@ -226,6 +226,9 @@
     $("reelWrap").classList.remove("hidden");
     track.innerHTML = reels.map(function (r) { return '<blockquote class="instagram-media" data-instgrm-permalink="' + esc(r.permalink) + '" data-instgrm-version="14"></blockquote>'; }).join("");
     arrows();
+    // Instagram swaps each card for a player as it loads, which can push the row along: keep the first one in view until someone touches it.
+    var touched = false; ["pointerdown", "wheel", "touchstart", "click", "keydown"].forEach(function (e) { track.parentNode.addEventListener(e, function () { touched = true; }, { passive: true }); });
+    var n = 0, hold = setInterval(function () { if (touched || ++n > 30) { clearInterval(hold); return; } if (track.scrollLeft) track.scrollLeft = 0; }, 300);
     if (window.instgrm && window.instgrm.Embeds) { window.instgrm.Embeds.process(); return; }
     var sc = document.createElement("script"); sc.async = true; sc.src = "https://www.instagram.com/embed.js";
     sc.onload = function () { if (window.instgrm) window.instgrm.Embeds.process(); };

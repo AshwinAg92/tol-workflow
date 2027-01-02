@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Musical Pheras — Walk the Seven Steps | Together, Out Loud</title>
-<meta name="description" content="Musical Pheras by Together, Out Loud: your pheras sung live, every vow explained, your guests singing along. Walk the seven steps of the saptapadi and see what each one promises." />
+<title>Musical Pheras | Together, Out Loud</title>
+<meta name="description" content="Musical Pheras by Together, Out Loud: your pheras sung live, every vow explained, and your guests singing along." />
 <meta name="robots" content="index, follow" />
 <link rel="canonical" href="https://www.togetheroutloud.in/musical-pheras" />
 <link rel="icon" href="/logo.png?v=3" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Together, Out Loud" />
-<meta property="og:title" content="Musical Pheras — Walk the Seven Steps" />
-<meta property="og:description" content="Your pheras, sung live. Walk the seven steps of the saptapadi and see what each one promises." />
+<meta property="og:title" content="Musical Pheras | Together, Out Loud" />
+<meta property="og:description" content="Your pheras, sung live. Every vow explained, and your guests singing along." />
 <meta property="og:url" content="https://www.togetheroutloud.in/musical-pheras" />
 <meta property="og:image" content="https://www.togetheroutloud.in/og-image.png?v=3" />
 <meta name="twitter:card" content="summary_large_image" />
@@ -52,117 +52,46 @@
   @media (max-width: 860px){ .nav-links{display:none;} }
 
   /* hero */
-  .hero{background:radial-gradient(ellipse at 50% 85%, #6B2A12 0%, #3A1A0C 45%, var(--night) 80%); color:var(--cream); padding:130px 0 80px; position:relative; overflow:hidden; text-align:center;}
-  .hero h1{font-size:clamp(40px, 7vw, 78px); line-height:1.02; margin-top:18px;}
-  .hero h1 .glow{color:var(--marigold); text-shadow:0 0 28px rgba(240,164,56,.55);}
-  .hero .sub{max-width:620px; margin:20px auto 0; font-size:17.5px; color:#F3DCC4;}
-  .hero .skt-big{font-size:clamp(22px, 3vw, 30px); color:#F7C77A; margin-top:6px; opacity:.9;}
-  .hero-ctas{margin-top:30px; display:flex; gap:12px; justify-content:center; flex-wrap:wrap;}
-  .hero-fire{width:120px; height:150px; margin:30px auto 0; display:block;}
-  .embers span{position:absolute; bottom:-10px; width:4px; height:4px; border-radius:50%; background:var(--marigold); opacity:0; animation:rise linear infinite;}
-  @keyframes rise{0%{transform:translateY(0) translateX(0); opacity:0;} 15%{opacity:.9;} 100%{transform:translateY(-520px) translateX(30px); opacity:0;}}
-
-  /* flame */
+  .hero{background:radial-gradient(ellipse at 50% 100%, #6B2A12 0%, #3A1A0C 45%, var(--night) 80%); color:var(--cream); padding:108px 0 56px; text-align:center;}
+  .hero h1{font-size:clamp(38px, 6.4vw, 68px); line-height:1.05; margin-top:16px;}
+  .hero h1 .glow{color:#FFB547;}
+  .hero .sub{max-width:580px; margin:16px auto 0; font-size:17.5px; color:#F3DCC4;}
+  .hero-fire{width:104px; height:130px; margin:22px auto 0; display:block;}
+  .hero .skt{font-size:24px; color:#F7C77A; margin-top:6px;}
   .flame{transform-origin:50% 100%; transform-box:fill-box; animation:flick 1.6s ease-in-out infinite alternate;}
-  .flame.f2{animation-duration:1.1s; animation-delay:-.4s;}
-  .flame.f3{animation-duration:.8s; animation-delay:-.2s;}
+  .flame.f2{animation-duration:1.1s; animation-delay:-.4s;} .flame.f3{animation-duration:.8s; animation-delay:-.2s;}
   @keyframes flick{0%{transform:scale(1,1) skewX(0deg);} 35%{transform:scale(.94,1.06) skewX(2deg);} 70%{transform:scale(1.04,.95) skewX(-2deg);} 100%{transform:scale(.97,1.03) skewX(1deg);}}
+  @media (prefers-reduced-motion: reduce){ .flame{animation:none;} }
+  .ctas{margin-top:26px; display:flex; gap:12px; justify-content:center; flex-wrap:wrap;}
 
-  section{padding:90px 0;}
-  .section-head{max-width:640px; margin-bottom:38px;}
-  .section-head h2{font-size:clamp(30px, 4.4vw, 46px); line-height:1.08; margin-top:14px;}
-  .section-head p{color:var(--muted); font-size:16px; margin-top:12px;}
+  section{padding:64px 0;}
+  .section-head{max-width:640px; margin-bottom:24px;}
+  .section-head h2{font-size:clamp(27px, 3.8vw, 40px); line-height:1.12;}
+  .section-head .tag + h2{margin-top:14px;}
 
-  /* ---------- the seven steps ---------- */
-  .steps{background:var(--night); color:var(--cream); position:relative; overflow:hidden;}
-  .steps .section-head p{color:#D9BFA6;}
-  .steps-grid{display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:40px; align-items:center;}
-  @media (max-width: 900px){ .steps-grid{grid-template-columns:1fr; gap:18px;} }
-  .mandap{width:100%; max-width:500px; margin:0 auto; display:block; touch-action:pan-y;}
-  @media (max-width: 900px){ .mandap{max-width:290px;} .vow{min-height:0; padding:20px 18px 16px;} .vow h3{font-size:24px;} .mantra{margin-top:10px;} .steps .section-head{margin-bottom:10px;} }
-  .diya{cursor:pointer;}
-  .diya .lit{opacity:0; transition:opacity .5s;}
-  .diya.on .lit{opacity:1;}
-  .diya .num{font-family:'Tiro Devanagari Sanskrit',serif; font-size:15px; fill:#B79A80; transition:fill .4s;}
-  .diya.on .num{fill:var(--marigold);}
-  .diya.active .ring{opacity:1;}
-  .diya .ring{opacity:0; transition:opacity .4s;}
-  .diya:focus{outline:none;}
-  .diya:focus-visible .ring{opacity:1; stroke:#fff;}
-  .sakha{opacity:0; transition:opacity .8s;}
-  .sakha.show{opacity:1;}
+  /* videos, reviews, how it goes, the seven steps */
+  .vows{display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:8px 14px; align-items:start;}
+  .vows details{background:var(--paper); border:1px solid var(--hairline); border-radius:14px; padding:11px 16px;}
+  .vows summary{cursor:pointer; list-style:none; display:flex; align-items:center; gap:11px; font-family:'Space Grotesk'; font-weight:700; font-size:16.5px;}
+  .vows summary::-webkit-details-marker{display:none;}
+  .vows summary::after{content:"+"; margin-left:auto; color:var(--terracotta); font-size:20px; line-height:1;}
+  .vows details[open] summary::after{content:"–";}
+  .vows i{font-style:normal; width:26px; height:26px; border-radius:50%; background:#FBEFD9; color:#8F4519; display:grid; place-items:center; font-size:13.5px; flex:none;}
+  .vows p{margin:8px 0 2px 37px; color:#5A4A3E;}
+  .reel-wrap{margin-bottom:22px;}
+  .flow{display:grid; grid-template-columns:repeat(3, 1fr); gap:14px;}
+  .flow div,.says div{background:var(--paper); border:1px solid var(--hairline); border-radius:18px; padding:20px;}
+  .flow h3{font-size:19px;}
+  .flow p,.says p{margin:6px 0 0; color:#5A4A3E;}
+  .says{display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px;}
+  .says p{margin:0; white-space:pre-line;} .says b{display:block; margin-top:12px; font-size:14px; color:#8F4519;}
+  #says.hidden,#live.hidden{display:none;}
+  @media (max-width:760px){ .flow{grid-template-columns:1fr; gap:10px;} section{padding:44px 0;} .end{padding:60px 0;} }
 
-  .vow{background:linear-gradient(160deg, #3B2216, #2A170F); border:1px solid #5A3622; border-radius:22px; padding:28px 28px 22px; position:relative; min-height:460px; display:flex; flex-direction:column;}
-  .vow .count{font-family:'JetBrains Mono',monospace; font-size:11.5px; letter-spacing:.14em; color:var(--marigold); text-transform:uppercase;}
-  .vow .pag{font-family:'Tiro Devanagari Sanskrit',serif; color:#C9A78A; font-size:18px; margin-top:2px;}
-  .vow h3{font-size:30px; margin-top:10px; color:#FFF3E3;}
-  .mantra{margin:16px 0 4px; font-size:clamp(24px, 3vw, 32px); line-height:1.35; color:#FFE2B0;}
-  .translit{font-family:'Inter'; font-style:italic; color:#C9A78A; font-size:15px;}
-  .w{transition:color .25s, text-shadow .25s;}
-  .w.hl{color:#fff; text-shadow:0 0 14px rgba(240,164,56,.9);}
-  .translit .w.hl{color:var(--marigold); text-shadow:none;}
-  .vow .label{font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:#B08A6C; margin-top:18px;}
-  .vow .promise{font-size:17px; color:#F6E6D4; margin-top:4px;}
-  .vow .feel{font-size:15px; color:#E0C3A6; margin-top:4px;}
-  .vow-body{transition:opacity .35s, transform .35s;}
-  .vow-body.fade{opacity:0; transform:translateY(8px);}
-  .vow-ctrl{display:flex; gap:8px; flex-wrap:wrap; margin-top:auto; padding-top:20px; align-items:center;}
-  .pill{background:rgba(255,255,255,.06); border:1px solid #6A4530; color:#F6E6D4; padding:9px 15px; border-radius:999px; cursor:pointer; font-family:'Space Grotesk'; font-weight:600; font-size:14px; transition:background .2s, border-color .2s;}
-  .pill:hover{background:rgba(240,164,56,.14); border-color:var(--marigold);}
-  .pill.primary{background:var(--terracotta); border-color:var(--terracotta); color:#fff;}
-  .pill.primary:hover{background:var(--ember);}
-  .pill[disabled]{opacity:.35; cursor:default;}
-  .pill.on{border-color:var(--marigold); color:var(--marigold);}
-  .lyrics{display:none; margin-top:14px; padding:16px 16px 14px; border-radius:14px; background:rgba(240,164,56,.08); border:1px solid #5A3622;}
-  .lyrics.show{display:block;}
-  .lyrics .ly-l{font-family:'JetBrains Mono',monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--marigold);}
-  .lyrics .ly-line{margin-top:10px;}
-  .lyrics .ly-s{font-size:21px; line-height:1.55; color:#E9CFAF;}
-  .lyrics .ly-r{font-size:14px; font-style:italic; color:#B89A80; margin-top:2px;}
-  .lyrics .ly-t{font-size:13.5px; color:#C9A78A; margin-top:12px; padding-top:10px; border-top:1px dashed #5A3622;}
-  .lyrics .ly-play{margin-top:12px;}
-  .now-playing.lyrics-open .np-m, .now-playing.lyrics-open .np-t{display:none;}
-  .mantra{cursor:pointer;}
-  .now-playing{display:none; margin-top:14px; padding:12px 10px; border-radius:14px; background:rgba(240,164,56,.08); border:1px solid #5A3622;}
-  .now-playing.show{display:block;}
-  .now-playing .np-l{font-family:'JetBrains Mono',monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--marigold);}
-  .now-playing .np-m{font-size:17px; line-height:1.5; color:#FFE2B0; margin-top:4px;}
-  .now-playing .np-t{font-size:13.5px; color:#C9A78A; margin-top:4px;}
-  .eq{display:inline-flex; gap:2px; align-items:flex-end; height:10px; margin-right:6px; vertical-align:-1px;}
-  .eq i{width:2px; background:var(--marigold); animation:eq .9s ease-in-out infinite alternate;}
-  .eq i:nth-child(2){animation-delay:-.3s;} .eq i:nth-child(3){animation-delay:-.6s;}
-  @keyframes eq{from{height:2px;} to{height:10px;}}
-  .yt-wrap{display:none; margin-top:12px; width:100%; min-width:220px; max-width:356px; height:200px; border-radius:12px; overflow:hidden; border:1px solid #6A4530; background:#000;}
-  .yt-wrap.show{display:block;}
-  .yt-wrap iframe{width:100%; height:100%; border:0; display:block;}
-  .yt-credit{display:none; font-size:11.5px; color:#9C8572; margin-top:6px;}
-  .yt-credit.show{display:block;}
-  .steps-note{color:#A8896F; font-size:13.5px; margin-top:26px; max-width:720px;}
-  .petal{position:absolute; top:-20px; width:12px; height:16px; border-radius:60% 60% 60% 60% / 80% 80% 40% 40%; pointer-events:none; animation:fall linear forwards; z-index:5;}
-  @keyframes fall{to{transform:translate(var(--dx), 900px) rotate(var(--rot)); opacity:.2;}}
-
-  /* ---------- three words ---------- */
-  .words-grid{display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:18px;}
-  @media (max-width: 860px){ .words-grid{grid-template-columns:1fr;} }
-  .flip{perspective:1000px; cursor:pointer; min-height:260px; background:none; border:0; padding:0; text-align:left;}
-  .flip-in{position:relative; width:100%; height:100%; min-height:260px; transition:transform .7s; transform-style:preserve-3d;}
-  .flip.open .flip-in{transform:rotateY(180deg);}
-  .face{position:absolute; inset:0; backface-visibility:hidden; -webkit-backface-visibility:hidden; border-radius:20px; padding:26px; display:flex; flex-direction:column; border:1px solid var(--hairline);}
-  .face.front{background:var(--paper); justify-content:space-between;}
-  .face.front .skt{font-size:52px; color:var(--terracotta); line-height:1.1;}
-  .face.front h3{font-size:24px;}
-  .face.front .hint{font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.1em; color:var(--muted); text-transform:uppercase;}
-  .face.back{transform:rotateY(180deg); background:var(--ink); color:var(--cream); justify-content:center;}
-  .face.back h3{font-size:20px; color:var(--marigold);}
-  .face.back p{margin:10px 0 0; font-size:15.5px; color:#EBDCCB;}
-
-  /* ---------- ceremony ---------- */
-  .cer{background:var(--paper);}
-  /* reels from Instagram, same size and arrows as "Follow along" on the home page */
-  .live{border-bottom:1px solid var(--hairline);}
-  .live.hidden{display:none;}
+  /* ---------- reels (same size and arrows as "Follow along" on the home page) ---------- */
+  .reel-wrap.hidden{display:none;}
   .reel-wrap{position:relative;}
-  .reel-track{display:flex; gap:18px; overflow-x:auto; padding-bottom:12px; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;}
+  .reel-track{display:flex; gap:18px; overflow-x:auto; overflow-anchor:none; padding-bottom:12px; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch;}
   .reel-track::-webkit-scrollbar{height:8px;}
   .reel-track::-webkit-scrollbar-thumb{background:var(--hairline); border-radius:4px;}
   .reel-track .instagram-media{scroll-snap-align:start; flex-shrink:0; margin:0 !important; width:250px !important; min-width:250px !important; max-width:250px !important;}
@@ -171,39 +100,6 @@
   .scroll-arrow.prev{left:-6px;} .scroll-arrow.next{right:-6px;}
   .ig-more{display:inline-block; margin-top:18px; font-family:'Space Grotesk'; font-weight:700; font-size:14px; color:var(--terracotta);}
   @media (max-width:760px){ .scroll-arrow{width:34px; height:34px; font-size:14px;} .reel-track .instagram-media{width:220px !important; min-width:220px !important; max-width:220px !important;} }
-  .rail{display:flex; gap:0; overflow-x:auto; scrollbar-width:none; padding:6px 0 18px; position:relative;}
-  .rail::-webkit-scrollbar{display:none;}
-  .stop{flex:1 0 120px; background:none; border:0; cursor:pointer; text-align:center; position:relative; padding:0 6px;}
-  .stop::before{content:""; position:absolute; top:19px; left:0; right:0; height:2px; background:var(--hairline);}
-  .stop:first-child::before{left:50%;} .stop:last-child::before{right:50%;}
-  .stop .dot{position:relative; width:40px; height:40px; border-radius:50%; background:var(--cream); border:2px solid var(--hairline); display:grid; place-items:center; margin:0 auto; font-size:18px; transition:all .3s;}
-  .stop .nm{display:block; margin-top:8px; font-family:'Space Grotesk'; font-weight:600; font-size:13.5px; color:var(--muted);}
-  .stop.on .dot{background:var(--terracotta); border-color:var(--terracotta); transform:scale(1.12);}
-  .stop.on .nm{color:var(--ink);}
-  .cer-card{display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:10px;}
-  @media (max-width: 760px){ .cer-card{grid-template-columns:1fr;} }
-  .cer-card > div{background:var(--cream); border-radius:18px; padding:22px; border:1px solid var(--hairline);}
-  .cer-card .label{font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted);}
-  .cer-card p{margin:8px 0 0; font-size:16px;}
-  .cer-card .music{background:#FDF0E1; border-color:#F2D2AE;}
-
-  /* ---------- planner ---------- */
-  .plan-grid{display:grid; grid-template-columns:minmax(0, 1.1fr) minmax(0, .9fr); gap:28px; align-items:start;}
-  @media (max-width: 900px){ .plan-grid{grid-template-columns:1fr;} }
-  .q{margin-bottom:22px;}
-  .q .qt{font-family:'Space Grotesk'; font-weight:700; font-size:17px; margin-bottom:10px;}
-  .chips{display:flex; flex-wrap:wrap; gap:8px;}
-  .chip{background:var(--paper); border:1.5px solid var(--hairline); padding:9px 15px; border-radius:999px; cursor:pointer; font-size:14.5px; transition:all .2s;}
-  .chip:hover{border-color:var(--terracotta);}
-  .chip.on{background:var(--terracotta); border-color:var(--terracotta); color:#fff;}
-  .ticket{background:var(--ink); color:var(--cream); border-radius:22px; padding:28px; position:sticky; top:90px; overflow:hidden;}
-  .ticket::after{content:""; position:absolute; left:0; right:0; top:86px; border-top:2px dashed #5A4A3E;}
-  .ticket h3{font-size:24px; color:var(--marigold);}
-  .ticket .sm{font-family:'JetBrains Mono'; font-size:11px; letter-spacing:.12em; color:#B9A390; text-transform:uppercase;}
-  .ticket ul{list-style:none; padding:0; margin:34px 0 22px;}
-  .ticket li{display:flex; justify-content:space-between; gap:14px; padding:8px 0; border-bottom:1px solid #3F342C; font-size:15px;}
-  .ticket li span:first-child{color:#B9A390;}
-  .ticket li span:last-child{text-align:right; font-weight:600;}
 
   /* ---------- faq + end ---------- */
   .faq details{background:var(--paper); border:1px solid var(--hairline); border-radius:16px; padding:16px 20px; margin-bottom:10px;}
@@ -217,33 +113,20 @@
   footer{background:#170D08; color:#9C8572; text-align:center; padding:22px; font-size:13px;}
   footer a{color:#D9BFA6;}
 
-  @media (prefers-reduced-motion: reduce){
-    .flame, .embers span{animation:none !important;}
-    .flip-in, .vow-body{transition:none;}
-  }
 </style>
 </head>
 <body>
 
 <nav id="nav" class="on-dark">
   <a class="brand" href="/"><img src="/logo.png?v=3" alt="" /><span>Together, Out Loud</span></a>
-  <div class="nav-links">
-    <a href="#steps">The seven steps</a>
-    <a href="#words">Phere or saptapadi?</a>
-    <a href="#ceremony">The ceremony</a>
-    <a href="#plan">Make it yours</a>
-    <a href="/">Home</a>
-  </div>
   <a class="nav-cta" href="/lead-form.html?experience=pheras">Enquire</a>
 </nav>
 
 <header class="hero" id="top">
-  <div class="embers" id="embers" aria-hidden="true"></div>
   <div class="wrap">
     <span class="tag light">Musical Pheras</span>
-    <h1>Seven steps.<br><span class="glow">Sung, not just spoken.</span></h1>
-    <div class="skt skt-big">सप्तपदी</div>
-    <p class="sub">The pheras are the heart of a wedding, and for most guests the part they understand least. We play them live, explain every vow as it's taken, and let the whole mandap sing along, so no one just sits and waits for it to end.</p>
+    <h1>Seven steps.<br /><span class="glow">Sung, not just spoken.</span></h1>
+    <p class="sub">We play your pheras live, explain every vow as it's taken, and let the whole mandap sing along, so no one just sits and waits for it to end.</p>
     <svg class="hero-fire" viewBox="0 0 120 150" aria-hidden="true">
       <defs>
         <radialGradient id="hg" cx="50%" cy="80%" r="60%"><stop offset="0" stop-color="#F0A438" stop-opacity=".55"/><stop offset="1" stop-color="#F0A438" stop-opacity="0"/></radialGradient>
@@ -254,167 +137,54 @@
       <path class="flame f3" d="M60 74 C67 86 71 96 69 107 C68 115 64 120 60 120 C56 120 52 115 51 107 C49 96 54 86 60 74Z" fill="#FFE9B8"/>
       <path d="M22 126 H98 L90 142 H30Z" fill="#6B3A22"/>
     </svg>
-    <div class="hero-ctas">
-      <a class="btn" href="#steps">Walk the seven steps ↓</a>
-      <a class="btn ghost" href="/lead-form.html?experience=pheras">Plan your pheras</a>
-    </div>
   </div>
 </header>
 
-<!-- ============ THE SEVEN STEPS ============ -->
-<section class="steps" id="steps">
+<section class="hidden" id="live">
   <div class="wrap">
-    <div class="section-head">
-      <span class="tag light">The saptapadi</span>
-      <h2>Walk the seven steps.</h2>
-      <p>Tap a diya, or press Next. Each step has its own line in Sanskrit, a few thousand years old. Tap the Sanskrit to follow it word by word, the way your guests will on the day, or press “Sing along” for the words of Sarva Mangal.</p>
-    </div>
-    <div class="steps-grid">
-      <svg class="mandap" id="mandap" viewBox="0 0 400 400" role="group" aria-label="The seven steps around the sacred fire">
-        <defs>
-          <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#F0A438" stop-opacity=".45"/><stop offset=".6" stop-color="#C7401E" stop-opacity=".08"/><stop offset="1" stop-color="#C7401E" stop-opacity="0"/></radialGradient>
-          <linearGradient id="thread" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E0352B"/><stop offset=".5" stop-color="#F0A438"/><stop offset="1" stop-color="#E0352B"/></linearGradient>
-        </defs>
-        <circle cx="200" cy="200" r="130" fill="url(#glow)"/>
-        <!-- rangoli ring -->
-        <circle cx="200" cy="200" r="178" fill="none" stroke="#4A2C1C" stroke-width="1" stroke-dasharray="2 7"/>
-        <circle cx="200" cy="200" r="150" fill="none" stroke="#4A2C1C" stroke-width="10" stroke-linecap="round"/>
-        <!-- the sacred thread, drawn as the couple walk -->
-        <path id="threadPath" d="M200,50 A150,150 0 1,1 199.99,50" fill="none" stroke="url(#thread)" stroke-width="4" stroke-linecap="round"/>
-        <!-- havan kund -->
-        <g transform="translate(200 212)">
-          <path d="M-46 -4 H46 L36 34 H-36Z" fill="#5C3220"/>
-          <path d="M-52 -10 H52 V-2 H-52Z" fill="#7A4429"/>
-          <path class="flame" d="M0 -92 C20 -60 34 -40 30 -14 C27 2 14 8 0 8 C-14 8 -27 2 -30 -14 C-34 -40 -20 -60 0 -92Z" fill="#C7401E"/>
-          <path class="flame f2" d="M0 -64 C13 -44 21 -30 18 -12 C16 0 9 4 0 4 C-9 4 -16 0 -18 -12 C-21 -30 -13 -44 0 -64Z" fill="#F0A438"/>
-          <path class="flame f3" d="M0 -38 C7 -28 11 -20 9 -10 C8 -3 4 0 0 0 C-4 0 -8 -3 -9 -10 C-11 -20 -7 -28 0 -38Z" fill="#FFE9B8"/>
-        </g>
-        <text x="200" y="268" text-anchor="middle" class="skt" font-size="15" fill="#B79A80">अग्नि</text>
-        <g id="diyas"></g>
-        <!-- the couple's footprints -->
-        <g id="feet">
-          <g transform="translate(-7 0)"><ellipse cx="0" cy="4" rx="4.2" ry="7.5" fill="#E0352B"/><circle cx="-2.6" cy="-5" r="1.4" fill="#E0352B"/><circle cx="-.6" cy="-6" r="1.5" fill="#E0352B"/><circle cx="1.6" cy="-5.6" r="1.3" fill="#E0352B"/><circle cx="3.2" cy="-4.2" r="1.1" fill="#E0352B"/></g>
-          <g transform="translate(7 -6)"><ellipse cx="0" cy="4" rx="4.2" ry="7.5" fill="#E0352B"/><circle cx="2.6" cy="-5" r="1.4" fill="#E0352B"/><circle cx=".6" cy="-6" r="1.5" fill="#E0352B"/><circle cx="-1.6" cy="-5.6" r="1.3" fill="#E0352B"/><circle cx="-3.2" cy="-4.2" r="1.1" fill="#E0352B"/></g>
-        </g>
-        <g class="sakha" id="sakha">
-          <text x="200" y="318" text-anchor="middle" class="skt" font-size="22" fill="#FFE2B0">सखा</text>
-          <text x="200" y="338" text-anchor="middle" font-family="Inter" font-size="11.5" fill="#D9BFA6">friends for life</text>
-        </g>
-      </svg>
-
-      <div class="vow" aria-live="polite">
-        <div class="vow-body" id="vowBody"></div>
-        <div class="vow-ctrl">
-          <button class="pill" id="prevBtn" aria-label="Previous step">‹ Back</button>
-          <button class="pill primary" id="nextBtn">Next step ›</button>
-          <button class="pill" id="singBtn">🎵 Sing along</button>
-          <button class="pill" id="walkBtn">▶ Walk all seven</button>
-          <button class="pill" id="soundBtn" aria-pressed="false" title="Play the mantra while you walk">🔈 Sound off</button>
-        </div>
-        <div class="lyrics" id="lyrics" aria-live="polite">
-          <div class="ly-l">Sing along · सर्व मङ्गल</div>
-          <div class="ly-line"><div class="ly-s skt" lang="sa"><span class="w">सर्वमङ्गलमाङ्गल्ये</span> <span class="w">शिवे</span> <span class="w">सर्वार्थसाधिके</span> ।</div>
-            <div class="ly-r"><span class="w">sarva-maṅgala-māṅgalye</span> <span class="w">śive</span> <span class="w">sarvārtha-sādhike</span></div></div>
-          <div class="ly-line"><div class="ly-s skt" lang="sa"><span class="w">शरण्ये</span> <span class="w">त्र्यम्बके</span> <span class="w">गौरि</span> <span class="w">नारायणि</span> <span class="w">नमोऽस्तु</span> <span class="w">ते</span> ॥</div>
-            <div class="ly-r"><span class="w">śaraṇye</span> <span class="w">tryambake</span> <span class="w">gauri</span> <span class="w">nārāyaṇi</span> <span class="w">namo'stu</span> <span class="w">te</span></div></div>
-          <div class="ly-t">“You who are the blessing in every blessing, who bring every wish to fulfilment, our refuge, Gauri, Narayani — we bow to you.”</div>
-        </div>
-        <div class="now-playing" id="nowPlaying">
-          <div class="np-l"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing</div>
-          <div class="np-m skt" lang="sa">सर्वमङ्गलमाङ्गल्ये शिवे सर्वार्थसाधिके ।<br>शरण्ये त्र्यम्बके गौरि नारायणि नमोऽस्तु ते ॥</div>
-          <div class="np-t">“You who are the blessing in every blessing, who bring every wish to fulfilment, our refuge, Gauri, Narayani — we bow to you.”</div>
-          <div class="yt-wrap" id="ytWrap"><div id="ytPlayer"></div></div>
-          <div class="yt-credit" id="ytCredit">Recording: Geethanjali – Music and Chants, via YouTube</div>
-        </div>
-      </div>
-    </div>
-    <p class="steps-note">These are the seven lines of the saptapadi as the Vedic texts give them. Families and regions say them in their own words and order, and we follow yours.</p>
-  </div>
-</section>
-
-<!-- ============ THREE WORDS ============ -->
-<section id="words">
-  <div class="wrap">
-    <div class="section-head">
-      <span class="tag">Good to know</span>
-      <h2>Three words, often mixed up.</h2>
-      <p>Phere, saptapadi, saat vachan. Most of us have heard all three since childhood. Tap a card to see what each one actually is.</p>
-    </div>
-    <div class="words-grid">
-      <button class="flip" type="button" aria-label="फेरे — Phere. Tap to read.">
-        <div class="flip-in">
-          <div class="face front"><div class="skt">फेरे</div><div><h3>Phere</h3><div class="hint">Tap to read ↻</div></div></div>
-          <div class="face back"><h3>Circles around the fire</h3><p>The couple walk around the sacred fire, with Agni as witness. Some families take four rounds, some seven, and who leads which round changes from region to region.</p></div>
-        </div>
-      </button>
-      <button class="flip" type="button" aria-label="सप्तपदी — Saptapadi. Tap to read.">
-        <div class="flip-in">
-          <div class="face front"><div class="skt">सप्तपदी</div><div><h3>Saptapadi</h3><div class="hint">Tap to read ↻</div></div></div>
-          <div class="face back"><h3>Seven steps, taken together</h3><p>Seven steps, each with its own Vedic line: nourishment, strength, prosperity, joy, family, the seasons, friendship. By tradition, the marriage is complete once the seventh step is taken.</p></div>
-        </div>
-      </button>
-      <button class="flip" type="button" aria-label="सात वचन — Saat Vachan. Tap to read.">
-        <div class="flip-in">
-          <div class="face front"><div class="skt">सात वचन</div><div><h3>Saat Vachan</h3><div class="hint">Tap to read ↻</div></div></div>
-          <div class="face back"><h3>Seven promises</h3><p>In many North Indian weddings, the bride asks the groom for seven promises before she takes her place on his left, the <i>vaam-ang</i>. Only when he agrees does she take it.</p></div>
-        </div>
-      </button>
-    </div>
-  </div>
-</section>
-
-<!-- ============ THE CEREMONY ============ -->
-<section class="cer" id="ceremony">
-  <div class="wrap">
-    <div class="section-head">
-      <span class="tag">Start to finish</span>
-      <h2>The ceremony, with a soundtrack.</h2>
-      <p>Tap through a typical pheras ceremony. Your pandit ji leads the rituals; we bring the music, and a few words in between so everyone knows what they're watching.</p>
-    </div>
-    <div class="rail" id="rail" role="tablist"></div>
-    <div class="cer-card" id="cerCard"></div>
-  </div>
-</section>
-
-<!-- ============ REELS ============ -->
-<section class="live hidden" id="live">
-  <div class="wrap">
-    <div class="section-head">
-      <span class="tag">See it live</span>
-      <h2>From real mandaps.</h2>
-      <p>Pheras we've played, straight from our Instagram.</p>
-    </div>
-    <div class="reel-wrap">
+    <div class="section-head"><span class="tag">See it live</span><h2>From real mandaps.</h2></div>
+    <div class="reel-wrap" id="reelWrap">
       <div class="reel-track" id="pheraReels"></div>
       <button class="scroll-arrow prev" id="pheraPrev" aria-label="Scroll left">←</button>
       <button class="scroll-arrow next" id="pheraNext" aria-label="Scroll right">→</button>
     </div>
-    <a class="ig-more" href="https://www.instagram.com/togetheroutloudclub" target="_blank" rel="noopener noreferrer">📷 More on @togetheroutloudclub →</a>
+    <a class="ig-more" style="margin-top:0;" href="https://www.instagram.com/togetheroutloudclub" target="_blank" rel="noopener noreferrer">📷 More on @togetheroutloudclub →</a>
   </div>
 </section>
 
-<!-- ============ PLANNER ============ -->
-<section id="plan">
+<section class="hidden" id="says" style="padding-top:0;">
   <div class="wrap">
-    <div class="section-head">
-      <span class="tag">Make it yours</span>
-      <h2>Every family does it a little differently.</h2>
-      <p>Tell us how yours does it. Four quick taps, and we'll have it in front of us when we call you.</p>
-    </div>
-    <div class="plan-grid">
-      <div id="planQs"></div>
-      <aside class="ticket" aria-live="polite">
-        <div class="sm">Admit two · for life</div>
-        <h3>Your Musical Pheras</h3>
-        <ul id="ticketList"></ul>
-        <a class="btn" id="planSend" href="/lead-form.html?experience=pheras" style="width:100%; text-align:center;">Send this to us →</a>
-        <p style="font-size:12.5px; color:#B9A390; margin:12px 0 0;">You'll add your date and city on the next page.</p>
-      </aside>
+    <div class="section-head"><h2>What people say</h2></div>
+    <div class="says" id="saysList"></div>
+  </div>
+</section>
+
+<section id="ceremony" style="padding-top:0;">
+  <div class="wrap">
+    <div class="section-head"><h2>The ceremony, with a soundtrack.</h2></div>
+    <div class="flow">
+      <div><h3>🔥 Your pandit ji leads</h3><p>The rituals stay the way your family does them, and we follow along.</p></div>
+      <div><h3>🎶 We bring the music</h3><p>Played live, with a few words in between so everyone knows what they're watching.</p></div>
+      <div><h3>🙏 Your guests sing along</h3><p>The lines are simple, and we lead everyone through them.</p></div>
     </div>
   </div>
 </section>
 
-<!-- ============ FAQ ============ -->
+<section id="steps" style="padding-top:0;">
+  <div class="wrap">
+    <div class="section-head"><h2>The seven steps, and what each one promises.</h2></div>
+    <div class="vows">
+      <details><summary><i>1</i>For nourishment</summary><p>Our home will never run short of food, care or a warm welcome, for each other and for everyone who walks in.</p></details>
+      <details><summary><i>2</i>For strength</summary><p>We will keep each other strong, in body and in mind, and on the days that ask a lot of us.</p></details>
+      <details><summary><i>3</i>For prosperity</summary><p>We will earn honestly, share generously, and never let money come between us.</p></details>
+      <details><summary><i>4</i>For joy</summary><p>We will find happiness in small things, and make our home a place where laughter comes easily.</p></details>
+      <details><summary><i>5</i>For family</summary><p>We will hold both our families as one, and raise whoever life gives us with patience and love.</p></details>
+      <details><summary><i>6</i>For every season</summary><p>Through easy years and hard ones, summers and storms, we will stay, and keep choosing each other.</p></details>
+      <details><summary><i>7</i>For friendship</summary><p>Above everything else, we will be friends: honest, kind, and on the same side, for life.</p></details>
+    </div>
+  </div>
+</section>
+
 <section class="faq" style="padding-top:0;">
   <div class="wrap" style="max-width:820px;">
     <div class="section-head"><span class="tag">Questions</span><h2>Before you ask.</h2></div>
@@ -432,16 +202,37 @@
     <span class="tag light">Prakriti &amp; Ashwin</span>
     <h2 style="margin-top:16px;">Give your pheras their music.</h2>
     <p>Share your date and city. Wedding dates go fast in the season.</p>
-    <a class="btn" href="/lead-form.html?experience=pheras">Plan your pheras →</a>
+    <div class="ctas"><a class="btn" href="/lead-form.html?experience=pheras">Plan your pheras →</a><a class="btn ghost" id="waEnd" href="/#contact">💬 Ask us</a></div>
   </div>
 </section>
 
-<!-- Our own recording of the mantra: put the file in /public/audio and set src="/audio/sarva-mangal.mp3" here; it then plays instead of the YouTube video. -->
-<audio id="mantraAudio" preload="none" loop></audio>
+<footer>© Together, Out Loud · <a href="/">Back to the main site</a> · <a href="/bhajan-jamming">Bhajan Jamming</a> · <a href="https://www.instagram.com/togetheroutloudclub" rel="noopener">Instagram</a></footer>
+
 <script>
-// Musical Pheras reels: the ones ticked in CRM → Website → Instagram reels; the section stays hidden if none are ticked.
 (function () {
-  var track = document.getElementById("pheraReels"), prev = document.getElementById("pheraPrev"), next = document.getElementById("pheraNext");
+  "use strict";
+  function $(id) { return document.getElementById(id); }
+  function esc(v) { var d = document.createElement("div"); d.textContent = v == null ? "" : v; return d.innerHTML.replace(/"/g, "&quot;"); }
+  function get(u) { return fetch(u).then(function (r) { return r.json(); }); }
+  var nav = $("nav");
+  window.addEventListener("scroll", function () { nav.classList.toggle("scrolled", window.scrollY > 60); }, { passive: true });
+
+  // WhatsApp number: CRM → Website → Contact numbers
+  get("/api/public/site-content/contact").then(function (c) {
+    var wa = String((c && c.whatsapp) || "").replace(/\D/g, "");
+    if (wa) $("waEnd").href = "https://wa.me/" + wa + "?text=" + encodeURIComponent("Hi, I have a question about Musical Pheras.");
+  }).catch(function () {});
+
+  // Written reviews from CRM → Website → Testimonials, only the ones about pheras or weddings
+  get("/api/public/site-content/testimonials").then(function (items) {
+    var list = (Array.isArray(items) ? items : []).filter(function (t) { return t.quote && /pheras|wedding/i.test(t.quote + " " + t.name); }).slice(0, 3);
+    if (!list.length) return;
+    $("saysList").innerHTML = list.map(function (t) { return "<div><p>" + esc(t.quote.trim()) + "</p>" + (t.name ? "<b>" + esc(t.name) + "</b>" : "") + "</div>"; }).join("");
+    $("says").classList.remove("hidden");
+  }).catch(function () {});
+
+  // ---------- reels: the ones ticked for this page in CRM → Website → Instagram reels ----------
+  var track = $("pheraReels"), prev = $("pheraPrev"), next = $("pheraNext");
   function arrows() {
     prev.style.opacity = track.scrollLeft > 8 ? "1" : "0.35";
     next.style.opacity = track.scrollLeft + track.clientWidth < track.scrollWidth - 8 ? "1" : "0.35";
@@ -452,443 +243,20 @@
   track.addEventListener("scroll", arrows); window.addEventListener("resize", arrows);
   var pend = false;
   new MutationObserver(function () { if (pend) return; pend = true; setTimeout(function () { pend = false; arrows(); }, 300); }).observe(track, { childList: true, subtree: true, attributes: true });
-  function esc(v) { var d = document.createElement("div"); d.textContent = v || ""; return d.innerHTML; }
   fetch("/api/public/reels/pheras").then(function (r) { return r.json(); }).then(function (data) {
-    var reels = Array.isArray(data.reels) ? data.reels : [];
+    var reels = (Array.isArray(data.reels) ? data.reels : []).slice(0, 6);
     if (!reels.length) return;
-    document.getElementById("live").classList.remove("hidden");
+    $("live").classList.remove("hidden");
     track.innerHTML = reels.map(function (r) { return '<blockquote class="instagram-media" data-instgrm-permalink="' + esc(r.permalink) + '" data-instgrm-version="14"></blockquote>'; }).join("");
     arrows();
+    // Instagram swaps each card for a player as it loads, which can push the row along: keep the first one in view until someone touches it.
+    var touched = false; ["pointerdown", "wheel", "touchstart", "click", "keydown"].forEach(function (e) { track.parentNode.addEventListener(e, function () { touched = true; }, { passive: true }); });
+    var n = 0, hold = setInterval(function () { if (touched || ++n > 30) { clearInterval(hold); return; } if (track.scrollLeft) track.scrollLeft = 0; }, 300);
     if (window.instgrm && window.instgrm.Embeds) { window.instgrm.Embeds.process(); return; }
     var sc = document.createElement("script"); sc.async = true; sc.src = "https://www.instagram.com/embed.js";
     sc.onload = function () { if (window.instgrm) window.instgrm.Embeds.process(); };
     document.body.appendChild(sc);
   }).catch(function () {});
-})();
-</script>
-<footer>© Together, Out Loud · <a href="/">Back to the main site</a> · <a href="https://www.instagram.com/togetheroutloudclub" rel="noopener">Instagram</a></footer>
-
-<script>
-(function () {
-  // ---------- nav ----------
-  var nav = document.getElementById("nav");
-  addEventListener("scroll", function () { nav.classList.toggle("scrolled", scrollY > 40); }, { passive: true });
-
-  var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // ---------- embers ----------
-  if (!reduce) {
-    var em = document.getElementById("embers");
-    for (var i = 0; i < 26; i++) {
-      var s = document.createElement("span");
-      s.style.left = (Math.random() * 100) + "%";
-      s.style.animationDuration = (5 + Math.random() * 7) + "s";
-      s.style.animationDelay = (-Math.random() * 10) + "s";
-      var sz = 2 + Math.random() * 3; s.style.width = sz + "px"; s.style.height = sz + "px";
-      em.appendChild(s);
-    }
-  }
-
-  // ---------- the seven steps ----------
-  var STEPS = [
-    { pag: "पहला पग", en: "For nourishment", skt: "इषे एकपदी भव", tr: "iṣe ekapadī bhava",
-      promise: "Our home will never run short of food, care or a warm welcome, for each other and for everyone who walks in.",
-      feel: "Calm. A first step is a quiet one, and the mandap is still settling in." },
-    { pag: "दूसरा पग", en: "For strength", skt: "ऊर्जे द्विपदी भव", tr: "ūrje dvipadī bhava",
-      promise: "We will keep each other strong, in body and in mind, and on the days that ask a lot of us.",
-      feel: "Steady. Two people finding the same rhythm." },
-    { pag: "तीसरा पग", en: "For prosperity", skt: "रायस्पोषाय त्रिपदी भव", tr: "rāyas-poṣāya tripadī bhava",
-      promise: "We will earn honestly, share generously, and never let money come between us.",
-      feel: "Bright. The tempo lifts, and so do the smiles." },
-    { pag: "चौथा पग", en: "For joy", skt: "मायोभवाय चतुष्पदी भव", tr: "māyobhavāya catuṣpadī bhava",
-      promise: "We will find happiness in small things, and make our home a place where laughter comes easily.",
-      feel: "Warm. A good moment for the whole mandap to sing." },
-    { pag: "पाँचवाँ पग", en: "For family", skt: "प्रजाभ्यः पञ्चपदी भव", tr: "prajābhyaḥ pañcapadī bhava",
-      promise: "We will hold both our families as one, and raise whoever life gives us with patience and love.",
-      feel: "Tender. Both families are listening closely now." },
-    { pag: "छठा पग", en: "For every season", skt: "ऋतुभ्यः षट्पदी भव", tr: "ṛtubhyaḥ ṣaṭpadī bhava",
-      promise: "Through easy years and hard ones, summers and storms, we will stay, and keep choosing each other.",
-      feel: "Patient. The rhythm slows, like years passing." },
-    { pag: "सातवाँ पग", en: "For friendship", skt: "सखे सप्तपदी भव", tr: "sakhe saptapadī bhava",
-      promise: "Above everything else, we will be friends: honest, kind, and on the same side, for life.",
-      feel: "Full-hearted. The last step belongs to everyone in the room." },
-  ];
-  var DEV = ["१", "२", "३", "४", "५", "६", "७"];
-  var R = 150, CX = 200, CY = 200, CIRC = 2 * Math.PI * R;
-  var angleOf = function (i) { return -90 + (i + 1) * 360 / 7; }; // degrees, clockwise from the top; the 7th diya sits at the top, where the thread began, so the 7th step closes the circle
-  var pt = function (deg, r) { var a = deg * Math.PI / 180; return [CX + (r || R) * Math.cos(a), CY + (r || R) * Math.sin(a)]; };
-  var svgNS = "http://www.w3.org/2000/svg";
-  var diyasG = document.getElementById("diyas");
-  var diyas = STEPS.map(function (s, i) {
-    var p = pt(angleOf(i)), n = pt(angleOf(i), 182);
-    var g = document.createElementNS(svgNS, "g");
-    g.setAttribute("class", "diya"); g.setAttribute("tabindex", "0"); g.setAttribute("role", "button");
-    g.setAttribute("aria-label", "Step " + (i + 1) + ": " + s.en);
-    g.innerHTML =
-      '<circle class="ring" cx="' + p[0] + '" cy="' + p[1] + '" r="17" fill="none" stroke="#F0A438" stroke-width="1.5" stroke-dasharray="3 3"/>' +
-      '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="22" fill="transparent"/>' +
-      '<path d="M' + (p[0] - 11) + ' ' + (p[1] + 3) + ' Q' + p[0] + ' ' + (p[1] + 14) + ' ' + (p[0] + 11) + ' ' + (p[1] + 3) + ' Z" fill="#8A4A26"/>' +
-      '<g class="lit"><circle cx="' + p[0] + '" cy="' + (p[1] - 3) + '" r="12" fill="#F0A438" opacity=".25"/>' +
-      '<path class="flame f3" d="M' + p[0] + ' ' + (p[1] - 12) + ' C' + (p[0] + 4) + ' ' + (p[1] - 6) + ' ' + (p[0] + 4) + ' ' + (p[1] - 1) + ' ' + p[0] + ' ' + (p[1] + 2) + ' C' + (p[0] - 4) + ' ' + (p[1] - 1) + ' ' + (p[0] - 4) + ' ' + (p[1] - 6) + ' ' + p[0] + ' ' + (p[1] - 12) + 'Z" fill="#FFD27A"/></g>' +
-      '<text class="num" x="' + n[0] + '" y="' + (n[1] + 5) + '" text-anchor="middle">' + DEV[i] + '</text>';
-    g.addEventListener("click", function () { stopWalk(); go(i); });
-    g.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); stopWalk(); go(i); } });
-    diyasG.appendChild(g);
-    return g;
-  });
-  var thread = document.getElementById("threadPath");
-  thread.style.strokeDasharray = CIRC; thread.style.strokeDashoffset = CIRC;
-  var feet = document.getElementById("feet");
-  var sakha = document.getElementById("sakha");
-  var body = document.getElementById("vowBody");
-  var cur = -1, curAngle = -90, curFrac = 0, anim = null;
-
-  function placeFeet(deg) {
-    var p = pt(deg);
-    feet.setAttribute("transform", "translate(" + p[0] + " " + p[1] + ") rotate(" + (deg + 180) + ")");
-  }
-  function moveTo(deg, frac) {
-    if (anim) cancelAnimationFrame(anim);
-    var a0 = curAngle, f0 = curFrac, t0 = null, dur = reduce ? 1 : 1100;
-    var step = function (t) {
-      if (t0 === null) t0 = t;
-      var k = Math.min(1, (t - t0) / dur), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-      curAngle = a0 + (deg - a0) * e; curFrac = f0 + (frac - f0) * e;
-      placeFeet(curAngle);
-      thread.style.strokeDashoffset = CIRC * (1 - curFrac);
-      if (k < 1) anim = requestAnimationFrame(step);
-    };
-    anim = requestAnimationFrame(step);
-  }
-  function wordsHtml(text, cls) { return text.split(" ").map(function (w, i) { return '<span class="w" data-wi="' + i + '">' + w + "</span>"; }).join(" "); }
-  function render(i) {
-    var s = STEPS[i];
-    body.innerHTML =
-      '<div class="count">Step ' + (i + 1) + " of 7</div>" +
-      '<div class="pag">' + s.pag + "</div>" +
-      "<h3>" + s.en + "</h3>" +
-      '<div class="mantra skt" lang="sa">' + wordsHtml(s.skt) + "</div>" +
-      '<div class="translit">' + wordsHtml(s.tr) + "</div>" +
-      '<div class="label">The promise, in plain words</div><div class="promise">' + s.promise + "</div>" +
-      '<div class="label">The feeling</div><div class="feel">' + s.feel + "</div>";
-  }
-  function go(i, fromWalk) {
-    if (i === cur) return;
-    var forward = i > cur;
-    cur = i;
-    diyas.forEach(function (d, k) { d.classList.toggle("on", k <= i); d.classList.toggle("active", k === i); });
-    // The thread is drawn up to this step; walking backwards simply rewinds it.
-    var target = angleOf(i);
-    moveTo(target, (i + 1) / 7);
-    sakha.classList.remove("show");
-    body.classList.add("fade");
-    setTimeout(function () { render(i); body.classList.remove("fade"); }, reduce ? 0 : 220);
-    document.getElementById("prevBtn").disabled = i === 0;
-    document.getElementById("nextBtn").textContent = i === 6 ? "Complete the circle ✦" : "Next step ›";
-    if (forward) bell(i);
-  }
-  function complete() {
-    stopWalk();
-    moveTo(angleOf(6), 1);
-    diyas.forEach(function (d) { d.classList.add("on"); d.classList.remove("active"); });
-    setTimeout(function () { sakha.classList.add("show"); }, reduce ? 0 : 900);
-    bell(7); petals();
-    endSound();
-    body.classList.add("fade");
-    setTimeout(function () {
-      body.innerHTML = '<div class="count">The circle is complete</div><div class="pag">सप्तपदी पूर्ण</div><h3>Now, friends for life.</h3>' +
-        '<p class="promise" style="margin-top:14px;">By tradition, the seventh step is the one that seals the marriage. The word it ends on is <span class="skt" style="color:#FFE2B0; font-size:22px;">सखा</span>, friend. Not husband, not wife. Friend.</p>' +
-        '<p class="feel" style="margin-top:12px;">Imagine all of this sung live, with your family singing the last line with you.</p>' +
-        '<div style="margin-top:18px;"><a class="btn" href="/lead-form.html?experience=pheras">Plan your pheras →</a></div>';
-      body.classList.remove("fade");
-    }, reduce ? 0 : 260);
-    cur = 7;
-    document.getElementById("nextBtn").textContent = "Walk again ↺";
-  }
-  document.getElementById("nextBtn").addEventListener("click", function () {
-    stopWalk();
-    if (cur === 7) { curAngle = -90 + 0; curFrac = 0; cur = -1; go(0); return; }
-    if (cur === 6) complete(); else go(cur + 1);
-  });
-  document.getElementById("prevBtn").addEventListener("click", function () { stopWalk(); if (cur === 7) go(6); else if (cur > 0) go(cur - 1); });
-
-  // Swipe on the mandap (phones): left = next, right = back.
-  var sx = null;
-  var md = document.getElementById("mandap");
-  md.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; }, { passive: true });
-  md.addEventListener("touchend", function (e) {
-    if (sx === null) return; var dx = e.changedTouches[0].clientX - sx; sx = null;
-    if (Math.abs(dx) < 40) return; stopWalk();
-    if (dx < 0) document.getElementById("nextBtn").click(); else document.getElementById("prevBtn").click();
-  });
-  addEventListener("keydown", function (e) {
-    var r = document.getElementById("steps").getBoundingClientRect();
-    if (r.top > innerHeight * .5 || r.bottom < innerHeight * .5) return;
-    if (e.target.closest && e.target.closest("input, textarea, select")) return;
-    if (e.key === "ArrowRight") document.getElementById("nextBtn").click();
-    if (e.key === "ArrowLeft") document.getElementById("prevBtn").click();
-  });
-
-  // Sing along: opens the words of Sarva Mangal and plays the recording; each word lights up as it is sung,
-  // following the video's own clock. WORD_TIMES = when each of the 9 words starts (seconds into the video),
-  // MANTRA_END = when the recitation ends (the video then goes back to the first word). Timed by hand with
-  // /musical-pheras?time-words=1. Until they are set, the words move at an even pace from YT_START.
-  var WORD_TIMES = [18.06, 19.97, 22.92, 24.2, 25.8, 27.98, 30.15, 36.79, 38.11], MANTRA_END = 39.03;
-  try { var saved = JSON.parse(localStorage.getItem("tolMantraTimes") || "null"); if (saved && !WORD_TIMES) { WORD_TIMES = saved.words; MANTRA_END = saved.end; } } catch (e) {}
-  var lyrics = document.getElementById("lyrics"), singBtn = document.getElementById("singBtn"), lyTimer = null, lyStartedSound = false;
-  var lyS = lyrics.querySelectorAll(".ly-s .w"), lyR = lyrics.querySelectorAll(".ly-r .w"), lyLit = -2;
-  function lyLight(k) {
-    if (k === lyLit) return; lyLit = k;
-    lyS.forEach(function (w, i) { w.classList.toggle("hl", i === k); }); lyR.forEach(function (w, i) { w.classList.toggle("hl", i === k); });
-  }
-  function wordAt(t) {
-    if (WORD_TIMES) {
-      if (t < WORD_TIMES[0] || (MANTRA_END && t >= MANTRA_END)) return -1;
-      var k = -1; for (var i = 0; i < WORD_TIMES.length; i++) if (t >= WORD_TIMES[i]) k = i; return k;
-    }
-    if (t < YT_START) return -1;
-    var k2 = Math.floor((t - YT_START) / 1.5) % (lyS.length + 1); return k2 < lyS.length ? k2 : -1;
-  }
-  function lyTick() {
-    if (!ytReady || !yt.getCurrentTime) return;
-    var t = yt.getCurrentTime();
-    // Loop the one recitation: after its last word, back to the first.
-    if (MANTRA_END && t >= MANTRA_END && yt.getPlayerState && yt.getPlayerState() === 1) { yt.seekTo(WORD_TIMES ? Math.max(0, WORD_TIMES[0] - 0.6) : YT_START, true); return; }
-    if (lyrics.classList.contains("show")) lyLight(wordAt(t));
-  }
-  lyTimer = setInterval(lyTick, 100);
-  function lyricsOpen(open) {
-    lyrics.classList.toggle("show", open);
-    np.classList.toggle("lyrics-open", open);
-    singBtn.textContent = open ? "✕ Close lyrics" : "🎵 Sing along";
-    singBtn.classList.toggle("on", open);
-    lyLight(-1);
-    if (open && !soundOn) { lyStartedSound = true; soundBtn.click(); }
-    else if (!open && soundOn && lyStartedSound) { lyStartedSound = false; soundBtn.click(); }
-    if (!open) lyStartedSound = false;
-  }
-
-  // Timing helper, for the admin only (open the page with ?time-words=1): play the mantra and press the space bar
-  // (or the big button) as each word starts, then once more when the mantra ends. Send the numbers it shows to Claude.
-  if (/[?&]time-words=1/.test(location.search)) {
-    var tw = document.createElement("div");
-    tw.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:99;background:#fff;color:#222;border-radius:14px;padding:14px;font:14px Inter,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.4)";
-    tw.innerHTML = '<b>Word timing</b> — turn on Sound, then press Space or the button as each word starts (9 words), and once more when the mantra ends.<div id="twNext" style="margin:8px 0;font-size:18px"></div><button id="twTap" style="font-size:18px;padding:12px 20px;border-radius:10px;border:0;background:#C8622E;color:#fff">Tap</button> <button id="twReset">Start again</button><pre id="twOut" style="white-space:pre-wrap;margin-top:8px"></pre>';
-    document.body.appendChild(tw);
-    var taps = [], names = [].map.call(lyS, function (w) { return w.textContent; }).concat(["(end of mantra)"]);
-    var showNext = function () { document.getElementById("twNext").textContent = taps.length < names.length ? "Next: " + names[taps.length] : "Done ✓"; };
-    var tap = function () {
-      if (!ytReady || taps.length >= names.length) return;
-      taps.push(Math.round(yt.getCurrentTime() * 100) / 100); showNext();
-      if (taps.length === names.length) {
-        var out = { words: taps.slice(0, 9), end: taps[9] };
-        localStorage.setItem("tolMantraTimes", JSON.stringify(out)); WORD_TIMES = out.words; MANTRA_END = out.end;
-        document.getElementById("twOut").textContent = "Copy this and send it to Claude:\n" + JSON.stringify(out) + "\n(It is also used on this browser now, so open Sing along to check it.)";
-      }
-    };
-    document.getElementById("twTap").addEventListener("click", tap);
-    document.getElementById("twReset").addEventListener("click", function () { taps = []; document.getElementById("twOut").textContent = ""; localStorage.removeItem("tolMantraTimes"); WORD_TIMES = null; MANTRA_END = null; showNext(); if (ytReady) yt.seekTo(YT_START, true); });
-    document.addEventListener("keydown", function (e) { if (e.code === "Space") { e.preventDefault(); tap(); } });
-    showNext();
-  }
-  // Tapping a step's Sanskrit line still lights it up word by word.
-  var singTimer = null;
-  function sing() {
-    if (cur < 0 || cur > 6) return;
-    clearInterval(singTimer);
-    var sk = body.querySelectorAll(".mantra .w"), tr = body.querySelectorAll(".translit .w"), k = 0;
-    var tick = function () {
-      sk.forEach(function (w) { w.classList.remove("hl"); }); tr.forEach(function (w) { w.classList.remove("hl"); });
-      if (k >= sk.length) { clearInterval(singTimer); return; }
-      sk[k].classList.add("hl"); if (tr[k]) tr[k].classList.add("hl");
-      chime(k); k++;
-    };
-    tick(); singTimer = setInterval(tick, 850);
-  }
-  singBtn.addEventListener("click", function () { lyricsOpen(!lyrics.classList.contains("show")); });
-  body.addEventListener("click", function (e) { if (e.target.closest(".mantra")) sing(); });
-
-  // Walk all seven, on its own.
-  var walkTimer = null;
-  function stopWalk() { if (walkTimer) { clearTimeout(walkTimer); walkTimer = null; document.getElementById("walkBtn").textContent = "▶ Walk all seven"; } }
-  document.getElementById("walkBtn").addEventListener("click", function () {
-    if (walkTimer) { stopWalk(); return; }
-    document.getElementById("walkBtn").textContent = "❚❚ Pause";
-    var next = function () {
-      if (cur >= 6) { walkTimer = null; complete(); return; }
-      go(cur === 7 ? 0 : cur + 1); setTimeout(sing, 700);
-      walkTimer = setTimeout(next, 6500);
-    };
-    if (cur === 7) { cur = -1; curAngle = -90; curFrac = 0; }
-    next();
-  });
-
-  // ---------- sound: a soft temple bell, synthesised (off until asked for) ----------
-  var ac = null, soundOn = false;
-  var soundBtn = document.getElementById("soundBtn");
-  // The mantra (Sarva Mangal Mangalye) plays softly while you walk; without a recording, a bell rings on each step.
-  var mantra = document.getElementById("mantraAudio"), hasMantra = false, fadeT = null;
-  var np = document.getElementById("nowPlaying");
-  hasMantra = !!mantra.getAttribute("src");
-  function fadeTo(v, done) {
-    clearInterval(fadeT);
-    fadeT = setInterval(function () {
-      var d = v - mantra.volume;
-      if (Math.abs(d) < 0.04) { mantra.volume = v; clearInterval(fadeT); if (done) done(); return; }
-      mantra.volume = Math.max(0, Math.min(1, mantra.volume + (d > 0 ? 0.04 : -0.04)));
-    }, 60);
-  }
-  // No recording of our own yet: the mantra comes from a YouTube video, in a small player that stays in view
-  // while it plays (YouTube's rules), starting at 0:13 and looping from there.
-  var YT_ID = "QXFl6c3P9ds", YT_START = 13, yt = null, ytReady = false, ytWanted = false;
-  function loadYT(cb) {
-    if (window.YT && window.YT.Player) return cb();
-    window.onYouTubeIframeAPIReady = cb;
-    var tag = document.createElement("script"); tag.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(tag);
-  }
-  // Made ahead of time (when the steps come near), so tapping Sound starts it at once — browsers only let
-  // sound start straight from a tap.
-  function makeYT() {
-    if (yt || hasMantra) return;
-    yt = true;
-    loadYT(function () {
-      yt = new YT.Player("ytPlayer", {
-        videoId: YT_ID, width: "100%", height: "100%",
-        playerVars: { start: YT_START, playsinline: 1, rel: 0, modestbranding: 1, controls: 1 },
-        events: {
-          onReady: function (e) { yt = e.target; ytReady = true; e.target.setVolume(70); if (ytWanted) e.target.playVideo(); },
-          onStateChange: function (e) { if (e.data === YT.PlayerState.ENDED) { e.target.seekTo(YT_START, true); e.target.playVideo(); } },
-        },
-      });
-    });
-  }
-  function ytPlay() {
-    ytWanted = true;
-    document.getElementById("ytWrap").classList.add("show"); document.getElementById("ytCredit").classList.add("show"); np.classList.add("show");
-    if (ytReady) yt.playVideo(); else makeYT();
-  }
-  // The circle is complete: let the last bell ring, fade the mantra out, then switch Sound off.
-  function endSound() {
-    if (!soundOn) return;
-    setTimeout(function () {
-      if (!soundOn) return;
-      if (hasMantra && !mantra.paused) { soundBtn.click(); return; }
-      var v = 70, t = setInterval(function () {
-        v -= 7;
-        if (ytReady) yt.setVolume(Math.max(v, 0));
-        if (v <= 0) { clearInterval(t); if (soundOn) soundBtn.click(); if (ytReady) yt.setVolume(70); }
-      }, 150);
-    }, reduce ? 0 : 1800);
-  }
-  function ytStop(hide) {
-    ytWanted = false;
-    if (ytReady) yt.pauseVideo();
-    if (hide) { document.getElementById("ytWrap").classList.remove("show"); document.getElementById("ytCredit").classList.remove("show"); }
-  }
-  soundBtn.addEventListener("click", function () {
-    soundOn = !soundOn;
-    if (soundOn && !ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* bells only */ } }
-    if (ac && ac.state === "suspended") ac.resume();
-    soundBtn.textContent = soundOn ? "🔊 Sound on" : "🔈 Sound off";
-    soundBtn.classList.toggle("on", soundOn); soundBtn.setAttribute("aria-pressed", soundOn);
-    if (soundOn && hasMantra) {
-      mantra.volume = 0; mantra.play().then(function () { fadeTo(0.75); np.classList.add("show"); }).catch(function () { hasMantra = false; ytPlay(); });
-    } else if (soundOn) { ytPlay(); }
-    else { np.classList.remove("show"); ytStop(true); if (!mantra.paused) fadeTo(0, function () { mantra.pause(); }); }
-  });
-  // Leaving the page section quietens the mantra; coming back brings it up again.
-  new IntersectionObserver(function (es) {
-    if (es[0].isIntersecting) makeYT();
-    if (!soundOn) return;
-    if (hasMantra) { if (!mantra.paused) fadeTo(es[0].isIntersecting ? 0.75 : 0.15); return; }
-    // The YouTube player only plays while it can be seen: it pauses when you scroll past and carries on when you're back.
-    if (es[0].isIntersecting) ytPlay(); else ytStop(false);
-  }, { threshold: 0.15, rootMargin: "300px 0px" }).observe(document.getElementById("steps"));
-  function tone(freq, when, dur, vol) {
-    var o = ac.createOscillator(), g = ac.createGain();
-    o.type = "sine"; o.frequency.value = freq;
-    g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(vol, when + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-    o.connect(g).connect(ac.destination); o.start(when); o.stop(when + dur + 0.05);
-  }
-  // Sa Re Ga Ma Pa Dha Ni Sa — each step rings one note higher.
-  var SWARA = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25];
-  function bell(i) {
-    if (!soundOn || !ac) return;
-    var f = SWARA[Math.min(i, 7)], t = ac.currentTime + 0.02, k = (hasMantra && !mantra.paused) || ytWanted ? 0.35 : 1;
-    tone(f, t, 2.6, 0.16 * k); tone(f * 2.01, t, 1.6, 0.06 * k); tone(f * 2.76, t, 1.1, 0.035 * k); tone(f * 5.4, t, 0.5, 0.015 * k);
-  }
-  function chime(k) { if (!soundOn || !ac || (hasMantra && !mantra.paused) || ytWanted) return; tone(SWARA[cur] * 2, ac.currentTime + 0.01, 0.6, 0.05); }
-
-  // ---------- marigold petals when the circle closes ----------
-  function petals() {
-    if (reduce) return;
-    var sec = document.getElementById("steps"), cols = ["#F0A438", "#E8892B", "#C7401E", "#F7C24A"];
-    for (var i = 0; i < 46; i++) {
-      var p = document.createElement("div");
-      p.className = "petal";
-      p.style.left = (Math.random() * 100) + "%";
-      p.style.background = cols[i % cols.length];
-      p.style.setProperty("--dx", (Math.random() * 160 - 80) + "px");
-      p.style.setProperty("--rot", (Math.random() * 720 - 360) + "deg");
-      p.style.animationDuration = (3 + Math.random() * 3) + "s";
-      p.style.animationDelay = (Math.random() * 1.2) + "s";
-      sec.appendChild(p);
-      setTimeout(function (el) { el.remove(); }, 7000, p);
-    }
-  }
-
-  placeFeet(-90);
-  go(0);
-
-  // ---------- three words: flip cards ----------
-  document.querySelectorAll(".flip").forEach(function (f) { f.addEventListener("click", function () { f.classList.toggle("open"); }); });
-
-  // ---------- the ceremony ----------
-  var CER = [
-    { ic: "🪔", nm: "Ganesh vandana", what: "The ceremony opens by inviting blessings, so that everything that follows goes well.", music: "A gentle opening invocation, so the mandap goes quiet and settles in." },
-    { ic: "🤲", nm: "Kanyadaan", what: "The bride's parents place her hand in the groom's: the most emotional moment for most families.", music: "Soft and unhurried. We let the moment breathe instead of rushing past it." },
-    { ic: "🧣", nm: "Gathbandhan", what: "A corner of the groom's scarf is tied to the bride's chunri: two lives, literally knotted together.", music: "A short explanation of the knot, so the guests know what they just saw." },
-    { ic: "🔥", nm: "Mangal phere", what: "The couple walk around the sacred fire, with Agni as their witness.", music: "Each round has its own melody, and we tell everyone what that round stands for." },
-    { ic: "👣", nm: "Saptapadi", what: "Seven steps, seven lines, seven promises. The steps you just walked above.", music: "Sung line by line, with the whole mandap singing the last one together." },
-    { ic: "❤️", nm: "Sindoor & mangalsutra", what: "The groom fills sindoor in the bride's parting and ties the mangalsutra.", music: "The custom song we wrote for the two of you fits beautifully here." },
-    { ic: "🙏", nm: "Ashirwad", what: "The elders bless the couple, and the couple touch their feet.", music: "A joyful close that carries everyone straight into the celebration." },
-  ];
-  var rail = document.getElementById("rail"), cerCard = document.getElementById("cerCard");
-  CER.forEach(function (c, i) {
-    var b = document.createElement("button");
-    b.className = "stop"; b.type = "button"; b.setAttribute("role", "tab");
-    b.innerHTML = '<span class="dot">' + c.ic + '</span><span class="nm">' + c.nm + "</span>";
-    b.addEventListener("click", function () { showCer(i); });
-    rail.appendChild(b);
-  });
-  function showCer(i) {
-    rail.querySelectorAll(".stop").forEach(function (b, k) { b.classList.toggle("on", k === i); b.setAttribute("aria-selected", k === i); });
-    var on = rail.children[i]; if (on) rail.scrollTo({ left: on.offsetLeft - (rail.clientWidth - on.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
-    var c = CER[i];
-    cerCard.innerHTML = '<div><div class="label">' + (i + 1) + " · " + c.nm + ' · what happens</div><p>' + c.what + '</p></div><div class="music"><div class="label">🎶 Where the music comes in</div><p>' + c.music + "</p></div>";
-  }
-  showCer(0);
-
-  // ---------- planner ----------
-  var QS = [
-    { k: "tradition", t: "Your family's tradition", o: ["Marwari", "Punjabi", "Gujarati", "Bengali", "Bihari", "South Indian", "Arya Samaj", "Not sure yet"] },
-    { k: "lang", t: "Explain the vows in", o: ["Hindi", "English", "Both"] },
-    { k: "song", t: "A song written just for the two of you?", o: ["Yes please", "Maybe", "Not this time"] },
-    { k: "sing", t: "Who sings along?", o: ["Everyone", "Just the families", "Keep it intimate"] },
-  ];
-  var LBL = { tradition: "Tradition", lang: "Vows explained in", song: "A song for us", sing: "Singing along" };
-  var choice = { tradition: "", lang: "Both", song: "Yes please", sing: "Everyone" };
-  var qBox = document.getElementById("planQs");
-  qBox.innerHTML = QS.map(function (q) {
-    return '<div class="q"><div class="qt">' + q.t + '</div><div class="chips">' + q.o.map(function (o) { return '<button type="button" class="chip" data-k="' + q.k + '" data-v="' + o + '">' + o + "</button>"; }).join("") + "</div></div>";
-  }).join("");
-  function drawPlan() {
-    qBox.querySelectorAll(".chip").forEach(function (c) { c.classList.toggle("on", choice[c.dataset.k] === c.dataset.v); });
-    document.getElementById("ticketList").innerHTML = QS.map(function (q) { return "<li><span>" + LBL[q.k] + "</span><span>" + (choice[q.k] || "—") + "</span></li>"; }).join("");
-    var note = "Musical Pheras: " + QS.map(function (q) { return LBL[q.k] + ": " + (choice[q.k] || "not sure"); }).join(" · ");
-    document.getElementById("planSend").href = "/lead-form.html?experience=pheras&details=" + encodeURIComponent(note);
-  }
-  qBox.addEventListener("click", function (e) { var c = e.target.closest(".chip"); if (!c) return; choice[c.dataset.k] = c.dataset.v; drawPlan(); });
-  drawPlan();
 })();
 </script>
 </body>
