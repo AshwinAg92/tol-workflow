@@ -1399,7 +1399,11 @@
     if (!Array.isArray(items) || !items.length) return;
     document.getElementById('testimonialsSection').classList.remove('hidden');
     // Opened from a "what our clients say" link: go there once the reviews are in, and again when the page above has settled.
-    if (location.hash === '#testimonialsSection') [200, 1500].forEach((ms) => setTimeout(() => document.getElementById('testimonialsSection').scrollIntoView(), ms));
+    if (location.hash === '#testimonialsSection') {
+      let moved = false;
+      ['wheel', 'touchstart', 'keydown'].forEach((ev) => addEventListener(ev, () => { moved = true; }, { once: true, passive: true }));
+      [50, 400, 900, 1600, 2600, 4000].forEach((ms) => setTimeout(() => { if (!moved) document.getElementById('testimonialsSection').scrollIntoView({ behavior: 'instant' }); }, ms));
+    }
     document.getElementById('navTestimonialsLink').style.display = '';
     document.getElementById('mobileNavTestimonialsLink').style.display = '';
     const isInstagram = (url) => /instagram\.com\/(reel|p|tv)\//.test(url || '');
