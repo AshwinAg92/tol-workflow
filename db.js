@@ -1773,6 +1773,7 @@ Warmly,
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_exp_travel_leg ON expenses(travel_leg_id) WHERE travel_leg_id IS NOT NULL");
   // How much of the final quote was set aside for what it includes (travel, stay, food, local transfers).
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS travel_budget INTEGER");
+  await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS details_asked_at TEXT"); // last time the client was asked for the missing event details
   await pool.query("ALTER TABLE leads ADD COLUMN IF NOT EXISTS payment_chased_at TEXT"); // last time the client was reminded about the balance
   await pool.query("ALTER TABLE team ADD COLUMN IF NOT EXISTS profile_updated_at TEXT");
   // "What's new" notes: the highest note number each login / link page has already seen.

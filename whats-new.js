@@ -99,4 +99,6 @@ module.exports = [
     body: "Dashboard and Today are now one screen. Your work is sorted into Do now, This week, Waiting on others and Later, with a button on each line to do it. Add your own dated to-dos at the top, or tap Turn into to-dos on your sticky note. Only you see them. The calendar, alerts and figures are below the list." },
   { n: 47, date: "2027-01-02", for: ["admin", "manager"], title: "🔥 Hot dates: hold your price",
     body: "The CRM now studies every enquiry and marks the coming dates most people are asking for. They show on leads, the calendar and Hot & Wedding Dates, where you can also mark or unmark one yourself. Quoting below your usual rate on a hot date asks you first." },
+  { n: 48, date: "2027-01-02", for: ["admin", "manager"], title: "📋 How ready is each event?",
+    body: "Every coming event now shows a score, such as 6 of 11 ready, and what's still needed: team, travel and the client's details. Tap 💬 Ask client to send one message asking only for what's missing. See all events together from the link at the bottom of Today." },
 ];

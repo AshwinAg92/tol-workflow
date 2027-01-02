@@ -121,25 +121,27 @@
     mine.forEach((c, n) => { if (!b.includes(m[n]) && !out.some((x) => j(x) === m[n])) out.push(c); });
     return out;
   }
-  // What we still need to hear from the client, worked out from what's already filled in.
-  function missing(lead) {
-    const list = listOf(lead), L = logistics(list), who = clientOf(list);
+  // Every detail the client gives us, and whether we have it. The one list behind the requirements message, the readiness
+  // score and the client's short form. people = contacts across a combo's dates; home = no stay or local car needed.
+  function needs(lead, { people, food, stayBooked, home } = {}) {
+    const list = people || listOf(lead), L = logistics(list), who = clientOf(list);
     const has = inc(lead), got = (k) => !!L[k] && !!(L[k].name || L[k].phone);
     return [
-      !lead.venue && "Venue name and full address",
-      !lead.event_time && "Event start time",
-      !lead.soundcheck_time && "Soundcheck time",
-      !(who && (who.name || who.phone)) && "Name and number of the person in charge on the day",
-      !lead.no_travel && !has.includes("hotel") && !got("hotel", "Hotel") && "Hotel name, address and contact",
-      !has.includes("local_transfers") && !got("driver", "Local driver") && "Driver's name and number",
-      !got("sound", "Sound vendor") && "Sound vendor's name and number",
-      !has.includes("food") && !lead.food_notes && "Food arrangements for the team",
+      { id: "venue", short: "venue", label: "Venue name and full address", ok: !!lead.venue },
+      { id: "start", short: "start time", label: "Event start time", ok: !!lead.event_time },
+      { id: "soundcheck", short: "soundcheck time", label: "Soundcheck time", ok: !!lead.soundcheck_time },
+      { id: "person", short: "person in charge", label: "Name and number of the person in charge on the day", ok: !!(who && (who.name || who.phone)) || got("manager") },
+      !lead.no_travel && !home && !has.includes("hotel") && { id: "hotel", short: "hotel", label: "Hotel name, address and contact", ok: got("hotel") || !!stayBooked },
+      !home && !has.includes("local_transfers") && { id: "driver", short: "driver", label: "Driver's name and number", ok: got("driver") },
+      { id: "sound", short: "sound vendor", label: "Sound vendor's name and number", ok: got("sound") },
+      !has.includes("food") && { id: "food", short: "food", label: "Food arrangements for the team", ok: !!(lead.food_notes || food) },
     ].filter(Boolean);
   }
+  const missing = (lead) => needs(lead).filter((x) => !x.ok).map((x) => x.label);
   const PAY_BY = "The full balance is to be paid on the day of the event, before the performance starts.";
   const CANCEL = [
     "If the Client cancels the event for any reason, including natural or unforeseen causes such as weather, illness, bereavement or government orders, the full performance fee remains payable to TOL.",
     "If TOL cancels the performance, TOL will refund the full amount received from the Client.",
   ];
-  return { KINDS, fits, isClient, listOf, split, logistics, clientOf, extrasOf, gather, merge, setClient, setExtras, rebase, same, CANCEL, MEAL_RATE, inc, teamSize, foodOf, rows, missing, PAY_BY };
+  return { KINDS, fits, isClient, listOf, split, logistics, clientOf, extrasOf, gather, merge, setClient, setExtras, rebase, same, CANCEL, MEAL_RATE, inc, teamSize, foodOf, rows, needs, missing, PAY_BY };
 });

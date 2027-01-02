@@ -3195,6 +3195,7 @@ async function renderLeadsLog(main, skipRefresh) {
       const otherDates = comboSiblings.filter((s) => !days.some((d) => d.id === s.id));
       const perDay = combo && l.stage === "Confirmed"; // confirmed dates each keep their own status, team and event window
       const pills = (l) => `
+          ${l.stage === "Confirmed" && l.ready ? `<div style="margin-top:8px;">${readyPill(l)}</div>` : ""}
           ${l.stage === "Confirmed" && canAssignTeam() ? `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">` : ""}
           ${l.stage === "Confirmed" && canAssignTeam() ? (() => {
             const dec = l.team_declined || 0, total = (l.team_total || 0) - dec, acc = l.team_accepted || 0; // a "no" isn't part of the team
@@ -7759,6 +7760,80 @@ const teamNeeded = (l, crew) => {
 };
 const isCrewNotBand = (teamId) => { const m = TEAM.find((t) => t.id === teamId); return !!m && (isSocial(m) || isSupportMember(m)); };
 
+// ---------- Event readiness: one score per coming event, from what's already in the CRM ----------
+// The server sends what the client gives and how travel stands (l.ready); the team and the advance are added here.
+function readiness(l) {
+  if (!l || !l.ready || l.stage !== "Confirmed") return null;
+  const picked = (l.team_total || 0) - (l.team_declined || 0), yes = l.team_accepted || 0, need = Math.max(teamNeeded(l) || 0, 1);
+  const list = [{ id: "team", label: "Team confirmed", short: "team", ok: picked >= need && yes >= picked, note: picked < need ? `${picked} of ${need} picked` : `${picked - yes} yet to confirm` }];
+  if (l.ready.travel !== null) list.push({ id: "travel", label: "Travel sorted", short: "travel", ok: picked > 0 && !l.ready.travel, note: picked ? `${l.ready.travel} still to sort` : "after the team is picked" });
+  if (hasAccountsAccess() && "final_amount" in l) { const m = eventMoney(l); list.push({ id: "advance", label: "Advance received", short: "advance", ok: m.received > 0, note: "nothing received yet" }); }
+  l.ready.ask.forEach((x) => list.push({ ...x, ask: true }));
+  const done = list.filter((x) => x.ok).length;
+  return { list, done, total: list.length, left: list.filter((x) => !x.ok), ask: list.filter((x) => x.ask && !x.ok), all: done === list.length };
+}
+// What the client still has to tell us for the whole booking; a combo's times are named by date.
+function clientAsks(lead) {
+  const dates = comboDates(lead).filter((d) => d.ready), out = [];
+  [...new Set(dates.flatMap((d) => d.ready.ask.map((x) => x.id)))].forEach((id) => dates.forEach((d) => d.ready.ask.filter((x) => x.id === id && !x.ok).forEach((x) => {
+    const text = dates.length > 1 && ["start", "soundcheck"].includes(x.id) ? `${x.label} on ${fmtDate(d.date)}` : x.label;
+    if (!out.includes(text)) out.push(text);
+  })));
+  return out;
+}
+const readyTone = (r, l) => (r.all ? "ok" : FollowPlan.between(todayYmd(), l.date) <= 7 ? "danger" : "warn");
+const readyPill = (l) => { const r = readiness(l); return r ? `<button type="button" class="ready-pill ${readyTone(r, l)}" data-ready="${l.id}" title="${escH(r.all ? "Everything is in place" : "Still needed: " + r.left.map((x) => x.short).join(", "))}">${r.all ? "✅ Ready" : `${r.done} of ${r.total} ready`}</button>` : ""; };
+function readyCardHtml(l) {
+  const r = readiness(l);
+  if (!r) return "";
+  const canAsk = r.ask.length && (l.whatsapp_number || l.phone || CURRENT_USER?.accessLevel === "admin"), asked = l.details_asked_at ? FollowPlan.between(FollowPlan.ymd(l.details_asked_at), todayYmd()) : null;
+  const can = { team: canAssignTeam(), travel: canAssignTeam(), advance: true };
+  return `<div class="card ev-card ready-card" data-tab="details"><div class="ready-top"><b>${r.all ? "✅ Ready" : `${r.done} of ${r.total} ready`}</b><div class="ready-bar" aria-hidden="true"><i class="${readyTone(r, l)}" style="width:${Math.round((r.done / r.total) * 100)}%"></i></div></div>
+    ${r.left.filter((x) => !x.ask).map((x) => `<div class="ready-row"><span>${x.label} <span class="muted small">${escH(x.note)}</span></span>${can[x.id] ? `<button type="button" class="btn-ghost" data-ready-go="${x.id}">${{ team: "Open team", travel: "Open travel", advance: "Payments" }[x.id]}</button>` : ""}</div>`).join("")}
+    ${r.ask.length ? `<div class="ready-row"><span>From the client: <b>${escH(r.ask.map((x) => x.short).join(", "))}</b>${asked !== null ? ` <span class="muted small">asked ${asked <= 0 ? "today" : asked === 1 ? "yesterday" : asked + " days ago"}</span>` : ""}</span>${canAsk ? '<button type="button" class="btn-primary" data-ready-go="ask">💬 Ask client</button>' : ""}</div>` : ""}
+    ${r.done ? `<details class="small"><summary class="muted">Done (${r.done})</summary>${r.list.filter((x) => x.ok).map((x) => `<div>✓ ${x.label}</div>`).join("")}</details>` : ""}</div>`;
+}
+// One message asking only for what's missing. Admins send the short form; a manager's message asks for a reply instead,
+// as the link also opens the client's page with the amounts.
+async function openAskDetailsModal(leadId) {
+  const lead = comboMain(LEADS.find((l) => l.id === leadId)) || LEADS.find((l) => l.id === leadId), asks = clientAsks(lead), root = document.getElementById("modalRoot"), admin = CURRENT_USER?.accessLevel === "admin";
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:520px; max-width:96vw;"><div class="modal-head"><h3>Ask ${escH(lead.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body modal-simple"><p class="muted small" style="margin-top:0;">${admin ? "The link opens a short form with only these details. What they fill in goes straight into the event, and you get an alert." : "Their reply comes on WhatsApp. Fill the details into the event when they answer."}</p>
+    <textarea id="adText" rows="14" aria-label="Message">Preparing…</textarea></div>
+    <div class="modal-foot">${admin ? '<a class="btn-ghost" id="adSee" target="_blank" rel="noopener" style="display:none;">See the form</a>' : ""}<button class="btn-ghost" id="adCopy" disabled>Copy</button><button class="btn-primary" id="adSend" disabled>💬 WhatsApp</button></div></div></div>`;
+  const $ = (s) => root.querySelector(s), close = () => { root.innerHTML = ""; }, ta = $("#adText"), wa = phoneDigits(lead.whatsapp_number || lead.phone || "");
+  $("#closeModal").addEventListener("click", close);
+  $("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  let link = "", note = "";
+  if (admin) {
+    try { const [p, n] = await Promise.all([api(`/api/leads/${lead.id}/client-page`, { method: "POST", body: "{}" }), linkNoteText()]); link = `${location.origin}/event/${p.token}/fill`; note = n; }
+    catch (err) { if (ta.isConnected) ta.value = "Couldn't prepare the link. Please close this and try again."; return; }
+    if (!ta.isConnected) return;
+    $("#adSee").href = link; $("#adSee").style.display = "";
+  }
+  const vars = { firstName: leadFirstName(lead) || "there", events: comboDates(lead).map((d) => `${packageName(d.event_type)} on ${fmtDate(d.date)}`).join(" and "), missing: asks.map((x) => "• " + x).join("\n"), link, linkNote: note };
+  ta.value = admin ? addLinkNote(tplText("ask_details", vars), link, note) : tplText("ask_details_reply", vars);
+  $("#adCopy").disabled = false; $("#adSend").disabled = !wa;
+  if (!wa) $("#adSend").title = "No WhatsApp number saved for this client";
+  const mark = async () => { const r = await api(`/api/leads/${lead.id}/details-asked`, { method: "POST" }); comboDates(lead).forEach((d) => { d.details_asked_at = r.at; }); };
+  $("#adCopy").addEventListener("click", async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(ta.value); } catch { ta.select(); document.execCommand("copy"); } b.textContent = "Copied ✓"; mark().catch(() => {}); });
+  $("#adSend").addEventListener("click", () => { const m = mark(); goWhatsApp(`https://wa.me/${wa}?text=${encodeURIComponent(ta.value)}`); m.catch(() => {}).then(close); });
+}
+// Every coming event with its score, nearest first.
+function openReadinessModal() {
+  const root = document.getElementById("modalRoot"), today = todayYmd();
+  const rows = LEADS.filter((l) => l.date >= today && readiness(l)).sort((a, b) => a.date.localeCompare(b.date)), ready = rows.filter((l) => readiness(l).all).length;
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:680px; max-width:96vw;"><div class="modal-head"><h3>Event readiness</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body modal-simple"><p class="muted small" style="margin-top:0;">${rows.length} coming event${rows.length === 1 ? "" : "s"}, ${ready} fully ready.</p>
+    ${rows.map((l) => { const r = readiness(l), n = FollowPlan.between(today, l.date), asked = l.details_asked_at ? " · asked " + fmtDate(FollowPlan.ymd(l.details_asked_at)) : ""; return `<div class="ready-item"><button type="button" class="dl-main" data-open="${l.id}"><b>${escH(l.name)}</b><span class="muted small">${fmtDate(l.date)} · ${n === 0 ? "today" : n === 1 ? "tomorrow" : "in " + n + " days"}${l.city ? " · " + escH(l.city) : ""}</span><span class="small">${r.all ? "Everything is in place" : "Needs: " + escH(r.left.map((x) => x.short).join(", ")) + asked}</span></button><div class="ready-side"><span class="ready-pill ${readyTone(r, l)}">${r.all ? "✅ Ready" : `${r.done} of ${r.total}`}</span>${r.ask.length && (l.whatsapp_number || l.phone) ? `<button type="button" class="btn-ghost" data-ask="${l.id}">💬 Ask client</button>` : ""}</div></div>`; }).join("") || '<p class="muted">No coming events.</p>'}</div></div></div>`;
+  const close = () => { root.innerHTML = ""; }, later = (fn) => { close(); whenModalCloses(() => setTimeout(() => { if (!root.children.length) openReadinessModal(); })); fn(); };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  root.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => { close(); openEvent(b.dataset.open); }));
+  root.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", () => later(() => openAskDetailsModal(b.dataset.ask))));
+}
+document.addEventListener("click", (e) => { const b = e.target.closest?.("button[data-ready]"); if (b) { e.stopPropagation(); openEvent(b.dataset.ready); } });
+
 // The one way into a booked event: everything about it in one window, in tabs. A lead that isn't
 // booked yet — or a login that can't plan teams — gets the lead's Details window instead.
 function openEvent(leadId, tab = "details") {
@@ -7919,7 +7994,7 @@ function eventHubHtml(lead) {
       <div class="section-label" style="margin-top:0;">Messages &amp; files</div>
       <div class="ev-grid">${fileButtons.join("")}</div>
     </div>`;
-  return overview + money + files;
+  return readyCardHtml(lead) + overview + money + files;
 }
 
 // Each button opens its own window; closing it comes back here on the same tab.
@@ -8003,6 +8078,11 @@ function wireEventHub(root, lead) {
       if (b) b.outerHTML = '<div class="muted small" style="margin-top:4px;">🔒 This day is marked full — the enquiry form shows it as booked.</div>';
     } catch (err) { alert(err.message); }
   });
+  root.querySelectorAll("[data-ready-go]").forEach((b) => b.addEventListener("click", () => {
+    const go = b.dataset.readyGo;
+    if (go === "team") { teamWindowState = { leadId: lead.id, tab: "team" }; return openAssignTeamModal(lead.id); }
+    open(() => (go === "travel" ? openTravelPlanModal(lead.id) : go === "advance" ? openLeadPaymentsModal(lead.id) : openAskDetailsModal(lead.id)))();
+  }));
   on("edit", open(() => openEditLeadModal(lead.id)));
   on("payments", open(() => openLeadPaymentsModal(lead.id)));
   on("payments2", open(() => openLeadPaymentsModal(lead.id)));
@@ -12929,8 +13009,11 @@ function dailyItems(d) {
   if (d.refunds) ["ask", "waiting"].forEach((kind) => (d.refunds[kind] || []).forEach((x) => add(kind === "ask" ? "now" : "wait", "refunds", "↩", kind === "ask" ? "Refunds to note" : "Refunds on their way", { title: x.head, meta: x.leadName ? x.leadName + " · " + fmtDate(x.leadDate) : "General", detail: kind === "ask" ? inr(x.price) + " paid, refund not noted" : inr(x.amount) + " expected", tone: "warn", open: async () => { if (await openRefundModal(x.expenseId ? { expenseId: x.expenseId } : { sharedCostId: x.sharedCostId })) refreshDaily(); }, act: kind === "ask" ? "Enter refund" : "Received" })));
   if (d.teamPay) todayArtistsToPay(d.teamPay).forEach((r) => add("now", "artistpay", "💸", "Artists to pay", { title: r.title, meta: r.meta, detail: r.detail, tone: "danger", open: () => openTeamPayFor(r.artistId), act: "Pay" }));
   if (planner || hasLeadsAccess()) upcoming.filter((l) => daysTo(l.date) <= 30).forEach((l) => {
-    const missing = [!l.event_time && "start time", !l.venue && "venue", !leadContactCount(l) && "on-site contact"].filter(Boolean), n = daysTo(l.date);
-    if (missing.length) add(n <= 7 ? "now" : n <= 14 ? "week" : "later", "details", "📍", "Event details missing", { title: l.name, meta: about(l), detail: "No " + missing.join(", "), tone: n <= 7 ? "danger" : "warn", open: openOne(l, "details"), act: planner ? "Fill in" : "Open" });
+    const r = readiness(l); if (!r || !r.ask.length) return;
+    const main = comboMain(l) || l; if (main !== l && main.ready && main.date >= today && readiness(main)?.ask.length && daysTo(main.date) <= 30) return; // a combo is asked once
+    const n = daysTo(l.date), ago = l.details_asked_at ? daysTo(FollowPlan.ymd(l.details_asked_at)) : null, waiting = ago !== null && ago > -3 && n > 2, names = r.ask.map((x) => x.short), canAsk = !!(l.whatsapp_number || l.phone);
+    add(waiting ? "wait" : n <= 7 ? "now" : n <= 14 ? "week" : "later", waiting ? "detailswait" : "details", "📍", waiting ? "Event details, client asked" : "Event details missing", { title: l.name, meta: about(l), detail: r.done + " of " + r.total + " ready. Needs " + names.slice(0, 3).join(", ") + (names.length > 3 ? " +" + (names.length - 3) : "") + (waiting ? ", asked " + inDays(ago) : ""), tone: n <= 7 ? "danger" : "warn", open: openOne(l, "details"), act: canAsk ? "💬 Ask" : planner ? "Fill in" : "Open",
+      run: canAsk ? () => { modal(() => openAskDetailsModal(l.id))(); return false; } : null });
   });
   if (money) LEADS.filter((l) => l.food_estimate > 0 && comboDates(l).every((x) => x.date < today) && l.stage !== "Cancelled").forEach((l) => add("week", "food", "🍽", "Enter food bills", { title: l.name, meta: about(l), detail: inr(l.food_estimate) + " is still an estimate", tone: "warn", open: modal(() => openLeadPaymentsModal(l.id)), act: "Enter bills" }));
   // Money still open on a played event is already listed above, so only the rest of the wrap-up shows here.
@@ -12978,7 +13061,8 @@ function paintDaily() {
       return '<section class="dl-group"><div class="dl-head"><span aria-hidden="true">' + g.icon + "</span><b>" + g.head + '</b><span class="muted small">' + (g.rows.filter((x) => !x.done).length || "") + "</span>" + (ids.length > 1 ? '<button type="button" class="link-btn" data-dl-all>Go through all ' + ids.length + "</button>" : "") + "</div>"
         + (all ? g.rows : g.rows.slice(0, TODAY_ROWS_SHOWN)).map(row).join("") + (g.rows.length > TODAY_ROWS_SHOWN ? '<button type="button" class="link-btn dl-more" data-dl-more="' + key + '">' + (all ? "Show fewer" : "Show all " + g.rows.length) + "</button>" : "") + "</section>";
     }).join("") : '<p class="muted dl-empty">' + (dailyData.failed ? "Nothing else found." : DAILY_TABS.find((t) => t[0] === dailyTab)[2]) + "</p>")
-    + (dailyTab === "later" && far ? '<button type="button" class="link-btn dl-more" data-dl-desk>🧳 ' + far + " event" + (far === 1 ? "" : "s") + " in all still need travel: open Travel Desk</button>" : "") + "</div>";
+    + (dailyTab === "later" && far ? '<button type="button" class="link-btn dl-more" data-dl-desk>🧳 ' + far + " event" + (far === 1 ? "" : "s") + " in all still need travel: open Travel Desk</button>" : "")
+    + (LEADS.some((l) => l.date >= todayYmd() && l.ready) ? '<button type="button" class="link-btn dl-more" data-dl-ready>📋 See how ready every event is</button>' : "") + "</div>";
   const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => b.addEventListener("click", async () => { try { b.disabled = true; await fn(b); } catch (err) { alert(err.message); } b.disabled = false; }));
   on("[data-dl-tab]", (b) => { dailyTab = b.dataset.dlTab; paintDaily(); });
   on("[data-dl-more]", (b) => { todayExpanded[b.dataset.dlMore] = !todayExpanded[b.dataset.dlMore]; paintDaily(); });
@@ -12986,6 +13070,7 @@ function paintDaily() {
   on("[data-dl-act]", async (b) => { const x = items[b.dataset.dlAct]; if (!x.run) return x.open(); if ((await x.run()) !== false) await refreshDaily(); });
   on("[data-dl-side]", async (b) => { if ((await items[b.dataset.dlSide].side.run()) !== false) await refreshDaily(); });
   on("[data-dl-all]", () => openBulkWhatsappFollowupModal(items.filter((x) => x.g === "followups" && x.run).map((x) => x.lead.id), null, refreshDaily));
+  on("[data-dl-ready]", () => { refreshDailyAfterModal(); openReadinessModal(); });
   on("[data-dl-desk]", () => { currentTab = "traveldesk"; window.__deskSearch = ""; travelDeskTab = "arrange"; renderNav(); renderMain(); });
   box.querySelectorAll("[data-dl-tick]").forEach((c) => c.addEventListener("change", async () => {
     const t = items[c.dataset.dlTick].todo; c.disabled = true;
@@ -17891,6 +17976,18 @@ const TEMPLATE_META = {
     description: "Sent when sharing a tech rider with an on-site contact (usually the sound manager).",
     placeholders: ["nameClause", "label", "experience", "date", "whereClause", "soundcheckClause", "eventTimeClause", "link"],
     default: "Hi{nameClause}, sharing the {label} for {experience} on {date}{whereClause}{soundcheckClause}{eventTimeClause}.\n\n📎 {label}: {link}\n\nPlease go through it and let us know if anything needs a change.\n\nTogether, Out Loud",
+  },
+  ask_details: {
+    label: "Client — ask for missing details",
+    description: "Sent with \"💬 Ask client\" on an event's readiness. {missing} lists only what we don't have; {link} opens a short form with just those.",
+    placeholders: ["firstName", "events", "missing", "link", "linkNote"],
+    default: "Hi {firstName} 🙏 We're getting everything ready for your {events}, and need a few details from you:\n\n{missing}\n\nPlease fill them in here. It takes about 2 minutes, and anything that isn't decided yet can be left blank:\n{link}\n\nTogether, Out Loud",
+  },
+  ask_details_reply: {
+    label: "Client — ask for missing details (managers)",
+    description: "The same request when a manager sends it: the client replies on WhatsApp instead of using the link.",
+    placeholders: ["firstName", "events", "missing"],
+    default: "Hi {firstName} 🙏 We're getting everything ready for your {events}, and need a few details from you:\n\n{missing}\n\nPlease reply here with what you know. Anything that isn't decided yet can come later.\n\nTogether, Out Loud",
   },
   client_page: {
     label: "Client — event page link",

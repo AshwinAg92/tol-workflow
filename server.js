@@ -1294,6 +1294,45 @@ app.patch("/api/pricing", requireAuth, requireAdmin, async (req, res) => {
 });
 
 // ---------- Leads ----------
+// ---------- Event readiness: what each coming event still needs ----------
+// The client's details per date (see Agreement.needs). rows = a booking's live dates, the main one first.
+async function clientNeeds(groups) {
+  const ids = groups.flat().map((l) => l.id);
+  const legs = ids.length ? (await pool.query("SELECT lead_id, mode, status FROM travel_legs WHERE lead_id = ANY($1)", [ids])).rows : [];
+  const out = new Map();
+  for (const rows of groups) {
+    const main = rows[0], mine = legs.filter((g) => rows.some((l) => l.id === g.lead_id)), stays = mine.filter((g) => g.mode === "stay");
+    const shared = { people: Agreement.gather(rows), food: (rows.find((l) => l.food_notes) || {}).food_notes, stayBooked: stays.length > 0 && stays.every((g) => ["booked", "self_arranged"].includes(g.status)),
+      home: !mine.length && /siliguri/i.test(main.city || "") };
+    const venue = (rows.find((l) => l.venue) || {}).venue;
+    rows.forEach((l) => out.set(l.id, Agreement.needs({ ...l, venue: l.venue || venue, rate_inclusions: main.rate_inclusions, rate_type: main.rate_type }, shared)));
+  }
+  return out;
+}
+// Added to every coming confirmed event in the leads list: { ask: [what the client gives], travel: people or tickets not sorted (null = no travel) }.
+async function readinessByLead(rows) {
+  const today = FollowPlan.ymd(new Date().toISOString());
+  const live = rows.filter((l) => l.stage === "Confirmed" && l.date && l.date >= today), groups = {};
+  live.forEach((l) => (groups[l.combo_group_id || l.id] = groups[l.combo_group_id || l.id] || []).push(l));
+  const sets = Object.values(groups).map((g) => g.sort((a, b) => (b.is_combo_primary || 0) - (a.is_combo_primary || 0) || a.date.localeCompare(b.date)));
+  const [needs, gaps] = await Promise.all([clientNeeds(sets), travelGaps({ days: 3650, ticketDays: 3650 })]);
+  const out = {};
+  sets.forEach((g) => g.forEach((l) => {
+    const ids = g.map((x) => x.id);
+    out[l.id] = { ask: needs.get(l.id), travel: g.some((x) => x.no_travel) ? null : gaps.filter((x) => ids.includes(x.leadId)).length };
+  }));
+  return out;
+}
+app.post("/api/leads/:id/details-asked", requireAuth, requireAnySection(["leads", "assign_team"]), async (req, res) => {
+  const ids = await comboLeadIds(req.params.id), at = new Date().toISOString();
+  const mine = isScopedManager(req.user) ? await assignedLeadIdSet(req.user) : null;
+  if (mine && !ids.some((id) => mine.has(id))) return res.status(404).json({ error: "Event not found" });
+  const r = await pool.query("UPDATE leads SET details_asked_at = $1 WHERE id = ANY($2) RETURNING name", [at, ids]);
+  if (!r.rowCount) return res.status(404).json({ error: "Event not found" });
+  logActivity(req, `Asked ${r.rows[0].name} for the missing event details`, req.params.id);
+  res.json({ ok: true, at });
+});
+
 app.get("/api/leads", requireAuth, async (req, res) => {
   const ask = (sql) => pool.query(sql).then((r) => r.rows);
   const [rows, paymentSums, dueReimbursementSums, refundSums, foodEstimates, lastQuoted, teamCounts, travelCounts] = await Promise.all([
@@ -1366,8 +1405,10 @@ app.get("/api/leads", requireAuth, async (req, res) => {
       if (hits.length) travelClashByLead[l.id] = hits.slice(0, 2).map((g) => ({ lead: g.lead_name, from: (g.from_city || "").trim(), to: (g.to_city || "").trim(), start: g.d1, end: g.d2 && g.d2 >= g.d1 ? g.d2 : g.d1 }));
     });
   }
+  const ready = await readinessByLead(rows).catch((err) => { console.error("Readiness failed (not fatal):", err.message); return {}; });
   const withReceived = rows.map((l) => ({
     ...l,
+    ready: ready[l.id] || null,
     travel_clash: travelClashByLead[l.id] || null,
     travel_total: travelByLead[l.id]?.total || 0,
     travel_booked: travelByLead[l.id]?.booked || 0,
@@ -1407,7 +1448,7 @@ app.get("/api/leads", requireAuth, async (req, res) => {
     if (isScopedManager(req.user)) visible = visible.filter((l) => ["Confirmed", "Completed"].includes(l.stage));
   }
   const withCounts = userHasSection(req.user, "assign_team")
-    ? (l) => ({ ...restrictedLeadView(l), team_total: l.team_total, team_accepted: l.team_accepted, team_declined: l.team_declined, team_crew: l.team_crew, travel_total: l.travel_total, travel_booked: l.travel_booked, travel_done: l.travel_done })
+    ? (l) => ({ ...restrictedLeadView(l), ready: l.ready, details_asked_at: l.details_asked_at, no_travel: l.no_travel, team_total: l.team_total, team_accepted: l.team_accepted, team_declined: l.team_declined, team_crew: l.team_crew, travel_total: l.travel_total, travel_booked: l.travel_booked, travel_done: l.travel_done })
     : restrictedLeadView;
   res.json(visible.map(withCounts));
 });
@@ -8539,6 +8580,58 @@ app.post("/event/:token/money", async (req, res) => {
   }
   moneyTries.delete(s.token);
   res.json({ html: await eventMoneyHtml(s, lead, await comboLeadIds(s.lead_id)) });
+});
+// The short version of the client's page: only the details we don't have yet, nothing else to read or scroll past.
+// It saves through the same /details as the full page. Anything left blank is simply asked again next time.
+app.get("/event/:token/fill", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  const host = `https://${req.headers["x-forwarded-host"] || req.get("host")}`;
+  const shell = (body, title = "Your event details") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${title} — Together, Out Loud</title>
+<meta property="og:type" content="website"><meta property="og:site_name" content="Together, Out Loud"><meta property="og:title" content="A few details for your event — Together, Out Loud"><meta property="og:description" content="Takes about 2 minutes, on our own website."><meta property="og:image" content="${host}/og-image.png?v=3">
+<link rel="icon" href="/logo-icon.png"><link rel="stylesheet" href="/feel.css"><style>*{box-sizing:border-box}body{font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;margin:0;padding:18px 18px 40px;font-size:16px;line-height:1.45}.w{max-width:560px;margin:0 auto}h1{font-size:23px;margin:18px 0 6px}.m{color:#7A6A55;font-size:14px}
+.c{background:#fff;border:1px solid #E9DFCF;border-radius:14px;padding:14px 16px;margin-top:12px}.c>label,.c>b{display:block;font-weight:bold;margin-bottom:8px}.f{width:100%;font:inherit;padding:11px 12px;border:1px solid #D9C9AE;border-radius:10px;background:#FFFDF8;color:inherit}.f:focus{outline:2px solid #C1602B;outline-offset:1px}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btn{display:block;width:100%;text-align:center;text-decoration:none;background:#B5541C;color:#fff;border:0;border-radius:12px;padding:14px;font:inherit;font-size:17px;font-weight:bold;cursor:pointer;margin-top:16px}.btn:disabled{opacity:.6}.ln{color:#B5541C}</style></head><body><div class="w">
+<div style="display:flex;gap:12px;align-items:center"><img src="/logo-icon.png" alt="" style="width:50px;height:50px;border-radius:12px"><div><b>Together, Out Loud</b><div class="m">Prakriti Modi &amp; Ashwin Agarwal</div><div style="font-size:13px;color:#1C7A80"><b>✓ Official event page</b></div></div></div>${body}</div></body></html>`;
+  const s = await loadClientPage(req.params.token);
+  if (!s) return res.status(404).send(shell(`<h1>This link is no longer available</h1><p class="m">It may have expired or been replaced. Please ask Together, Out Loud for a fresh link.</p>`));
+  const rows = (await pool.query("SELECT * FROM leads WHERE id = ANY($1) AND stage <> 'Cancelled' ORDER BY (id = $2) DESC, date ASC", [await comboLeadIds(s.lead_id), s.lead_id])).rows;
+  const needs = await clientNeeds([rows]), main = rows[0], combo = rows.length > 1, full = `/event/${encodeURIComponent(req.params.token)}`;
+  const byDate = [...rows].sort((a, b) => String(a.date).localeCompare(String(b.date))), day = (l) => (l.date ? fmtWall(String(l.date).slice(0, 10)) : "");
+  const lacks = (id, l = main) => (needs.get(l.id) || []).some((x) => x.id === id && !x.ok);
+  const first = escHtml(String(main.first_name || main.name || "").trim().split(/\s+/)[0]);
+  const about = byDate.map((l) => `${escHtml(packageName(l.event_type))}${l.date ? ` · ${escHtml(day(l))}` : ""}`).join("<br>") + (main.city ? `<br>${escHtml(main.city)}` : "");
+  const times = (id, cls, title, hint) => { const list = byDate.filter((l) => lacks(id, l)); return list.length ? `<div class="c"><b>${title}</b>${list.map((l) => `<label style="display:block;margin-top:${combo ? 8 : 0}px">${combo ? `<span class="m">${escHtml(day(l))}, ${escHtml(packageName(l.event_type))}</span>` : ""}<input class="f ${cls}" type="time" data-lead="${escHtml(l.id)}" aria-label="${title}"></label>`).join("")}${hint ? `<div class="m" style="margin-top:6px">${hint}</div>` : ""}</div>` : ""; };
+  const pair = (k, title, ph, more = "") => `<div class="c"><b>${title}</b><div class="two"><input class="f" data-k="${k}" data-f="name" maxlength="80" placeholder="${ph}" aria-label="${title}: name"><input class="f" data-k="${k}" data-f="phone" type="tel" maxlength="30" placeholder="Phone" aria-label="${title}: phone"></div>${more}</div>`;
+  const cards = [
+    lacks("venue") ? `<div class="c"><label for="fVenue">📍 Venue name and full address</label><textarea class="f" id="fVenue" rows="2" maxlength="400" placeholder="A Google Maps link is fine too"></textarea></div>` : "",
+    times("start", "t-start", "🕖 When does the performance start?"),
+    times("soundcheck", "t-sc", "🎚 Soundcheck time", "We need 60 minutes at the venue before guests arrive. Leave it blank if it isn't decided."),
+    lacks("person") ? pair("person", "🙋 Who should we call on the day?", "Name") : "",
+    lacks("hotel") ? pair("hotel", "🏨 Hotel for the team", "Hotel name", `<input class="f" data-k="hotel" data-f="address" maxlength="300" placeholder="Hotel address" aria-label="Hotel address" style="margin-top:10px">`) : "",
+    lacks("driver") ? pair("driver", "🚗 Driver for pick-ups and drops", "Driver's name") : "",
+    lacks("sound") ? pair("sound", "🔊 Sound vendor", "Name") : "",
+    lacks("food") ? `<div class="c"><label for="fFood">🍽 Food for the team (pure vegetarian)</label><textarea class="f" id="fFood" rows="2" maxlength="600" placeholder="e.g. Lunch at the hotel, dinner at the venue after the show"></textarea></div>` : "",
+  ].filter(Boolean);
+  if (!cards.length) return res.send(shell(`<h1>All set, ${first} 🙏</h1><div class="m">We have everything we need from you for now.</div><div class="c">${about}</div><a class="btn" href="${full}">Open your full event page</a><p class="m">To change something, or to message us, use your event page.</p>`));
+  res.send(shell(`<h1>Hi ${first}, ${cards.length === 1 ? "one detail" : `${cards.length} details`} ${req.query.saved ? "left" : "needed"}</h1>
+    <div class="m">${req.query.saved ? "✓ Saved, thank you. You can fill in the rest now, or come back to this link later." : "Fill in what you know. Anything that isn't decided yet can be left blank, and you can come back to this link later."}</div>
+    <div class="c m">${about}</div><form id="ff" onsubmit="return false">${cards.join("")}<button class="btn" id="fSave" type="submit">Save</button><div id="fMsg" role="status" style="margin-top:10px;color:#A6432B"></div></form>
+    <p class="m">🔒 This is our own website, togetheroutloud.in. We never ask for an OTP, PIN or card details. <a class="ln" href="${full}">Open your full event page</a></p>
+<script src="/phone.js"></script><script>
+(function(){ var f=document.getElementById("ff"), msg=document.getElementById("fMsg"), b=document.getElementById("fSave");
+  f.onsubmit=function(){ var val=function(id){var e=document.getElementById(id);return e?e.value.trim():""}, any=false, times={}, lo={}, who={};
+    f.querySelectorAll("input,textarea").forEach(function(i){ if(i.value.trim()) any=true; });
+    if(!any){ msg.textContent="Please fill in at least one detail."; return false; }
+    f.querySelectorAll(".t-start,.t-sc").forEach(function(i){ var k=i.getAttribute("data-lead"); times[k]=times[k]||{}; times[k][i.classList.contains("t-sc")?"soundcheckTime":"eventTime"]=i.value; });
+    f.querySelectorAll("[data-k]").forEach(function(i){ var k=i.getAttribute("data-k"), t=k==="person"?who:(lo[k]=lo[k]||{}); t[i.getAttribute("data-f")]=i.value; });
+    b.disabled=true; b.textContent="Saving…"; msg.textContent="";
+    fetch(${JSON.stringify(full + "/details")},{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({venue:val("fVenue"),food:val("fFood"),times:times,logistics:lo,contactName:who.name||"",contactPhone:who.phone||""})})
+      .then(function(r){return r.json().then(function(j){if(!r.ok) throw new Error(j.error||"Could not save. Please try again.");});})
+      .then(function(){ location.replace(location.pathname+"?saved=1"); window.scrollTo(0,0); })
+      .catch(function(e){ msg.textContent=e.message; b.disabled=false; b.textContent="Save"; });
+    return false; }; })();
+</script>`));
 });
 app.get("/event/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
