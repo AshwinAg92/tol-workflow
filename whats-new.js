@@ -97,4 +97,6 @@ module.exports = [
     body: "Leads → 🌱 Second chance lists closed enquiries whose date is still ahead and still free, with a message ready for each. Today suggests 5 a day. Follow-ups are now spaced by how far away the event is, each one says something different, and a lead waits for a reply before it closes." },
   { n: 46, date: "2027-01-02", for: ["admin", "manager"], title: "☀️ One daily screen: Today",
     body: "Dashboard and Today are now one screen. Your work is sorted into Do now, This week, Waiting on others and Later, with a button on each line to do it. Add your own dated to-dos at the top, or tap Turn into to-dos on your sticky note. Only you see them. The calendar, alerts and figures are below the list." },
+  { n: 47, date: "2027-01-02", for: ["admin", "manager"], title: "🔥 Hot dates: hold your price",
+    body: "The CRM now studies every enquiry and marks the coming dates most people are asking for. They show on leads, the calendar and Hot & Wedding Dates, where you can also mark or unmark one yourself. Quoting below your usual rate on a hot date asks you first." },
 ];

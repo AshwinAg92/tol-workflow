@@ -30,6 +30,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const Agreement = require("./public/agreement.js");
 const FollowPlan = require("./public/followup-plan.js");
+const { studyDates } = require("./hot-dates");
 const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const nodemailer = require("nodemailer");
@@ -2770,6 +2771,55 @@ app.delete("/api/panchang/dates/:date", requireAuth, requireAdmin, async (req, r
   logActivity(req, `Removed ${req.params.date} from wedding muhurat dates`, null);
   res.json({ ok: true });
 });
+
+// ---------- Hot dates: coming dates many people ask for, where we don't lower our price (hot-dates.js) ----------
+async function studyHotDates() {
+  await ensurePanchangSeeded();
+  const [leads, muhurat, saved] = await Promise.all([
+    pool.query("SELECT id, name, phone, whatsapp_number, date, alt_date, stage, created_at FROM leads"),
+    pool.query("SELECT date FROM panchang_dates"),
+    pool.query("SELECT date, level, pin, told_at FROM hot_dates"),
+  ]);
+  const pins = {};
+  saved.rows.forEach((r) => { if (r.pin) pins[r.date] = r.pin; });
+  const today = FollowPlan.ymd(new Date().toISOString());
+  return { ...studyDates({ leads: leads.rows, muhurat: muhurat.rows.map((r) => r.date), pins, today }), saved: saved.rows };
+}
+app.get("/api/hot-dates", requireAuth, requireAnySection(["leads", "quotation"]), async (req, res) => {
+  const { dates, study } = await studyHotDates();
+  res.json({ dates, study });
+});
+app.put("/api/hot-dates/:date", requireAuth, requireAdmin, async (req, res) => {
+  const date = String(req.params.date), pin = (req.body || {}).pin || null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date + "T00:00:00Z"))) return res.status(400).json({ error: "Invalid date" });
+  if (![null, "hot", "normal"].includes(pin)) return res.status(400).json({ error: "Choose hot, normal or automatic" });
+  const now = new Date().toISOString();
+  await pool.query(`INSERT INTO hot_dates (date, pin, updated_at) VALUES ($1,$2,$3)
+    ON CONFLICT (date) DO UPDATE SET pin = EXCLUDED.pin, updated_at = EXCLUDED.updated_at`, [date, pin, now]);
+  logActivity(req, pin === "hot" ? `Marked ${date} as a hot date` : pin === "normal" ? `Marked ${date} as not a hot date` : `Set ${date} back to automatic demand`, null);
+  res.json({ ok: true });
+});
+// Every hour: note each date's level and tell the admins, once per date, when one turns hot. The first run only notes them.
+async function watchHotDates() {
+  try {
+    const { dates, saved } = await studyHotDates();
+    const was = new Map(saved.map((r) => [r.date, r])), first = !saved.some((r) => r.level || r.told_at);
+    const now = new Date().toISOString(), fresh = [];
+    for (const d of dates) {
+      const old = was.get(d.date), tell = d.level === "hot" && !(old && old.told_at);
+      if (tell && !first && d.pin !== "hot" && !d.booked) fresh.push(d);
+      if (!old || old.level !== d.level || tell) await pool.query(`INSERT INTO hot_dates (date, level, told_at, updated_at) VALUES ($1,$2,$3,$4)
+        ON CONFLICT (date) DO UPDATE SET level = EXCLUDED.level, told_at = COALESCE(hot_dates.told_at, EXCLUDED.told_at), updated_at = EXCLUDED.updated_at`, [d.date, d.level, tell ? now : null, now]);
+    }
+    const seen = new Set(dates.map((d) => d.date));
+    for (const r of saved) if (r.level && !seen.has(r.date)) await pool.query("UPDATE hot_dates SET level = NULL, updated_at = $2 WHERE date = $1", [r.date, now]);
+    if (fresh.length) {
+      const day = (d) => new Date(d + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      await pool.query("INSERT INTO admin_notifications (id, message, assignment_id, audience, created_at) VALUES ($1,$2,NULL,'admin',$3)",
+        [uuid(), `🔥 ${fresh.map((d) => `${day(d.date)} (${d.people} people asked)`).join(", ")} ${fresh.length > 1 ? "are now hot dates" : "is now a hot date"}. Hold your price.`, now]);
+    }
+  } catch (err) { console.error("Hot dates check failed (not fatal):", err.message); }
+}
 
 app.get("/api/public/site-content/:key", async (req, res) => {
   const { key } = req.params;
@@ -11571,6 +11621,8 @@ ready.then(async () => {
   setInterval(autoCloseNearDateLeads, 60 * 60 * 1000);
   closeQuietLeads();
   setInterval(closeQuietLeads, 60 * 60 * 1000);
+  watchHotDates();
+  setInterval(watchHotDates, 60 * 60 * 1000);
   sendDayBeforeReminders();
   setInterval(sendDayBeforeReminders, 30 * 60 * 1000);
   upgradeOldTravelAlerts().catch((e) => console.error("Upgrading old travel alerts failed (not fatal):", e.message));

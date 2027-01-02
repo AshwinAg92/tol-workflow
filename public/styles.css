@@ -1224,3 +1224,10 @@ body:has(#modalRoot .modal-overlay) .float-cal-launcher { display:none; }
   .nt-row [data-nt-title] { flex:1 1 calc(100% - 40px); } .nt-row [data-nt-due] { flex:0 1 180px; width:180px; margin-left:34px; }
   .dl-row { flex-wrap:wrap; } .dl-main { flex:1 1 60%; }
 }
+
+/* Hot dates */
+.hot-pill { display:inline-block; border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; background:#FBEFD9; color:#8A5A1F; }
+.hot-pill.hot { background:#F7E0D2; color:#8F3A12; }
+.hot-note { background:#FBEFD9; color:#7A3E1C; border-left:3px solid #C1602B; border-radius:6px; padding:8px 12px; font-size:13px; line-height:1.5; margin:10px 0 4px; }
+.hot-note.low { background:#F7E4DF; color:#A6432B; border-left-color:#A6432B; }
+.cal-hot { font-size:11px; }

@@ -120,6 +120,27 @@ function dateWarningLines(lead) {
   if (t) lines.push(`Team is travelling for ${t}`);
   return lines;
 }
+// ---------- Hot dates: in-demand dates where we hold our price (worked out on the server, hot-dates.js) ----------
+let HOT = { dates: [], study: {} };
+async function loadHotDates() { HOT = await api("/api/hot-dates").catch(() => HOT); }
+const hotOn = (date) => { const h = date && HOT.dates.find((x) => x.date === date); return h && h.level ? h : null; };
+const isHot = (date) => hotOn(date)?.level === "hot";
+const hotWhy = (h) => [h.people ? `${h.people} ${h.people === 1 ? "person" : "people"} asked` : "", h.recent >= 3 ? `${h.recent} in the last 2 weeks` : "", h.muhurat ? "wedding date" : "", h.early && h.people ? "more likely to ask" : "", h.pin === "hot" ? "marked by you" : ""].filter(Boolean).join(" · ");
+const hotPill = (date) => { const h = hotOn(date); return h ? `<span class="hot-pill ${h.level}" title="${escH(hotWhy(h))}">${h.level === "hot" ? "🔥 Hot date" : "Filling up"} · ${h.people} asked</span>` : ""; };
+// "14th September 2026" or "27 Feb 2027" as typed in a quote → 2027-02-27.
+const typedYmd = (s) => { const t = new Date(String(s || "").replace(/(\d)(st|nd|rd|th)\b/gi, "$1")); return isNaN(t) ? "" : `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+// A note under an amount box while the figure is below the quote on a hot date.
+function wireHotPrice(input, lead) {
+  const days = cardDates(lead).filter((d) => isHot(d.date)), quoted = Number(lead.quote_amount || 0);
+  if (!input || !days.length) return;
+  const box = document.createElement("div");
+  input.insertAdjacentElement("afterend", box);
+  const draw = () => {
+    const low = quoted && Number(input.value) > 0 && Number(input.value) < quoted;
+    box.innerHTML = `<div class="hot-note${low ? " low" : ""}">🔥 <b>${days.map((d) => fmtDate(d.date)).join(", ")}</b> is in demand (${escH(hotWhy(hotOn(days[0].date)))}). ${low ? `This is ${inr(quoted - Number(input.value))} below your quote of ${inr(quoted)}.` : "Hold your price."}</div>`;
+  };
+  input.addEventListener("input", draw); draw();
+}
 // Live warning under the Event date field of the New / Edit lead forms.
 function wireDateWarn(root, excludeId, comboGroupId) {
   const input = root.querySelector("#mDate");
@@ -139,7 +160,8 @@ function wireDateWarn(root, excludeId, comboGroupId) {
     if (clashes.length) lines.push(`Already on this date: ${clashes.map((o) => `${o.name} (${dayLabelOf(o)}${sameDayWhy(me, o) ? " — " + sameDayWhy(me, o) : ""})`).join(", ")}`);
     if (fits.length) lines.push(`✓ Fits alongside: ${fits.map((o) => `${o.name} (${dayLabelOf(o)})`).join(", ")}`);
     if (b) lines.push(`This date is blocked${b.reason ? " (" + b.reason + ")" : ""}`);
-    box.innerHTML = lines.length ? `<div style="background:${lines.every((l) => l.startsWith("✓")) ? "#EAF5F1" : "#FFF4E5"}; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin:-4px 0 10px;">${lines.map((l) => (l.startsWith("✓") ? l : "\u26A0\uFE0F " + l)).join("<br>")}</div>` : "";
+    const hot = hotOn(d) ? `<div style="margin:-4px 0 10px;">${hotPill(d)}</div>` : "";
+    box.innerHTML = hot + (lines.length ? `<div style="background:${lines.every((l) => l.startsWith("✓")) ? "#EAF5F1" : "#FFF4E5"}; color:#8A5A1F; padding:6px 10px; border-radius:6px; font-size:12.5px; margin:-4px 0 10px;">${lines.map((l) => (l.startsWith("✓") ? l : "\u26A0\uFE0F " + l)).join("<br>")}</div>` : "");
   };
   input.addEventListener("input", update);
   input.addEventListener("change", update);
@@ -175,6 +197,7 @@ function followStep(lead) {
   const n = lead.followup_count || 0, limit = parseInt(MESSAGE_TEMPLATES.auto_close_followup_threshold, 10) || 5;
   const last = ["New", "Follow-up"].includes(lead.stage) && (MESSAGE_TEMPLATES.auto_close_after_followups ?? "true") !== "false" && n === limit - 1 && n > 0;
   const step = last ? FOLLOW_STEPS[4] : (n < 4 && FOLLOW_STEPS[n]) || FOLLOW_STEPS[0];
+  if (step[0] === "followup_options" && isDateFree(lead) && cardSome(lead, (d) => isHot(d.date) && hotOn(d.date).people >= 3)) return ["followup_hot", "Date in demand"]; // don't invite a lower price on a hot date
   return step[0] === "followup_date_open" && !isDateFree(lead) ? FOLLOW_STEPS[0] : step;
 }
 function followVars(lead) {
@@ -206,7 +229,7 @@ function secondChanceLeads() {
 }
 const scSentToday = () => leadCards(LEADS).filter((l) => l.second_chance_at && FollowPlan.ymd(l.second_chance_at) === todayYmd()).length;
 const SC_DAILY = 5; // how many Today suggests each day
-function scText(l) { return tplText(scGroup(l) === "budget" ? "second_chance_budget" : "second_chance", followVars(l)); }
+function scText(l) { return tplText(scGroup(l) === "budget" && !cardSome(l, (d) => isHot(d.date)) ? "second_chance_budget" : "second_chance", followVars(l)); }
 function openSecondChanceModal({ focus, onClose } = {}) {
   const root = document.getElementById("modalRoot");
   let done = false, tab = focus ? scGroup(LEADS.find((l) => l.id === focus) || {}) || "quiet" : "quiet", open = focus || null, shown = 25;
@@ -805,7 +828,7 @@ const NAV = [
   { id: "teampay", label: "Team Manager" },
   { id: "tasks", label: "Chats" },
   { id: "calendar", label: "Calendar" },
-  { id: "panchang", label: "Wedding Dates" },
+  { id: "panchang", label: "Hot & Wedding Dates" },
   { id: "traveldesk", label: "Travel Desk" },
   { id: "travelcal", label: "Travel Calendar" },
   { id: "documents", label: "Documents" },
@@ -2244,11 +2267,12 @@ async function loadAll() {
     api("/api/tasks"),
     api("/api/message-templates"),
     api("/api/blocked-dates").catch(() => []),
+    hasLeadsAccess() ? loadHotDates() : null,
   ]);
 }
 
 async function refreshLeads() {
-  LEADS = await api("/api/leads");
+  [LEADS] = await Promise.all([api("/api/leads"), hasLeadsAccess() ? loadHotDates() : null]);
   if (CURRENT_USER && CURRENT_USER.accessLevel === "admin" && hasAccountsAccess()) await loadMoneyAccounts(true);
 }
 
@@ -3234,6 +3258,7 @@ async function renderLeadsLog(main, skipRefresh) {
           </div>`).join("")}</div>`
           : `<div class="muted small" style="margin-top:8px;">${packageName(l.event_type)} · ${l.city || "—"} · <span class="mono">${fmtDate(l.date)}</span></div>`}
           ${combo ? "" : pills(l)}
+          ${(() => { const hs = days.filter((d) => ["New", "Follow-up", "Interested", "Tentative"].includes(d.stage) && hotOn(d.date)); return hs.length ? `<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">${hs.map((d) => hotPill(d.date) + (combo ? ` <span class="muted small">${fmtDate(d.date)}</span>` : "")).join("")}</div>` : ""; })()}
           ${days.map((l) => {
             // Date heads-ups on any open lead: another lead on the same date, a
             // blocked date, or the team travelling for another event.
@@ -4128,6 +4153,7 @@ async function renderQuotation(main) {
         </select>
         <div id="leadB2bBadge" style="display:none; margin-top:6px;"><span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:2px 8px; font-size:11px; font-weight:600;">B2B lead — quote will show both rates</span></div>
         <div id="leadContextCard" style="margin:10px 0 4px; padding:10px 12px; background:#FBEFD9; border-radius:6px; font-size:12.5px; display:none;"></div>
+        <div id="qHot"></div>
         <label style="margin-top:10px;">Package</label>
         <select id="qPackage">${CONFIG.packages.map((p) => `<option value="${p.id}">${p.name}</option>`).join("")}</select>
         <p class="muted small" style="margin-top:2px; margin-bottom:0;">Defaults to what they originally asked about — change it if they've since asked for something different (e.g. Bhajan Jamming → Musical Pheras). <span id="qPkgNote">Sending this quote updates the lead to this package.</span></p>
@@ -4274,7 +4300,23 @@ async function renderQuotation(main) {
     main.querySelectorAll("[data-crew]").forEach((c) => { const r = quoteCrewRoles().find((x) => x.name === c.dataset.crew); c.checked = !!(r && quoteCrewAuto(r, type, guests)); });
   }
   main.querySelector("#qGuests").addEventListener("input", () => { applyCrewRule(); });
+  let standardRate; // the normal rate for the chosen package and band size, if there is one
+  // Hot dates in this quote, and how far below the normal rate it is.
+  function hotCheck() {
+    const typed = quoteDays ? quoteDays.map((d) => d.date) : [main.querySelector("#qDate").value];
+    const hot = typed.map((t) => hotOn(typedYmd(t))).filter((h) => h && h.level === "hot");
+    const b2b = !!LEADS.find((l) => l.id === leadSelect.value)?.is_b2b;
+    const asked = Number(main.querySelector(b2b ? "#qB2bCharges" : "#qCharges").value), usual = standardRate === undefined ? 0 : Number(standardRate) - (b2b ? B2B_DISCOUNT : 0);
+    return { hot, usual, below: hot.length && usual && asked > 0 && asked < usual ? usual - asked : 0 };
+  }
+  function drawHot() {
+    const { hot, usual, below } = hotCheck(), box = main.querySelector("#qHot");
+    box.innerHTML = hot.length ? `<div class="hot-note${below ? " low" : ""}">${hot.map((h) => `🔥 <b>${fmtDate(h.date)} is a hot date.</b> ${escH(hotWhy(h))}`).join("<br>")}<br>${below ? `<b>This is ${inr(below)} below your usual ${inr(usual)}.</b> Others want this date, so hold your price.` : "Hold your price on this one."}</div>` : "";
+  }
+  ["#qDate", "#qCharges", "#qB2bCharges", "#qSet"].forEach((id) => main.querySelector(id).addEventListener("input", () => setTimeout(drawHot)));
+  main.querySelector("#qDaysWrap").addEventListener("input", () => setTimeout(drawHot));
   function applyStandardPricing() {
+    standardRate = undefined;
     const selectedPackage = main.querySelector("#qPackage").value;
     const pcs = main.querySelector("#qSet").value;
     if (!selectedPackage || !pcs) return;
@@ -4284,6 +4326,7 @@ async function renderQuotation(main) {
       const each = quoteDays.map((d) => CONFIG.pricing?.[d.type]?.[pcs]);
       rate = each.every((r) => r !== undefined) ? each.reduce((t, r) => t + Number(r), 0) : undefined;
     }
+    standardRate = rate;
     if (rate !== undefined) main.querySelector("#qCharges").value = rate;
     if (rate !== undefined && !b2bChargesTouched) main.querySelector("#qB2bCharges").value = rate - B2B_DISCOUNT;
   }
@@ -4374,6 +4417,7 @@ async function renderQuotation(main) {
       b2bCharges: main.querySelector("#qB2bCharges").value,
       crew: quoteCrew(),
     });
+    drawHot();
   }
 
   leadSelect.addEventListener("change", () => { prefillFromLead(); generateDraft(); });
@@ -4412,6 +4456,8 @@ async function renderQuotation(main) {
       alert(`Please fill in before sending: ${missing.map(([, label]) => label).join(", ")}`);
       return false;
     }
+    const { hot, usual, below } = hotCheck();
+    if (below && !confirm(`🔥 ${hot.map((h) => fmtDate(h.date)).join(" and ")} is a hot date (${hot[0].people} people asked).\n\nThis quote is ${inr(below)} below your usual ${inr(usual)}. Send it at this price anyway?`)) return false;
     return true;
   }
 
@@ -4652,6 +4698,8 @@ function wireCalendarGrid(container) {
     const kindOf = (l) => (l.stage === "Tentative" ? "hold" : isHome(l) ? "home" : "away");
     container.querySelector("#calLegend").innerHTML = `<span><i class="cal-key home"></i>Siliguri</span><span><i class="cal-key away"></i>Other cities</span><span><i class="cal-key hold"></i>Tentative</span><span><i class="cal-key off"></i>Blocked</span><span><i class="cal-key now"></i>Today</span>`;
 
+    const hotHere = hasLeadsAccess() && !EMBED_VIEW;
+    if (hotHere && HOT.dates.some((h) => h.level === "hot" && h.date.startsWith(monthKey))) container.querySelector("#calLegend").insertAdjacentHTML("beforeend", "<span>🔥 Hot date</span>");
     const calCells = container.querySelector("#calCells");
     while (cells.length % 7) cells.push(null);
     calCells.innerHTML = cells.map((d, i) => {
@@ -4661,7 +4709,7 @@ function wireCalendarGrid(container) {
       const cls = ["cal-cell", "cal-pick", dateStr === todayStr ? "cal-today" : dateStr < todayStr ? "cal-past" : "", i % 7 === 0 || i % 7 === 6 ? "cal-weekend" : "", blocked ? "cal-off" : "", dateStr === calPicked ? "cal-sel" : ""].filter(Boolean).join(" ");
       const label = `${fmtDate(dateStr)}${dateStr === todayStr ? ", today" : ""}${evs.length ? `, ${evs.length} event${evs.length > 1 ? "s" : ""}` : ""}${blocked ? ", blocked" : ""}`;
       return `<div class="${cls}" data-date="${dateStr}" role="button" tabindex="0" aria-label="${escH(label)}"${dateStr === todayStr ? ' aria-current="date"' : ""}>
-        <div class="cal-day">${d}</div>
+        <div class="cal-day">${d}${hotHere && isHot(dateStr) ? ' <span class="cal-hot" title="Hot date">🔥</span>' : ""}</div>
         ${blocked ? `<div class="cal-event cal-event-blocked">🚫 Blocked</div>` : ""}
         ${evs.slice(0, 3).map((ev) => `<div class="cal-event ${kindOf(ev)}" data-lead-id="${ev.id}" title="${escH(ev.name)}${ev.city ? " — " + escH(ev.city) : ""}${ev.stage === "Tentative" ? " (Tentative)" : ""}">${escH(ev.city || "—")}${ev.event_time ? `<span class="cal-ev-time"> ${fmtTimeHM(ev.event_time)}</span>` : ""}</div>`).join("")}
         ${evs.length > 3 ? `<div class="cal-more">+${evs.length - 3} more</div>` : ""}
@@ -4688,6 +4736,7 @@ function wireCalendarGrid(container) {
       box.innerHTML = `<div class="cal-dayhead"><span><b>${new Date(calPicked + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}</b> <span class="muted small">· ${when}</span></span>${canAdd ? `<button class="btn-ghost" id="calAdd">+ Add event</button>` : ""}</div>
         ${blocked ? `<div class="cal-dayrow off">🚫 Blocked${blocked.reason ? " — " + escH(blocked.reason) : ""}${CURRENT_USER?.accessLevel === "admin" ? ` <button class="link" id="calBlockEdit">Manage</button>` : ""}</div>` : ""}
         ${evs.map((l) => `<button type="button" class="cal-dayrow ${kindOf(l)}" data-open="${l.id}"><span><b>${escH(l.name)}</b> <span class="muted small">${escH(packageName(l.event_type))}</span><span class="muted small" style="display:block;">${escH([l.event_time ? fmtTimeHM(l.event_time) : "", l.venue, l.city].filter(Boolean).join(" · ") || "Place and time not set")}</span></span><span class="tag" style="color:${STAGE_COLOR[l.stage]}">${l.stage} ›</span></button>`).join("")}
+        ${hasLeadsAccess() && hotOn(calPicked) ? `<div style="padding:4px 0;">${hotPill(calPicked)}</div>` : ""}
         ${!evs.length && !blocked ? `<div class="muted small" style="padding:4px 0;">${calPicked < todayStr ? "Nothing was booked." : "Free — nothing booked."}</div>` : ""}`;
       box.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openLead(LEADS.find((l) => l.id === b.dataset.open))));
       box.querySelector("#calAdd")?.addEventListener("click", () => openNewLeadModal({ date: calPicked, confirmed: true }));
@@ -7751,6 +7800,7 @@ function openEditTotalModal(lead) {
   const close = () => layer.remove();
   layer.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
   const input = layer.querySelector("[data-amt]"); input.focus(); input.select();
+  if (primary.stage === "Tentative") wireHotPrice(input, primary);
   layer.querySelector("[data-save]").addEventListener("click", async (e) => {
     const amt = Math.round(Number(input.value));
     if (!(amt > 0)) { layer.querySelector("[data-msg]").textContent = "Enter the amount."; return; }
@@ -11724,11 +11774,13 @@ let panchangMonth = null; // "YYYY-MM"
 let panchangSel = null;   // selected "YYYY-MM-DD"
 let panchangOnlyFree = false;
 let panchangShowAll = false;
+let pcWarmOpen = false;
 async function renderPanchang(main) {
   main.innerHTML = `<div class="view-head"><div><h2>Wedding Dates</h2></div></div><p class="muted">Loading…</p>`;
   let data;
   try { data = await api("/api/panchang"); } catch (e) { main.innerHTML = `<div class="view-head"><div><h2>Wedding Dates</h2></div></div><p class="muted">Couldn't load: ${escH(e.message)}</p>`; return; }
   await refreshLeads();
+  await loadHotDates();
   const today = todayYmd();
   const dmap = new Map(data.dates.map((d) => [d.date, d]));
   const blockOf = (iso) => data.blocks.find((b) => iso >= b.from && iso <= b.to);
@@ -11759,7 +11811,7 @@ async function renderPanchang(main) {
       if (m) { muhCount++; if (st.booked.length || st.tentative.length) bookedOnMuh++; else freeCount++; if (st.open.length) openOnMuh += st.open.length; }
       const cls = ["cal-cell", "pc-cell", m ? "pc-muhurat" : b ? "pc-block" : "", k === today ? "pc-today" : "", k === panchangSel ? "pc-sel" : ""].join(" ");
       const chips = [st.booked.length ? `<span class="pc-chip pc-booked">●${st.booked.length}</span>` : "", st.tentative.length ? `<span class="pc-chip pc-tent">◐${st.tentative.length}</span>` : "", st.open.length ? `<span class="pc-chip pc-open">○${st.open.length}</span>` : ""].join("");
-      cells += `<div class="${cls}" data-pday="${k}" style="cursor:pointer;"><div class="cal-day">${d}${m ? ` <span class="pc-star" title="Muhurat">✦</span>` : ""}</div>${chips}</div>`;
+      cells += `<div class="${cls}" data-pday="${k}" style="cursor:pointer;"><div class="cal-day">${d}${m ? ` <span class="pc-star" title="Muhurat">✦</span>` : ""}${isHot(k) ? '<span class="cal-hot" title="Hot date">🔥</span>' : ""}</div>${chips}</div>`;
     }
     const upcoming = data.dates.filter((x) => x.date >= today && (!panchangOnlyFree || (!statusOf(x.date).booked.length && !statusOf(x.date).tentative.length)));
     const rowHtml = (x) => {
@@ -11767,7 +11819,13 @@ async function renderPanchang(main) {
       const status = st.booked.length ? `<span class="pc-chip pc-booked">${st.booked.length} booked</span>` : st.tentative.length ? `<span class="pc-chip pc-tent">${st.tentative.length} tentative</span>` : `<span class="pc-chip pc-free">free</span>`;
       return `<div class="pc-row" data-pday="${x.date}" style="cursor:pointer;"><div><b>${fmtDate(x.date)}</b> <span class="muted small">${wd}</span></div><div>${status}${st.open.length ? ` <span class="pc-chip pc-open">${st.open.length} enquir${st.open.length > 1 ? "ies" : "y"}</span>` : ""}</div><div class="muted small pc-note">${escH(x.note || "")}</div></div>`;
     };
+    const hots = HOT.dates.filter((h) => h.level === "hot"), warms = HOT.dates.filter((h) => h.level === "warm"), st0 = HOT.study || {};
+    const hotRow = (h) => { const st = statusOf(h.date); return `<div class="pc-row" data-pday="${h.date}" style="cursor:pointer;"><div>${h.level === "hot" ? "🔥 " : ""}<b>${fmtDate(h.date)}</b> <span class="muted small">${WD[new Date(h.date + "T00:00:00Z").getUTCDay()]}</span></div><div>${st.booked.length ? `<span class="pc-chip pc-booked">${st.booked.length} booked</span>` : st.tentative.length ? `<span class="pc-chip pc-tent">${st.tentative.length} tentative</span>` : `<span class="pc-chip pc-free">free</span>`} <span class="pc-chip pc-open">${h.open} still open</span></div><div class="muted small">${escH(hotWhy(h))}</div></div>`; };
     main.querySelector("#pcBody").innerHTML = `
+      <div class="section-label" style="margin:0 0 8px;">🔥 Hot dates — hold your price (${hots.length})</div>
+      <div class="card" style="padding:6px 12px; margin-bottom:8px;">${hots.map(hotRow).join("") || '<p class="muted small" style="padding:6px 0;">No date stands out right now.</p>'}</div>
+      ${warms.length ? `<details class="card" style="padding:8px 12px; margin-bottom:8px;"${pcWarmOpen ? " open" : ""} id="pcWarm"><summary class="small" style="cursor:pointer; font-weight:600;">Filling up (${warms.length})</summary>${warms.map(hotRow).join("")}</details>` : ""}
+      <details class="muted small" style="margin:0 0 18px;"><summary style="cursor:pointer;">Worked out from all ${st0.enquiries || 0} enquiries, updated with every new one. How?</summary><p style="margin:6px 0 0;">Each person who asked is one point. A wedding date, 3 or more people in the last 2 weeks, and being over ${st0.leadDays} days away (half your enquiries come later than that) add one each. ${st0.mark} points makes a date hot, set from the busiest 1 in 10 of your past dates. ${st0.topDay ? `Most asked-for day: ${st0.topDay}. ` : ""}Dates 10 days away or less drop off, as an empty date that close is better sold than held.</p></details>
       <div class="card">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:8px;"><button class="btn-ghost" id="pcPrev">‹</button><b style="min-width:150px; text-align:center;">${MONTHS[M - 1]} ${Y}</b><button class="btn-ghost" id="pcNext">›</button><button class="btn-ghost" id="pcToday" style="font-size:12px;">Today</button></div>
@@ -11786,6 +11844,7 @@ async function renderPanchang(main) {
         <label class="check-row" style="margin:0;"><input type="checkbox" id="pcOnlyFree" ${panchangOnlyFree ? "checked" : ""} /> Only dates with nothing booked</label>
       </div>
       <div class="card" style="padding:6px 12px;">${upcoming.length ? upcoming.slice(0, panchangShowAll ? upcoming.length : 30).map(rowHtml).join("") + (upcoming.length > 30 ? `<div style="padding:10px 0; text-align:center;"><button class="btn-ghost" id="pcShowAll" style="font-size:13px;">${panchangShowAll ? "Show fewer" : `Show all ${upcoming.length} dates`}</button></div>` : "") : `<p class="muted small" style="padding:8px 0;">No upcoming muhurat dates${panchangOnlyFree ? " without a booking" : ""}.</p>`}</div>`;
+    main.querySelector("#pcWarm")?.addEventListener("toggle", (e) => { pcWarmOpen = e.target.open; });
     drawDetail();
     const go = (delta) => { const d = new Date(Date.UTC(Y, M - 1 + delta, 1)); panchangMonth = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; panchangSel = null; draw(); };
     main.querySelector("#pcPrev").addEventListener("click", () => go(-1));
@@ -11813,9 +11872,11 @@ async function renderPanchang(main) {
           <button class="btn-primary" id="pcSave" style="font-size:13px;">${m ? "Save note" : "✦ Mark as muhurat"}</button>
           ${m ? `<button class="btn-ghost" id="pcRemove" style="font-size:13px; color:#A6432B;">Remove</button>` : ""}</div>` : ""}
       </div>
+      ${(() => { const h = HOT.dates.find((x) => x.date === k), pin = (h && h.pin) || ""; return `<div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">${hotPill(k)}${h && h.level ? `<span class="muted small">${escH(hotWhy(h))}</span>` : ""}${canEdit && k > FollowPlan.add(today, 10) ? `<select id="pcPin" style="width:auto; font-size:13px;" aria-label="Demand on this date"><option value="">Demand: automatic</option><option value="hot" ${pin === "hot" ? "selected" : ""}>🔥 Always hot</option><option value="normal" ${pin === "normal" ? "selected" : ""}>Not a hot date</option></select>` : ""}</div>`; })()}
       ${list(st.booked, "Booked")}${list(st.tentative, "Tentative")}${list(st.open, "Open enquiries")}
       ${!st.booked.length && !st.tentative.length && !st.open.length ? `<p class="muted small" style="margin-top:8px;">Nothing booked or enquired for this date.</p>` : ""}
     </div>`;
+    box.querySelector("#pcPin")?.addEventListener("change", async (e) => { try { await api(`/api/hot-dates/${k}`, { method: "PUT", body: JSON.stringify({ pin: e.target.value || null }) }); await renderPanchang(main); } catch (err) { alert(err.message); } });
     box.querySelector("#pcSave")?.addEventListener("click", async () => {
       try { await api(`/api/panchang/dates/${k}`, { method: "PUT", body: JSON.stringify({ note: box.querySelector("#pcNote").value }) }); await renderPanchang(main); } catch (e) { alert(e.message); }
     });
@@ -11826,9 +11887,9 @@ async function renderPanchang(main) {
   }
 
   main.innerHTML = `
-    <div class="view-head"><div><h2>Wedding Dates</h2><p class="muted">Hindu wedding (vivah muhurat) dates — see which auspicious dates are free or already booked, to plan your calendar and rates.</p></div></div>
-    <div class="small" style="margin-bottom:12px; padding:8px 12px; background:#FBEFD9; border-radius:8px;">These are published North-India (New Delhi) panchang dates, loaded for ${fmtDate(data.range.from)} – ${fmtDate(data.range.to)}. Dates differ between panchangs, regions and pandits (for example Bengali panchang), so confirm for a specific client.${canEdit ? " You can add, edit or remove any date below." : ""}</div>
-    <div id="pcBody"></div>`;
+    <div class="view-head"><div><h2>Hot & Wedding Dates</h2><p class="muted">Dates many people are asking for, and the Hindu wedding (vivah muhurat) dates, to plan your calendar and rates.</p></div></div>
+    <div id="pcBody"></div>
+    <div class="small" style="margin-top:14px; padding:8px 12px; background:#FBEFD9; border-radius:8px;">These are published North-India (New Delhi) panchang dates, loaded for ${fmtDate(data.range.from)} – ${fmtDate(data.range.to)}. Dates differ between panchangs, regions and pandits (for example Bengali panchang), so confirm for a specific client.${canEdit ? " You can add, edit or remove any date above." : ""}</div>`;
   draw();
 }
 
@@ -15636,6 +15697,7 @@ function openTentativeRateModal(lead) {
     </div>
   `;
   const close = () => { root.innerHTML = ""; renderMain(); };
+  if (!isComboSecondary(lead)) wireHotPrice(root.querySelector("#teAmount"), lead);
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#cancelModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
@@ -15724,6 +15786,7 @@ function openConfirmEventModal(lead, rateHint) {
     </div>
   `;
   const close = () => { root.innerHTML = ""; renderMain(); };
+  if (!isComboSecondary(lead)) wireHotPrice(root.querySelector("#ceAmount"), lead);
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#cancelModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
@@ -17659,6 +17722,12 @@ const TEMPLATE_META = {
     description: "The fifth and last \"💬 Follow up\" before the lead waits for a reply and then closes.",
     placeholders: ["firstName", "experience", "dateClause", "cityClause"],
     default: "Hi {firstName} 🙏 We don't want to keep messaging you, so this is our last note about your {experience}{dateClause}.\n\nIf the budget or the band size was the concern, tell us what would suit you and we'll see what we can do. And if your plans have changed, no problem at all.\n\nTogether, Out Loud",
+  },
+  followup_hot: {
+    label: "Follow-up 5 — hot date",
+    description: "Sent instead of \"other options\" when their date is a 🔥 hot date, so we don't offer a lower price on a day many people want.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause"],
+    default: "Hi {firstName} 🙏 We don't want to keep messaging you, so this is our last note about your {experience}{dateClause}.\n\nSeveral people have asked us about this date. It's still free as of now, and we can only hold it once it's booked. If you'd like it, let us know and we'll tell you how to confirm. And if your plans have changed, no problem at all.\n\nTogether, Out Loud",
   },
   second_chance: {
     label: "🌱 Second chance — no reply",
