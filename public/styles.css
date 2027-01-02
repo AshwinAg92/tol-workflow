@@ -1245,3 +1245,4 @@ button.ready-pill { cursor:pointer; }
 .ready-card details { margin-top:6px; } .ready-card summary { cursor:pointer; }
 .ready-item { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #F0E8D8; } .ready-item:last-child { border-bottom:0; }
 .ready-side { display:flex; flex-direction:column; align-items:flex-end; gap:6px; flex:none; }
+#b2bSearch { padding:10px 14px; border:1px solid #EAD9BE; border-radius:12px; background:#FFFDF8; font:inherit; font-size:16px; color:inherit; min-width:0; }

@@ -12956,6 +12956,7 @@ async function loadDaily() {
     get("cancelWins", CURRENT_USER?.accessLevel === "admin", "/api/travel-legs/cancel-windows"),
     get("refunds", canPriceTickets(), "/api/refunds"),
     get("gaps", planner, "/api/travel-gaps"), get("desk", planner, "/api/travel-desk"), get("content", planner, "/api/content/open"),
+    get("b2b", hasB2bAccess(), "/api/b2b-contacts"),
   ]);
   return d;
 }
@@ -13028,6 +13029,7 @@ function dailyItems(d) {
       await api("/api/content/" + x.leadId + "/clear", { method: "POST", body: JSON.stringify({ clear: true }) });
     } } }));
   if (hasLeadsAccess()) secondChanceLeads().filter((x) => x.group !== "none").slice(0, Math.max(0, SC_DAILY - scSentToday())).forEach(({ lead: l }) => add("week", "secondchance", "🌱", "Second chance, " + SC_DAILY + " a day", { title: l.name, meta: about(l, true), detail: "Date still free", tone: "ok", open: () => openSecondChanceModal({ focus: l.id, onClose: refreshDaily }), act: "💬 Write" }));
+  if (d.b2b) b2bDue(d.b2b).slice(0, Math.max(0, B2B_DAILY - b2bSentToday(d.b2b))).forEach((p) => add("week", "b2b", "🤝", "B2B partners, " + B2B_DAILY + " a day", { title: p.c.name, meta: [p.c.company, p.c.city].filter(Boolean).join(" · "), detail: p.why + ". " + B2B_KINDS[p.kind], tone: "ok", open: () => openB2bPlannerModal({ focus: p.c.id, onClose: refreshDaily }), act: "💬 Write" }));
   return items;
 }
 
@@ -15096,6 +15098,106 @@ function openSendRateCardModal(contacts, onDone) {
   });
 }
 
+// ---------- 🤝 B2B planner: which partners to message now, and what to say ----------
+const B2B_KINDS = { thanks: "Thank you", rates: "Rate card", dates: "Open dates", hello: "Keeping in touch", other: "Contacted" };
+const B2B_DAILY = 3; // how many Today suggests each day
+const hasB2bAccess = () => !!CURRENT_USER && (CURRENT_USER.accessLevel === "admin" || (CURRENT_USER.accessLevel === "staff" && (!Array.isArray(CURRENT_USER.permissions) || CURRENT_USER.permissions.includes("b2b"))));
+// Partners who have booked us hear from us monthly, those who have only asked every 6 weeks, the rest every 3 months
+// (twice a year once three messages have gone unanswered).
+function b2bPlan(c) {
+  const today = todayYmd(), sent = (c.touches || []).filter((t) => t.kind !== "other"), last = c.last_contacted_at ? FollowPlan.ymd(c.last_contacted_at) : "";
+  const tier = c.confirmed_count > 0 ? "partner" : c.lead_count > 0 ? "asked" : "new";
+  const silent = tier === "new" && sent.length >= 3 && !sent.some((t) => t.replied_at);
+  const gap = tier === "partner" ? 30 : tier === "asked" ? 45 : silent ? 180 : 90;
+  const thank = c.played && FollowPlan.between(c.played.date, today) >= 1 && FollowPlan.between(c.played.date, today) <= 45 && (!last || last <= c.played.date);
+  const stale = c.last_rate_card_snapshot && c.last_rate_card_snapshot !== rateCardSnapshot();
+  const kind = thank ? "thanks" : hasAccountsAccess() && (!c.last_rate_card_sent_at || stale) ? "rates" : sent.length && sent[sent.length - 1].kind === "dates" ? "hello" : "dates";
+  let due = thank ? today : last ? FollowPlan.add(last, gap) : today, hold = "";
+  if (c.plan_snooze_until && c.plan_snooze_until > due) due = c.plan_snooze_until;
+  if (!phoneDigits(c.phone || "")) hold = "No number saved";
+  else if (c.plan_off) hold = "You chose not to message";
+  else if (!thank && c.open_count) hold = "Enquiry open now, follow up from Leads";
+  else if (!thank && c.next_event && FollowPlan.between(today, c.next_event) <= 14) hold = "Event with them on " + fmtDate(c.next_event);
+  const booked = c.confirmed_count + " booking" + (c.confirmed_count === 1 ? "" : "s");
+  const why = tier === "partner" ? booked + " with us" : tier === "asked" ? c.lead_count + (c.lead_count === 1 ? " enquiry" : " enquiries") + ", no booking yet" : "No business together yet";
+  return { c, tier, kind, due, hold, why, now: !hold && due <= today, rank: (thank ? 0 : 1) * 1e6 - (tier === "partner" ? 1e5 : 0) - c.confirmed_count * 100 - Math.min(c.lead_count, 99) };
+}
+const b2bDue = (contacts) => contacts.map(b2bPlan).filter((p) => p.now).sort((a, b) => a.rank - b.rank || a.c.name.localeCompare(b.c.name));
+const b2bSentToday = (contacts) => contacts.filter((c) => (c.touches || []).some((t) => t.kind !== "other" && FollowPlan.ymd(t.at) === todayYmd())).length;
+function b2bText(c, kind, dates) {
+  const name = String(c.name || "").trim().split(/\s+/)[0] || "there";
+  if (kind === "rates") return tplText("rate_card_send", { name });
+  if (kind === "thanks") return tplText("b2b_thanks", { name, experience: c.played ? packageName(c.played.type) : "event", cityClause: c.played?.city ? " in " + c.played.city : "" });
+  if (kind === "dates" && dates.length) return tplText("b2b_dates", { name, dates: dates.slice(0, 6).map((d) => "• " + fmtDate(d)).join("\n") });
+  return tplText("b2b_hello", { name });
+}
+async function openB2bPlannerModal({ focus, onClose } = {}) {
+  const root = document.getElementById("modalRoot");
+  let contacts = [], dates = [], tab = "now", open = focus || null, kind = "", done = false;
+  const close = () => { done = true; root.innerHTML = ""; if (onClose) onClose(); };
+  const load = async () => { contacts = await api("/api/b2b-contacts"); };
+  const shell = (body) => `<div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:720px;"><div class="modal-head"><h3>🤝 Who to message</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div><div class="modal-body">${body}</div></div></div>`;
+  root.innerHTML = shell('<p class="muted small">Loading…</p>');
+  root.querySelector("#closeModal").addEventListener("click", close);
+  try { [, dates] = await Promise.all([load(), api("/api/b2b-open-dates").then((r) => r.dates).catch(() => [])]); }
+  catch (err) { if (!done) root.querySelector(".modal-body").innerHTML = '<p class="muted small">Couldn\'t load your contacts. Please close this and try again.</p>'; return; }
+  const plan = (id, action, note) => api(`/api/b2b-contacts/${id}/plan`, { method: "POST", body: JSON.stringify({ action, note }) });
+  function draw() {
+    if (done) return;
+    const month = todayYmd().slice(0, 7), now = b2bDue(contacts), lastSent = (c) => (c.touches || []).filter((t) => t.kind !== "other").pop();
+    const sent = contacts.filter((c) => lastSent(c) && FollowPlan.ymd(lastSent(c).at).slice(0, 7) === month).sort((a, b) => lastSent(b).at.localeCompare(lastSent(a).at));
+    const later = contacts.map(b2bPlan).filter((p) => !p.now).sort((a, b) => !!a.hold - !!b.hold || a.due.localeCompare(b.due));
+    const keep = root.querySelector(".modal-body")?.scrollTop || 0;
+    const row = (p) => {
+      const c = p.c, on = open === c.id && tab === "now", k = on && kind ? kind : p.kind, t = lastSent(c);
+      const line = tab === "sent" ? `${B2B_KINDS[t.kind]} sent ${fmtDate(FollowPlan.ymd(t.at))}${t.replied_at ? " · ✓ replied" + (t.note ? ": " + escH(t.note) : "") : ""}`
+        : tab === "later" ? (p.hold || "Next message " + fmtDate(p.due)) : `${p.why} · ${c.last_contacted_at ? "last contacted " + fmtDate(FollowPlan.ymd(c.last_contacted_at)) : "no contact logged yet"}`;
+      const acts = tab === "sent" ? `${t.replied_at ? "" : `<button class="btn-primary" data-bp-yes="${c.id}">They replied</button>`}<button class="btn-ghost" data-bp-undo="${c.id}">Not sent</button>`
+        : tab === "later" ? (c.plan_off || (c.plan_snooze_until && c.plan_snooze_until > todayYmd()) ? `<button class="btn-ghost" data-bp-on="${c.id}">Suggest again</button>` : "")
+        : `<button class="${on ? "btn-ghost" : "btn-primary"}" data-bp-open="${c.id}">${on ? "Close" : "💬 Write"}</button>`;
+      const kinds = ["rates", "dates", "hello", "thanks"].filter((x) => (x !== "rates" || hasAccountsAccess()) && (x !== "thanks" || c.played) && (x !== "dates" || dates.length));
+      return `<div class="sc-row"><div class="sc-line"><div class="sc-main"><b>${escH(c.name)}</b>${p.tier === "partner" ? ' <span class="sc-tag">Partner</span>' : ""}<div class="muted small">${escH([c.company, c.city].filter(Boolean).join(" · "))}</div><div class="small">${line}</div></div><div class="sc-acts">${acts}</div></div>
+        ${on ? `<div class="tv-kinds" role="group" aria-label="Message" style="margin-top:10px;">${kinds.map((x) => `<button type="button" data-bp-kind="${x}" aria-pressed="${x === k}">${B2B_KINDS[x]}</button>`).join("")}</div>
+        <textarea id="bpMsg" rows="9" aria-label="Message to ${escH(c.name)}">${escH(b2bText(c, k, dates))}</textarea><button class="btn-primary" data-bp-send="${c.id}" data-k="${k}" style="width:100%;">${k === "rates" ? "📄 Send with the rate card PDF" : "Open WhatsApp"}</button>
+        <div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-ghost" style="font-size:12.5px; padding:5px 11px;" data-bp-later="${c.id}">Not this month</button><button class="btn-ghost" style="font-size:12.5px; padding:5px 11px;" data-bp-off="${c.id}">Don't suggest again</button></div>` : ""}</div>`;
+    };
+    const rows = tab === "now" ? now : tab === "sent" ? sent.map(b2bPlan) : later;
+    root.innerHTML = shell(`<p class="muted small" style="margin:0 0 10px;">Partners who have booked you come first, once a month. People who have only asked come every 6 weeks, and everyone else every 3 months.</p>
+      <div class="tv-kinds" role="group" aria-label="Show">${[["now", "To message", now.length], ["sent", "Sent this month", sent.length], ["later", "Later", later.length]].map(([k, t, n]) => `<button type="button" data-bp-tab="${k}" aria-pressed="${k === tab}">${t} ${n}</button>`).join("")}</div>
+      <div class="sc-list">${rows.map(row).join("") || `<p class="muted" style="margin:16px 0;">${tab === "now" ? "Everyone is up to date. 🎉" : tab === "sent" ? "Nothing sent this month yet." : "No one here."}</p>`}</div>`);
+    root.querySelector(".modal-body").scrollTop = keep;
+    root.querySelector("#closeModal").addEventListener("click", close);
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener("click", async () => { try { b.disabled = true; await fn(b); } catch (err) { alert(err.message); } draw(); }));
+    const after = (id) => { const i = now.findIndex((p) => p.c.id === id); kind = ""; open = now[i + 1]?.c.id || null; };
+    on("[data-bp-tab]", (b) => { tab = b.dataset.bpTab; open = null; kind = ""; });
+    on("[data-bp-open]", (b) => { open = open === b.dataset.bpOpen ? null : b.dataset.bpOpen; kind = ""; });
+    on("[data-bp-kind]", (b) => { kind = b.dataset.bpKind; });
+    on("[data-bp-undo]", async (b) => { await plan(b.dataset.bpUndo, "undo"); await load(); });
+    on("[data-bp-on]", async (b) => { await plan(b.dataset.bpOn, "on"); await load(); });
+    on("[data-bp-later]", async (b) => { await plan(b.dataset.bpLater, "later"); after(b.dataset.bpLater); await load(); });
+    on("[data-bp-off]", async (b) => { const c = contacts.find((x) => x.id === b.dataset.bpOff); if (!confirm(`Stop suggesting ${c.name}? They stay in B2B Contacts.`)) return; await plan(c.id, "off"); after(c.id); await load(); });
+    on("[data-bp-yes]", async (b) => { const note = prompt("What did they say? (optional)"); if (note === null) return; await plan(b.dataset.bpYes, "replied", note); await load(); });
+    on("[data-bp-send]", async (b) => {
+      const c = contacts.find((x) => x.id === b.dataset.bpSend), k = b.dataset.k, msg = root.querySelector("#bpMsg").value.trim(), digits = phoneDigits(c.phone), today = todayYmd();
+      if (!msg) throw new Error("Write a message first.");
+      const save = (extra) => api(`/api/b2b-contacts/${c.id}`, { method: "PATCH", body: JSON.stringify({ lastContactedAt: today, kind: k, ...extra }) });
+      if (k === "rates") {
+        if (!rateCardOkToSend()) return;
+        b.textContent = "Preparing the PDF…";
+        const r = await downloadRateCardPDF(c.name, { text: msg, digitsOnly: digits });
+        if (r && r.method === "cancelled") return;
+        await save({ lastRateCardSentAt: today, lastRateCardSnapshot: rateCardSnapshot() });
+      } else {
+        const saved = save({}); // saved even while WhatsApp opens over the CRM
+        goWhatsApp(`https://wa.me/${digits}?text=${encodeURIComponent(msg)}`);
+        await saved;
+      }
+      after(c.id); await load();
+    });
+  }
+  draw();
+}
+
 // ---------- B2B Contacts (event managers, agencies, etc.) ----------
 async function renderB2bContacts(main) {
   main.innerHTML = `<div class="view-head"><div><h2>B2B Contacts</h2></div></div><p class="muted">Loading…</p>`;
@@ -15137,24 +15239,24 @@ async function renderB2bContacts(main) {
         <div class="card" style="margin-bottom:10px;">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
             <div>
-              <div style="font-weight:600;">${c.name}${c.company ? ` <span class="muted small">— ${c.company}</span>` : ""}</div>
-              <div class="muted small">${[c.phone, c.email, c.city, c.instagram].filter(Boolean).join(" · ") || "No contact details on file"}</div>
-              ${c.notes ? `<div class="muted small" style="margin-top:2px;">📝 ${c.notes}</div>` : ""}
+              <div style="font-weight:600;">${escH(c.name)}${c.company ? ` <span class="muted small">— ${escH(c.company)}</span>` : ""}</div>
+              <div class="muted small">${escH([c.phone, c.email, c.city, c.instagram].filter(Boolean).join(" · ")) || "No contact details on file"}</div>
+              ${c.notes ? `<div class="muted small" style="margin-top:2px;">📝 ${escH(c.notes)}</div>` : ""}
               <div class="muted small" style="margin-top:2px;">${c.last_contacted_at ? `Last contacted ${fmtDate(c.last_contacted_at.slice(0, 10))}` : "Not contacted yet"}</div>
               <div class="muted small">${c.last_rate_card_sent_at ? `Rate card last sent ${fmtDate(c.last_rate_card_sent_at.slice(0, 10))}` : ""}</div>
               <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
                 <span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:2px 8px;">${c.lead_count || 0} lead${c.lead_count == 1 ? "" : "s"}</span>
                 <span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:2px 8px;">${c.confirmed_count || 0} confirmed${conversionPct !== null ? ` (${conversionPct}%)` : ""}</span>
-                <span class="mono small" style="background:${c.total_revenue > 0 ? "#E4F1F1" : "#FBEFD9"}; color:${c.total_revenue > 0 ? "#1C7A80" : "inherit"}; border-radius:4px; padding:2px 8px; font-weight:600;">${inr(c.total_revenue || 0)} generated</span>
+                ${c.total_revenue === undefined ? "" : `<span class="mono small" style="background:${c.total_revenue > 0 ? "#E4F1F1" : "#FBEFD9"}; color:${c.total_revenue > 0 ? "#1C7A80" : "inherit"}; border-radius:4px; padding:2px 8px; font-weight:600;">${inr(c.total_revenue || 0)} generated</span>`}
                 ${isQuiet ? `<span class="mono small" style="background:#F7E4DF; color:#A6432B; border-radius:4px; padding:2px 8px;" title="No new enquiry from them in ${daysSinceEnquiry} days">⏰ Quiet ${daysSinceEnquiry}d — reach out?</span>` : ""}
                 ${rateCardStale ? `<span class="mono small" style="background:#FBF3D9; color:#8A6A1F; border-radius:4px; padding:2px 8px;" title="Our rates have changed since the rate card we last sent them">⚠️ Rates changed since last sent</span>` : ""}
               </div>
             </div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
-            ${digitsOnly ? `<button class="btn-ghost send-rate-card-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px;">📄 Send rate card</button>` : ""}
+            ${digitsOnly && hasAccountsAccess() ? `<button class="btn-ghost send-rate-card-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px;">📄 Send rate card</button>` : ""}
             <button class="btn-ghost mark-contacted-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px;">✓ Mark contacted today</button>
-            ${c.lead_count > 0 ? `<button class="btn-ghost view-history-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px;">📊 History</button>` : ""}
+            ${c.lead_count > 0 || (c.touches || []).length ? `<button class="btn-ghost view-history-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px;">📊 History</button>` : ""}
             <button class="btn-ghost edit-contact-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px;">Edit</button>
             <button class="btn-ghost delete-contact-btn" data-contact-id="${c.id}" style="font-size:12px; padding:4px 9px; color:#A6432B;">Delete</button>
           </div>
@@ -15183,10 +15285,7 @@ async function renderB2bContacts(main) {
             method: "PATCH",
             body: JSON.stringify({ lastContactedAt: today, lastRateCardSentAt: today, lastRateCardSnapshot: currentRateCardSnapshot }),
           });
-          c.last_contacted_at = today;
-          c.last_rate_card_sent_at = today;
-          c.last_rate_card_snapshot = currentRateCardSnapshot;
-          renderList();
+          renderB2bContacts(main);
         } catch (err) {
           alert(err.message);
         } finally {
@@ -15202,6 +15301,7 @@ async function renderB2bContacts(main) {
         try {
           await api(`/api/b2b-contacts/${c.id}`, { method: "PATCH", body: JSON.stringify({ lastContactedAt: todayYmd() }) });
           c.last_contacted_at = todayYmd();
+          (c.touches = c.touches || []).push({ kind: "other", at: new Date().toISOString() });
           renderList();
         } catch (err) {
           alert(err.message);
@@ -15227,7 +15327,8 @@ async function renderB2bContacts(main) {
       <div><h2>B2B Contacts</h2><p class="muted">Event managers, agencies, and other B2B relationships — separate from Leads, since these aren't tied to a specific event enquiry.</p></div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         ${hasAccountsAccess() ? `<button class="btn-ghost" id="editRateCardBtn">✏️ Edit rate card</button><button class="btn-ghost" id="sendRateCardAnyBtn">📄 Send rate card to a number</button>` : ""}
-        <button class="btn-primary" id="addB2bContactBtn">+ Add contact</button>
+        <button class="btn-ghost" id="addB2bContactBtn">+ Add contact</button>
+        <button class="btn-primary" id="b2bPlanBtn">🤝 Who to message${b2bDue(contacts).length ? " · " + b2bDue(contacts).length : ""}</button>
       </div>
     </div>
     <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
@@ -15237,6 +15338,7 @@ async function renderB2bContacts(main) {
     <div id="b2bContactList"></div>
   `;
   main.querySelector("#addB2bContactBtn").addEventListener("click", () => openB2bContactModal(null, () => renderB2bContacts(main)));
+  main.querySelector("#b2bPlanBtn").addEventListener("click", () => openB2bPlannerModal({ onClose: () => { if (currentTab === "b2b") renderB2bContacts(main); } }));
   main.querySelector("#sendRateCardAnyBtn")?.addEventListener("click", () => openSendRateCardModal(contacts, () => renderB2bContacts(main)));
   main.querySelector("#editRateCardBtn")?.addEventListener("click", () => openRateCardEditor(() => { currentRateCardSnapshot = rateCardSnapshot(); renderList(); }));
   main.querySelector("#b2bSearch").addEventListener("input", (e) => { search = e.target.value; renderList(); });
@@ -15250,7 +15352,7 @@ async function openB2bHistoryModal(contact) {
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
       <div class="modal-card" style="width:560px; max-width:96vw;">
-        <div class="modal-head"><h3>History — ${contact.name}${contact.company ? ` (${contact.company})` : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+        <div class="modal-head"><h3>History — ${escH(contact.name)}${contact.company ? ` (${escH(contact.company)})` : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body"><p class="muted small">Loading…</p></div>
         <div class="modal-foot"><button class="btn-ghost" id="cancelModal">Close</button></div>
       </div>
@@ -15263,9 +15365,11 @@ async function openB2bHistoryModal(contact) {
 
   try {
     const { leads, quotes } = await api(`/api/b2b-contacts/${contact.id}/history`);
-    const body = root.querySelector(".modal-body");
+    const body = root.querySelector(".modal-body"), money = hasAccountsAccess();
+    const talk = (contact.touches || []).slice().reverse().map((t) => `<div class="small" style="padding:4px 0;">${fmtDate(FollowPlan.ymd(t.at))} · ${B2B_KINDS[t.kind] || "Contacted"}${t.replied_at ? " · ✓ replied" + (t.note ? ": " + escH(t.note) : "") : ""}</div>`).join("");
+    const talkHtml = talk ? `<div style="margin-bottom:14px;"><b class="small">Messages</b>${talk}</div>` : "";
     if (leads.length === 0) {
-      body.innerHTML = `<p class="muted small">No leads from this contact yet.</p>`;
+      body.innerHTML = talkHtml + `<p class="muted small">No leads from this contact yet.</p>`;
       return;
     }
     const totalRevenue = leads.filter((l) => ["Confirmed", "Completed"].includes(l.stage))
@@ -15276,11 +15380,11 @@ async function openB2bHistoryModal(contact) {
     leads.forEach((l) => { packageCounts[l.event_type] = (packageCounts[l.event_type] || 0) + 1; });
     const packageBreakdown = Object.entries(packageCounts).sort((a, b) => b[1] - a[1])
       .map(([id, count]) => `${packageName(id)} ×${count}`).join(", ");
-    body.innerHTML = `
+    body.innerHTML = talkHtml + `
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
         <span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:3px 9px;">${leads.length} lead${leads.length === 1 ? "" : "s"}</span>
         <span class="mono small" style="background:#FBEFD9; border-radius:4px; padding:3px 9px;">${quotes.length} quote${quotes.length === 1 ? "" : "s"} sent</span>
-        <span class="mono small" style="background:#E4F1F1; color:#1C7A80; font-weight:600; border-radius:4px; padding:3px 9px;">${inr(totalRevenue)} generated</span>
+        ${money ? `<span class="mono small" style="background:#E4F1F1; color:#1C7A80; font-weight:600; border-radius:4px; padding:3px 9px;">${inr(totalRevenue)} generated</span>` : ""}
       </div>
       <p class="muted small" style="margin-bottom:14px;">Books: ${packageBreakdown}</p>
       ${leads.map((l) => {
@@ -15292,8 +15396,8 @@ async function openB2bHistoryModal(contact) {
             <span class="tag" style="color:${STAGE_COLOR[l.stage]}; font-size:11px;">${l.stage}</span>
           </div>
           <div class="muted small">${fmtDate(l.date)}${l.occasion ? ` · ${l.occasion}` : ""}</div>
-          ${["Confirmed", "Completed"].includes(l.stage) ? `<div class="muted small mono">${inr(l.final_amount || l.quote_amount || 0)}</div>` : ""}
-          ${leadQuotes.length > 0 ? `<div class="muted small" style="margin-top:4px;">${leadQuotes.map((q) => `📄 Quoted ${inr(q.amount || 0)} on ${fmtDate(q.created_at.slice(0, 10))} — ${q.status || "sent"}`).join("<br/>")}</div>` : ""}
+          ${money && ["Confirmed", "Completed"].includes(l.stage) ? `<div class="muted small mono">${inr(l.final_amount || l.quote_amount || 0)}</div>` : ""}
+          ${leadQuotes.length > 0 ? `<div class="muted small" style="margin-top:4px;">${leadQuotes.map((q) => `📄 Quoted ${money ? inr(q.amount || 0) + " " : ""}on ${fmtDate(q.created_at.slice(0, 10))} — ${q.status || "sent"}`).join("<br/>")}</div>` : ""}
         </div>
       `;
       }).join("")}
@@ -15311,19 +15415,19 @@ function openB2bContactModal(contact, onDone) {
         <div class="modal-head"><h3>${contact ? "Edit contact" : "Add B2B contact"}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           <label>Name</label>
-          <input id="bcName" value="${contact?.name || ""}" placeholder="e.g. Rohit Sharma" />
+          <input id="bcName" value="${escH(contact?.name || "")}" placeholder="e.g. Rohit Sharma" />
           <label style="margin-top:8px;">Company / Agency (optional)</label>
-          <input id="bcCompany" value="${contact?.company || ""}" placeholder="e.g. Shaadi Squad Events" />
+          <input id="bcCompany" value="${escH(contact?.company || "")}" placeholder="e.g. Shaadi Squad Events" />
           <div class="row-2" style="margin-top:8px;">
-            <div><label>Phone / WhatsApp</label><input id="bcPhone" value="${contact?.phone || ""}" /></div>
-            <div><label>Email (optional)</label><input id="bcEmail" value="${contact?.email || ""}" /></div>
+            <div><label>Phone / WhatsApp</label><input id="bcPhone" value="${escH(contact?.phone || "")}" /></div>
+            <div><label>Email (optional)</label><input id="bcEmail" value="${escH(contact?.email || "")}" /></div>
           </div>
           <label style="margin-top:8px;">City (optional)</label>
-          <input id="bcCity" value="${contact?.city || ""}" />
+          <input id="bcCity" value="${escH(contact?.city || "")}" />
           <label style="margin-top:8px;">Instagram profile (optional)</label>
-          <input id="bcInstagram" value="${contact?.instagram || ""}" placeholder="@handle or profile link" />
+          <input id="bcInstagram" value="${escH(contact?.instagram || "")}" placeholder="@handle or profile link" />
           <label style="margin-top:8px;">Notes (optional)</label>
-          <input id="bcNotes" value="${contact?.notes || ""}" placeholder="How you know them, what they usually book, etc." />
+          <input id="bcNotes" value="${escH(contact?.notes || "")}" placeholder="How you know them, what they usually book, etc." />
         </div>
         <div class="modal-foot">
           <button class="btn-ghost" id="cancelModal">Cancel</button>
@@ -17765,6 +17869,24 @@ const TEMPLATE_META = {
     description: "Emailed automatically to someone who registered, when you press Reject on their registration (only if they gave an email).",
     placeholders: ["name", "fullName", "category", "role"],
     default: "Hi {name},\n\nThank you for your interest in Together, Out Loud and for taking the time to register.\n\nAfter going through it, we're not able to take your registration forward right now. This isn't a reflection of your work, and we'd be glad to hear from you again in the future.\n\nWishing you all the very best,\nTeam TOL\nTogether, Out Loud",
+  },
+  b2b_thanks: {
+    label: "🤝 B2B — thank you after an event",
+    description: "From B2B Contacts → 🤝 Who to message, after an event a partner booked.",
+    placeholders: ["name", "experience", "cityClause"],
+    default: "Hi {name} 🙏 Thank you for having us for the {experience}{cityClause}. It was a pleasure working with you and your team.\n\nIf there is anything we could do better next time, please tell us. And whenever a client asks for a devotional evening, we'd love to do another one with you.\n\nPrakriti & Ashwin\nTogether, Out Loud",
+  },
+  b2b_dates: {
+    label: "🤝 B2B — open wedding dates",
+    description: "From 🤝 Who to message. {dates} lists your next wedding dates that are still free.",
+    placeholders: ["name", "dates"],
+    default: "Hi {name} 🙏 Hope the season is going well. Sharing the coming wedding dates we still have open, in case any of your clients are planning a Bhajan Jamming or Musical Pheras:\n\n{dates}\n\nTell us if you'd like one held, and we'll check it for you right away.\n\nPrakriti & Ashwin\nTogether, Out Loud\n🌐 www.togetheroutloud.in",
+  },
+  b2b_hello: {
+    label: "🤝 B2B — keeping in touch",
+    description: "From 🤝 Who to message, when there is nothing specific to share.",
+    placeholders: ["name"],
+    default: "Hi {name} 🙏 Just keeping in touch from Together, Out Loud. Are you planning any weddings or family functions where a Bhajan Jamming or Musical Pheras could fit in?\n\nHere's a look at our recent evenings, easy to share with your clients:\n📷 instagram.com/togetheroutloudclub\n🌐 www.togetheroutloud.in\n\nPrakriti & Ashwin",
   },
   rate_card_send: {
     label: "Rate card message",

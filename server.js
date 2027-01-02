@@ -1530,33 +1530,72 @@ app.delete("/api/blocked-dates/:id", requireAuth, requireAdmin, async (req, res)
 // contact's phone — a manager submitting via the "Event Manager" path on the
 // public form has their own name/phone on the lead itself (see /api/leads),
 // so this join needs no separate linking field.
+// What each partner has brought us, matched on the last 10 digits of either number. A combo counts as one booking.
+async function b2bStats() {
+  const rows = (await pool.query("SELECT id, phone, whatsapp_number, stage, date, city, event_type, created_at, final_amount, quote_amount, combo_group_id FROM leads WHERE phone IS NOT NULL OR whatsapp_number IS NOT NULL")).rows;
+  const today = FollowPlan.ymd(new Date().toISOString()), by = new Map();
+  for (const l of rows) for (const k of new Set([phoneKey(l.phone), phoneKey(l.whatsapp_number)].filter(Boolean))) {
+    if (!by.has(k)) by.set(k, new Map());
+    const g = by.get(k), id = l.combo_group_id || l.id;
+    if (!g.has(id)) g.set(id, []);
+    g.get(id).push(l);
+  }
+  const won = (l) => ["Confirmed", "Completed"].includes(l.stage), last = (list) => list.filter(Boolean).sort().pop() || null;
+  const out = new Map();
+  for (const [k, g] of by) {
+    const bookings = [...g.values()], all = bookings.flat(), wins = bookings.filter((x) => x.some(won));
+    const played = all.filter((l) => l.stage === "Completed" || (l.stage === "Confirmed" && l.date && l.date < today)).sort((x, y) => String(x.date).localeCompare(String(y.date))).pop();
+    out.set(k, { lead_count: bookings.length, confirmed_count: wins.length,
+      total_revenue: wins.reduce((t, x) => t + (x.reduce((n, l) => n + (won(l) ? Number(l.final_amount) || 0 : 0), 0) || Math.max(...x.filter(won).map((l) => Number(l.quote_amount) || 0))), 0),
+      last_event_date: last(all.map((l) => l.date)), last_enquiry_at: last(all.map((l) => l.created_at)),
+      played: played ? { date: played.date, type: played.event_type, city: played.city } : null,
+      next_event: all.filter((l) => l.stage === "Confirmed" && l.date >= today).map((l) => l.date).sort()[0] || null,
+      open_count: bookings.filter((x) => x.some((l) => ["New", "Follow-up", "Interested", "Tentative"].includes(l.stage) && (!l.date || l.date >= today))).length });
+  }
+  return out;
+}
 app.get("/api/b2b-contacts", requireAuth, requireSection("b2b"), async (req, res) => {
-  const { rows } = await pool.query(`
-    SELECT c.*,
-      COALESCE(s.lead_count, 0) AS lead_count,
-      COALESCE(s.confirmed_count, 0) AS confirmed_count,
-      COALESCE(s.total_revenue, 0) AS total_revenue,
-      s.last_event_date,
-      s.last_enquiry_at
-    FROM b2b_contacts c
-    LEFT JOIN (
-      SELECT phone,
-        COUNT(*) AS lead_count,
-        COUNT(*) FILTER (WHERE stage IN ('Confirmed', 'Completed')) AS confirmed_count,
-        SUM(CASE WHEN stage IN ('Confirmed', 'Completed') THEN COALESCE(final_amount, quote_amount, 0) ELSE 0 END) AS total_revenue,
-        MAX(date) AS last_event_date,
-        MAX(created_at) AS last_enquiry_at
-      FROM leads
-      WHERE phone IS NOT NULL
-      GROUP BY phone
-    ) s ON s.phone = c.phone
-    ORDER BY c.name ASC
-  `);
-  res.json(rows);
+  const [contacts, stats, touches] = await Promise.all([
+    pool.query("SELECT * FROM b2b_contacts ORDER BY name ASC"), b2bStats(),
+    pool.query("SELECT id, contact_id, kind, at, replied_at, note FROM b2b_touches ORDER BY at ASC"),
+  ]);
+  const none = { lead_count: 0, confirmed_count: 0, total_revenue: 0, last_event_date: null, last_enquiry_at: null, played: null, next_event: null, open_count: 0 }, money = canSeeMoney(req.user);
+  res.json(contacts.rows.map((c) => {
+    const row = { ...c, ...(stats.get(phoneKey(c.phone)) || none), touches: touches.rows.filter((t) => t.contact_id === c.id) };
+    if (!money) delete row.total_revenue;
+    return row;
+  }));
+});
+// Wedding dates still open with us in the next four months, for the "open dates" message.
+app.get("/api/b2b-open-dates", requireAuth, requireSection("b2b"), async (req, res) => {
+  await ensurePanchangSeeded();
+  const today = FollowPlan.ymd(new Date().toISOString());
+  const { rows } = await pool.query(`SELECT DISTINCT p.date FROM panchang_dates p WHERE p.date >= $1 AND p.date <= $2
+    AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.date = p.date AND l.stage IN ('Confirmed', 'Tentative'))
+    AND NOT EXISTS (SELECT 1 FROM blocked_dates b WHERE p.date BETWEEN b.start_date AND b.end_date) ORDER BY p.date LIMIT 8`, [FollowPlan.add(today, 14), FollowPlan.add(today, 120)]);
+  res.json({ dates: rows.map((r) => r.date) });
+});
+// The planner's other buttons: not sent after all, they replied, leave for a month, don't suggest, suggest again.
+app.post("/api/b2b-contacts/:id/plan", requireAuth, requireSection("b2b"), async (req, res) => {
+  const { action, note } = req.body || {}, id = req.params.id;
+  const c = (await pool.query("SELECT id, name FROM b2b_contacts WHERE id = $1", [id])).rows[0];
+  if (!c) return res.status(404).json({ error: "Contact not found" });
+  const last = (await pool.query("SELECT * FROM b2b_touches WHERE contact_id = $1 ORDER BY at DESC LIMIT 1", [id])).rows[0];
+  if (action === "undo") {
+    if (!last) return res.status(409).json({ error: "Nothing to undo" });
+    await pool.query("DELETE FROM b2b_touches WHERE id = $1", [last.id]);
+    await pool.query("UPDATE b2b_contacts SET last_contacted_at = $1 WHERE id = $2", [last.prev_contacted_at, id]);
+    if (last.kind === "rates") await pool.query("UPDATE b2b_contacts SET last_rate_card_sent_at = NULL, last_rate_card_snapshot = NULL WHERE id = $1", [id]);
+  } else if (action === "replied") {
+    if (!last) return res.status(409).json({ error: "No message to mark" });
+    await pool.query("UPDATE b2b_touches SET replied_at = $1, note = $2 WHERE id = $3", [new Date().toISOString(), String(note || "").trim().slice(0, 500) || null, last.id]);
+  } else if (action === "later") await pool.query("UPDATE b2b_contacts SET plan_snooze_until = $1 WHERE id = $2", [FollowPlan.add(FollowPlan.ymd(new Date().toISOString()), 30), id]);
+  else if (action === "off") await pool.query("UPDATE b2b_contacts SET plan_off = 1 WHERE id = $1", [id]);
+  else if (action === "on") await pool.query("UPDATE b2b_contacts SET plan_off = 0, plan_snooze_until = NULL WHERE id = $1", [id]);
+  else return res.status(400).json({ error: "Nothing to update" });
+  res.json({ ok: true });
 });
 
-// Every lead + quote tied to this contact (matched by phone) — what's
-// generated the "how much business has this manager brought us" view.
 app.get("/api/b2b-contacts/:id/history", requireAuth, requireSection("b2b"), async (req, res) => {
   const contact = (await pool.query("SELECT * FROM b2b_contacts WHERE id = $1", [req.params.id])).rows[0];
   if (!contact) return res.status(404).json({ error: "Contact not found" });
@@ -1566,17 +1605,19 @@ app.get("/api/b2b-contacts/:id/history", requireAuth, requireSection("b2b"), asy
   const quotes = leadIds.length
     ? (await pool.query("SELECT * FROM quotes WHERE lead_id = ANY($1::text[]) ORDER BY created_at DESC", [leadIds])).rows
     : [];
+  // Without Accounts access: the events and dates, never an amount.
+  if (!canSeeMoney(req.user)) return res.json({ leads: leads.map((l) => stripLeadMoney(l, req.user)), quotes: quotes.map((q) => ({ id: q.id, lead_id: q.lead_id, created_at: q.created_at, status: q.status })) });
   res.json({ leads, quotes });
 });
 
 app.post("/api/b2b-contacts", requireAuth, requireSection("b2b"), async (req, res) => {
-  const { name, company, phone, email, city, notes } = req.body;
+  const { name, company, phone, email, city, notes, instagram } = req.body;
   if (!name || !name.trim()) return res.status(400).json({ error: "Name is required" });
   const id = uuid();
   await pool.query(`
-    INSERT INTO b2b_contacts (id, name, company, phone, email, city, notes, created_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-  `, [id, name.trim(), company || null, phone || null, email || null, city || null, notes || null, new Date().toISOString()]);
+    INSERT INTO b2b_contacts (id, name, company, phone, email, city, notes, created_at, instagram)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  `, [id, name.trim(), company || null, phone || null, email || null, city || null, notes || null, new Date().toISOString(), instagram || null]);
   logActivity(req, `Added B2B contact: ${name.trim()}${company ? ` (${company})` : ""}`, null);
   res.status(201).json((await pool.query("SELECT * FROM b2b_contacts WHERE id = $1", [id])).rows[0]);
 });
@@ -1584,7 +1625,7 @@ app.post("/api/b2b-contacts", requireAuth, requireSection("b2b"), async (req, re
 app.patch("/api/b2b-contacts/:id", requireAuth, requireSection("b2b"), async (req, res) => {
   const contact = (await pool.query("SELECT * FROM b2b_contacts WHERE id = $1", [req.params.id])).rows[0];
   if (!contact) return res.status(404).json({ error: "Contact not found" });
-  const fields = ["name", "company", "phone", "email", "city", "notes", "last_contacted_at", "last_rate_card_sent_at", "last_rate_card_snapshot"];
+  const fields = ["name", "company", "phone", "email", "city", "notes", "instagram", "last_contacted_at", "last_rate_card_sent_at", "last_rate_card_snapshot"];
   const updates = [];
   const values = [];
   fields.forEach((f) => {
@@ -1597,10 +1638,17 @@ app.patch("/api/b2b-contacts/:id", requireAuth, requireSection("b2b"), async (re
   if (updates.length === 0) return res.json(contact);
   values.push(req.params.id);
   await pool.query(`UPDATE b2b_contacts SET ${updates.join(", ")} WHERE id = $${values.length}`, values);
+  // Every contact is kept in the history; the same kind twice in one day counts once.
+  if (req.body.lastContactedAt) {
+    const now = new Date().toISOString(), kind = ["thanks", "rates", "dates", "hello"].includes(req.body.kind) ? req.body.kind : req.body.lastRateCardSentAt ? "rates" : "other";
+    const last = (await pool.query("SELECT kind, at FROM b2b_touches WHERE contact_id = $1 ORDER BY at DESC LIMIT 1", [req.params.id])).rows[0];
+    if (!last || last.kind !== kind || FollowPlan.ymd(last.at) !== FollowPlan.ymd(now)) await pool.query("INSERT INTO b2b_touches (id, contact_id, kind, at, prev_contacted_at, by_name) VALUES ($1,$2,$3,$4,$5,$6)", [uuid(), req.params.id, kind, now, contact.last_contacted_at, req.user.name || req.user.username || null]);
+  }
   res.json((await pool.query("SELECT * FROM b2b_contacts WHERE id = $1", [req.params.id])).rows[0]);
 });
 
 app.delete("/api/b2b-contacts/:id", requireAuth, requireSection("b2b"), async (req, res) => {
+  await pool.query("DELETE FROM b2b_touches WHERE contact_id = $1", [req.params.id]);
   await pool.query("DELETE FROM b2b_contacts WHERE id = $1", [req.params.id]);
   res.status(204).end();
 });

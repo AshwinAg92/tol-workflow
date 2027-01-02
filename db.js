@@ -653,6 +653,14 @@ async function setup() {
   // last sent this" so a stale quote doesn't go out unnoticed.
   await pool.query(`ALTER TABLE b2b_contacts ADD COLUMN IF NOT EXISTS last_rate_card_sent_at TEXT`);
   await pool.query(`ALTER TABLE b2b_contacts ADD COLUMN IF NOT EXISTS last_rate_card_snapshot TEXT`);
+  // B2B planner: who not to suggest (for now, or at all), and every message sent from it.
+  await pool.query(`ALTER TABLE b2b_contacts ADD COLUMN IF NOT EXISTS plan_snooze_until TEXT`);
+  await pool.query(`ALTER TABLE b2b_contacts ADD COLUMN IF NOT EXISTS plan_off INTEGER DEFAULT 0`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS b2b_touches (
+    id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL,
+    replied_at TEXT, note TEXT, prev_contacted_at TEXT, by_name TEXT
+  )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS b2b_touches_contact ON b2b_touches(contact_id, at)`);
   // Lets a travel leg exist without a lead — for manually-logged trips
   // (scouting a venue, a personal trip, anything not tied to a booked
   // event) shown on the standalone Travel Calendar.

@@ -101,4 +101,6 @@ module.exports = [
     body: "The CRM now studies every enquiry and marks the coming dates most people are asking for. They show on leads, the calendar and Hot & Wedding Dates, where you can also mark or unmark one yourself. Quoting below your usual rate on a hot date asks you first." },
   { n: 48, date: "2027-01-02", for: ["admin", "manager"], title: "📋 How ready is each event?",
     body: "Every coming event now shows a score, such as 6 of 11 ready, and what's still needed: team, travel and the client's details. Tap 💬 Ask client to send one message asking only for what's missing. See all events together from the link at the bottom of Today." },
+  { n: 49, date: "2027-01-02", for: ["admin", "manager"], title: "🤝 Which B2B partners to message",
+    body: "B2B Contacts has a new button, 🤝 Who to message. It lists the partners due a message, those who have booked us first, with the message already written. Today suggests 3 a day. Mark when they reply, and every message stays in their History." },
 ];
