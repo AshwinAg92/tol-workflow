@@ -208,6 +208,37 @@ function followVars(lead) {
 }
 const followText = (lead) => tplText(followStep(lead)[0], followVars(lead));
 
+// ---------- The client's quote page: opened or not, and "Hold my date" ----------
+function quotePageOf(l) { const p = ((l && comboMain(l)) || l || {}).quote_page; return p && OPEN_STAGES.includes(l.stage) ? p : null; }
+// A request waits until they've been contacted after it.
+const quoteAsk = (l) => { const p = quotePageOf(l); return p && p.hold_at && !(l.last_followup_at && l.last_followup_at > p.hold_at) ? p : null; };
+const quoteAskText = (p) => (p.hold_kind === "fresh" ? "Asked for the latest price" : p.hold_kind === "again" ? "Still interested" : "Wants you to hold the date") + (p.hold_pcs ? `, ${p.hold_pcs} musicians` : "") + (p.hold_note ? `. "${p.hold_note}"` : "");
+const quoteLooked = (l) => { const p = quotePageOf(l); return p && p.last_viewed_at && !quoteAsk(l) && daysSince(p.last_viewed_at) <= 3 && !(l.last_followup_at && l.last_followup_at > p.last_viewed_at) ? p : null; };
+function quotePageLine(l) {
+  const p = quotePageOf(l), ask = quoteAsk(l);
+  if (!p) return "";
+  const see = !p.token ? "" : ` <a href="/quote/${encodeURIComponent(p.token)}" target="_blank" rel="noopener" style="color:inherit;">See page</a>`;
+  if (ask) return `<div class="small" style="color:#1F6B33; font-weight:600;">🙌 ${escH(quoteAskText(ask))}${see}</div>`;
+  if (p.hold_at) return `<div class="muted small">🙌 ${escH(quoteAskText(p))}. You've replied${see}</div>`;
+  return p.last_viewed_at ? `<div class="small" style="color:#1C7A80;">👀 Opened the quote ${timeAgo(p.last_viewed_at)}${p.views > 1 ? `, ${p.views} times` : ""}${see}</div>` : `<div class="muted small">Quote link not opened yet${see}</div>`;
+}
+async function replyToHold(l) {
+  const wa = phoneDigits(l.whatsapp_number || l.phone || ""), p = quoteAsk(l), key = p && p.hold_kind === "hold" ? "quote_hold_reply" : "quote_ask_reply";
+  if (!wa) return jumpToLead(l);
+  const root = document.getElementById("modalRoot"), close = () => { root.innerHTML = ""; };
+  root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:500px; max-width:96vw;"><div class="modal-head"><h3>Reply to ${escH(l.name)}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+    <div class="modal-body modal-simple">${p ? `<p class="small" style="margin-top:0;">🙌 ${escH(quoteAskText(p))}</p>` : ""}<textarea id="qrText" rows="9" aria-label="Message">${escH(tplText(key, followVars(l)))}</textarea></div>
+    <div class="modal-foot"><button class="btn-ghost" id="qrLead">Open lead</button><button class="btn-primary" id="qrSend">💬 WhatsApp</button></div></div></div>`;
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
+  root.querySelector("#qrLead").addEventListener("click", () => { close(); jumpToLead(l); });
+  root.querySelector("#qrSend").addEventListener("click", () => {
+    const saved = api(`/api/leads/${l.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
+    goWhatsApp(`https://wa.me/${wa}?text=${encodeURIComponent(root.querySelector("#qrText").value)}`);
+    saved.catch((err) => alert(err.message)).then(close);
+  });
+}
+
 // ---------- Second chance: closed enquiries whose date is still ahead and still free ----------
 const SC_GROUPS = [["quiet", "No reply"], ["budget", "Budget too high"], ["none", "No reason saved"]];
 function scGroup(l) {
@@ -3242,6 +3273,7 @@ async function renderLeadsLog(main, skipRefresh) {
               <div>
                 <div class="lead-name">${l.name}${l.is_b2b ? ` <span class="mono small" style="background:#8A5FA8; color:#fff; border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:600; vertical-align:middle;">B2B</span>` : ""}</div>
                 <div class="muted small">${l.phone ? `<a href="tel:${l.phone.replace(/\s+/g, "")}" style="color:inherit; text-decoration:underline;">${l.phone}</a>` : ""}</div>
+                ${quotePageLine(l)}
                 ${hasAccountsAccess() && noAdvance(l) ? `<div class="small" style="color:#B6752C; font-weight:600;">💰 No advance received yet</div>` : ""}
                 ${combo ? `<div class="small" style="color:#8A5FA8; font-weight:600;">🔗 Combo · ${days.length} dates, one booking</div>` : ""}
                 ${otherDates.length ? `<div class="muted small" style="color:#8A5FA8;">${combo ? "Also in this combo:" : "🔗 Combo with"} ${otherDates.map((s) => `${packageName(s.event_type)} (${fmtDate(s.date)}, ${s.stage})`).join(", ")}</div>` : ""}
@@ -4191,7 +4223,15 @@ async function renderQuotation(main) {
         <div class="section-label">Quote draft — edit anything before sending</div>
         <label>Subject (for email)</label>
         <input id="qSubject" placeholder="Quotation — Together, Out Loud" />
-        <label>Message</label>
+        <div class="tv-kinds" role="group" aria-label="How to send it" style="margin:12px 0 8px;"><button type="button" data-qmode="page">🔗 Short message + quote page</button><button type="button" data-qmode="text">Full message</button></div>
+        <div id="qPageWrap">
+          <div id="qOpts"></div>
+          <label>WhatsApp message</label>
+          <textarea id="qShort" rows="11" style="width:100%; font:inherit; font-size:14px; padding:10px; border:1px solid #DDD5C4; border-radius:6px;"></textarea>
+          <p class="muted small" style="margin:2px 0 8px;">{link} becomes the client's link when you send.</p>
+          <button class="btn-ghost full" id="qPreviewBtn" style="margin-bottom:10px;">👁 See the client's page</button>
+        </div>
+        <label id="qBodyLabel">Message</label>
         <textarea id="qBody" rows="18" style="width:100%; font-family:'JetBrains Mono',monospace; font-size:12.5px; padding:10px; border:1px solid #DDD5C4; border-radius:6px;"></textarea>
         <button class="btn-primary full" id="sendQuoteBtn" style="margin-top:12px;">💬 Mark as quoted & prepare messages</button>
         <button class="btn-ghost full" id="copyQuoteBtn" style="margin-top:8px;">📋 Copy quote & mark as quoted</button>
@@ -4256,6 +4296,52 @@ async function renderQuotation(main) {
     main.querySelector(".quote-grid").innerHTML = `<p class="muted">No leads available to quote right now.</p>`;
     return;
   }
+
+  // How it goes out: a short message with the quote page, or the whole quote as text. Remembered on this device.
+  let quoteMode = "page"; try { quoteMode = localStorage.getItem("tolQuoteMode") === "text" ? "text" : "page"; } catch { /* private mode */ }
+  let quoteOpts = [], quoteOptsKey = "";
+  function drawQuoteMode() {
+    main.querySelectorAll("[data-qmode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.qmode === quoteMode)));
+    main.querySelector("#qPageWrap").style.display = quoteMode === "page" ? "" : "none";
+    main.querySelector("#qBody").rows = quoteMode === "page" ? 9 : 18;
+    main.querySelector("#qBodyLabel").textContent = quoteMode === "page" ? "Full quote (the page takes its greeting, conditions and terms from here)" : "Message";
+  }
+  main.querySelectorAll("[data-qmode]").forEach((b) => b.addEventListener("click", () => { quoteMode = b.dataset.qmode; try { localStorage.setItem("tolQuoteMode", quoteMode); } catch { /* private mode */ } drawQuoteMode(); }));
+  // Other band sizes the client may pick, at your usual rates. The next size up is ticked to begin with.
+  function drawQuoteOpts() {
+    const pkg = main.querySelector("#qPackage").value, pcs = String(main.querySelector("#qSet").value || ""), key = pkg + ":" + pcs, box = main.querySelector("#qOpts");
+    if (key !== quoteOptsKey) {
+      quoteOptsKey = key;
+      const tiers = Object.entries(CONFIG.pricing?.[pkg] || {}).filter(([n, r]) => n !== pcs && Number(n) > 0 && Number(r) > 0).map(([n, r]) => ({ pcs: Number(n), base: Number(r), on: false })).sort((a, b) => a.pcs - b.pcs);
+      const up = tiers.find((t) => t.pcs > Number(pcs)); if (up && pcs) up.on = true;
+      quoteOpts = tiers;
+    }
+    box.innerHTML = quoteOpts.length && pcs ? `<label>Other band sizes to offer on the page</label>${quoteOpts.map((o, i) => `<div style="display:flex; gap:10px; align-items:center; margin:6px 0;"><label style="display:inline-flex; gap:8px; align-items:center; margin:0; flex:1; font-weight:500;"><input type="checkbox" data-qo="${i}"${o.on ? " checked" : ""} style="width:auto;" /> ${o.pcs} musicians</label><span class="muted">₹</span><input type="number" data-qa="${i}" value="${o.base}" aria-label="Price for ${o.pcs} musicians" style="width:130px;" /></div>`).join("")}` : "";
+    box.querySelectorAll("[data-qo]").forEach((c) => c.addEventListener("change", () => { quoteOpts[c.dataset.qo].on = c.checked; }));
+    box.querySelectorAll("[data-qa]").forEach((c) => c.addEventListener("input", () => { quoteOpts[c.dataset.qa].base = Number(c.value); }));
+  }
+  function quotePageData() {
+    const f = quoteFormFields(), lead = LEADS.find((l) => l.id === leadSelect.value), pkg = main.querySelector("#qPackage").value, sum = quoteCrewSum();
+    const options = [{ pcs: f.pcs, amount: f.charges, b2b: f.isB2b ? f.b2bCharges : null, main: true }, ...quoteOpts.filter((o) => o.on && o.base > 0).map((o) => ({ pcs: o.pcs, amount: o.base + sum, b2b: f.isB2b ? o.base - B2B_DISCOUNT + sum : null }))];
+    return { format: f.format, location: f.location, date: f.eventDate, days: f.days, guests: f.guests, occasion: main.querySelector("#qOccasion").value, duration: pkg === "pheras" ? "" : f.duration, isB2b: f.isB2b, crew: f.crew,
+      types: f.days ? f.days.map((d) => d.type) : pkg === "jam_pheras_both" ? ["jam", "pheras"] : [pkg], options: options.sort((a, b) => a.pcs - b.pcs) };
+  }
+  function draftShort() {
+    const lead = LEADS.find((l) => l.id === leadSelect.value), place = main.querySelector("#qLocation").value.trim(), when = main.querySelector("#qDate").value.trim();
+    main.querySelector("#qShort").value = tplText(main.querySelector("#qPackage").value === "shraddhanjali" ? "quote_page_shraddhanjali" : "quote_page", { firstName: (lead && leadFirstName(lead)) || "there", experience: quoteFormat(), dateClause: quoteDays ? " on " + joinAnd(quoteDays.map((d) => d.date)) : when ? " on " + when : "", cityClause: place ? " in " + place : "", link: "{link}" });
+  }
+  main.querySelector("#qPreviewBtn").addEventListener("click", async (e) => {
+    if (!validateQuoteFields()) return;
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const { html } = await api("/api/quotes/page-preview", { method: "POST", body: JSON.stringify({ data: quotePageData(), body: main.querySelector("#qBody").value }) });
+      const root = document.getElementById("modalRoot"), close = () => { root.innerHTML = ""; };
+      root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="width:460px; max-width:96vw;"><div class="modal-head"><h3>What the client sees</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div><div class="modal-body" style="padding:0;"><iframe id="qpFrame" title="Client's quote page" sandbox="" style="display:block; width:100%; height:72vh; border:0;"></iframe></div></div></div>`;
+      root.querySelector("#qpFrame").srcdoc = html.replace("<head>", `<head><base href="${location.origin}/">`);
+      root.querySelector("#closeModal").addEventListener("click", close);
+      root.querySelector("#overlay").addEventListener("click", (ev) => { if (ev.target.id === "overlay") close(); });
+    } catch (err) { alert(err.message); } finally { b.disabled = false; }
+  });
 
   const leadSelect = main.querySelector("#leadSelect");
   const fields = ["qLocation", "qDate", "qGuests", "qDuration", "qSet", "qFormatType", "qCharges"].map((id) => main.querySelector(`#${id}`));
@@ -4419,7 +4505,10 @@ async function renderQuotation(main) {
       crew: quoteCrew(),
     });
     drawHot();
+    drawQuoteOpts();
+    draftShort();
   }
+  drawQuoteMode();
 
   leadSelect.addEventListener("change", () => { prefillFromLead(); generateDraft(); });
   main.querySelector("#qPackage").addEventListener("change", (e) => {
@@ -4430,7 +4519,7 @@ async function renderQuotation(main) {
     applyCrewRule();
     generateDraft();
   });
-  main.querySelector("#qSet").addEventListener("input", () => { applyStandardPricing(); });
+  main.querySelector("#qSet").addEventListener("input", () => { applyStandardPricing(); drawQuoteOpts(); });
   main.querySelector("#qB2bCharges").addEventListener("input", () => { generateDraft(); });
   main.querySelector("#generateBtn").addEventListener("click", generateDraft);
   prefillFromLead();
@@ -4479,7 +4568,7 @@ async function renderQuotation(main) {
   main.querySelector("#copyQuoteBtn").addEventListener("click", () => {
     quoteCopyMode = true; quoteCopyDone = null; quoteCopyResolve = null;
     // Copy the text straight away; the card link is added below once it's ready (if the browser allows).
-    quoteCopiedEarly = copyNow(main.querySelector("#qBody").value);
+    quoteCopiedEarly = quoteMode === "page" ? false : copyNow(main.querySelector("#qBody").value); // the short message is no use without its link
     try {
       if (window.ClipboardItem && navigator.clipboard?.write) {
         const p = new Promise((res) => { quoteCopyResolve = res; });
@@ -4493,7 +4582,8 @@ async function renderQuotation(main) {
     const copyResolve = quoteCopyResolve, copyDone = quoteCopyDone; quoteCopyResolve = null; quoteCopyDone = null;
     if (!validateQuoteFields()) { copyResolve?.(""); return; }
     const leadId = leadSelect.value;
-    const body = main.querySelector("#qBody").value;
+    let body = main.querySelector("#qBody").value; // what is saved as the quote; the message sent may be the short one
+    const asPage = quoteMode === "page", pageData = asPage ? quotePageData() : null, shortText = main.querySelector("#qShort").value;
     const subject = main.querySelector("#qSubject").value;
     const charges = main.querySelector("#qCharges").value;
     if (!body.trim()) return;
@@ -4516,6 +4606,20 @@ async function renderQuotation(main) {
       // WhatsApp shows the card as the preview. If it fails, the text still goes.
       let cardLink = null;
       try { cardLink = await publishQuoteCard(result.lead, quoteFormFields()); } catch (e) { cardLink = null; }
+      // With the quote page, the short message goes out and the card becomes the page's preview picture.
+      let pageLink = null, pageFailed = false;
+      if (asPage) {
+        try {
+          const [{ token }, safe] = await Promise.all([api(`/api/quotes/${result.quoteId}/page`, { method: "POST", body: JSON.stringify({ data: pageData, card: cardLink ? cardLink.split("/").pop() : null }) }), linkNoteText()]);
+          pageLink = `${location.origin}/quote/${token}`;
+          const t = shortText.includes("{link}") ? shortText.split("{link}").join(pageLink) : `${shortText.trim()}\n\n${pageLink}`;
+          body = addLinkNote(t, pageLink, safe);
+          cardLink = null;
+          const dg = phoneDigits(result.lead.whatsapp_number || result.lead.phone || "");
+          if (dg && result.whatsapp.link) result.whatsapp.link = `https://wa.me/${dg}?text=${encodeURIComponent(body)}`;
+          if (result.mailto.link) result.mailto.link = `mailto:${result.lead.email}?subject=${encodeURIComponent(subject || "Quotation — Together, Out Loud")}&body=${encodeURIComponent(body)}`;
+        } catch (e) { pageLink = null; pageFailed = true; }
+      }
       if (cardLink && result.whatsapp.link) {
         const dg = phoneDigits(result.lead.whatsapp_number || result.lead.phone || "");
         if (dg) result.whatsapp.link = `https://wa.me/${dg}?text=${encodeURIComponent(withCardLinkAtEnd(body, cardLink))}`;
@@ -4544,7 +4648,7 @@ async function renderQuotation(main) {
         if (!copied && copiedEarly) copied = true; // the text was copied on the tap (without the card link)
         copyHtml = `<div class="email-status sent">📋 ${copied ? "Quote copied and marked as quoted — paste it into WhatsApp Web, email or anywhere." : "Marked as quoted."} <a href="#" id="qCopyAgain">${copied ? "Copy again" : "Copy the quote"}</a></div>`;
       }
-      main.querySelector("#sendStatus").innerHTML = copyHtml + (copyOnly ? (result.whatsapp.link ? `<div class="email-status sent">💬 <a href="${result.whatsapp.link}">Open in WhatsApp</a> instead</div>` : "") : waHtml) + mailHtml;
+      main.querySelector("#sendStatus").innerHTML = (pageFailed ? '<div class="email-status unsent">The quote page couldn\'t be made, so the full message was used instead.</div>' : pageLink ? `<div class="email-status sent">🔗 <a href="${pageLink}" target="_blank" rel="noopener">Client's quote page</a>. You'll get an alert when they open it.</div>` : "") + copyHtml + (copyOnly ? (result.whatsapp.link ? `<div class="email-status sent">💬 <a href="${result.whatsapp.link}">Open in WhatsApp</a> instead</div>` : "") : waHtml) + mailHtml;
       main.querySelector("#qCopyAgain")?.addEventListener("click", async (e) => { e.preventDefault(); if (await copyQuoteText(quoteText)) e.target.textContent = "✓ Copied"; else alert("Couldn't copy — select the text in the quote box and copy it."); });
       main.querySelector("#qAddEmailBtn")?.addEventListener("click", async (e) => {
         const em = main.querySelector("#qAddEmail").value.trim();
@@ -13005,7 +13109,12 @@ function dailyItems(d) {
       side: r.rank === 1 && !waiting ? { label: "Reminded", run: () => api("/api/leads/" + l.id + "/chased", { method: "POST" }) } : null,
       run: canRemind ? async () => { const at = api("/api/leads/" + l.id + "/chased", { method: "POST" }); sendBalanceReminder(l, r.balance); await at; } : null });
   });
-  if (hasLeadsAccess()) todayFollowUps().forEach((r) => add("now", "followups", "💬", "Follow-ups due", { title: r.lead.name, meta: about(r.lead, true), detail: "Next: " + followStep(r.lead)[1] + " · " + r.detail, tone: r.tone, lead: r.lead, open: () => jumpToLead(r.lead), act: r.lead.whatsapp_number || r.lead.phone ? "💬 Follow up" : "Open", run: r.lead.whatsapp_number || r.lead.phone ? () => { openBulkWhatsappFollowupModal([r.lead.id], null, refreshDaily); return false; } : null }));
+  if (hasLeadsAccess()) leadCards(LEADS).forEach((l) => {
+    const ask = quoteAsk(l), look = !ask && quoteLooked(l), call = !!(l.whatsapp_number || l.phone);
+    if (ask) add("now", "quotehold", "🙌", "Replied to your quote", { title: l.name, meta: about(l, true), detail: quoteAskText(ask), tone: "ok", open: () => jumpToLead(l), act: call ? "💬 Reply" : "Open", run: call ? () => { modal(() => replyToHold(l))(); return false; } : null });
+    else if (look && !isDueToday(l)) add("now", "quoteopen", "👀", "Looking at your quote", { title: l.name, meta: about(l, true), detail: "Opened " + timeAgo(look.last_viewed_at) + (look.views > 1 ? ", " + look.views + " times" : "") + ". A good time to call", tone: "ok", open: () => jumpToLead(l), act: "Open" });
+  });
+  if (hasLeadsAccess()) todayFollowUps().filter((r) => !quoteAsk(r.lead)).forEach((r) => add("now", "followups", "💬", "Follow-ups due", { title: r.lead.name, meta: about(r.lead, true), detail: "Next: " + followStep(r.lead)[1] + " · " + r.detail, tone: r.tone, lead: r.lead, open: () => jumpToLead(r.lead), act: r.lead.whatsapp_number || r.lead.phone ? "💬 Follow up" : "Open", run: r.lead.whatsapp_number || r.lead.phone ? () => { openBulkWhatsappFollowupModal([r.lead.id], null, refreshDaily); return false; } : null }));
   (d.claims || []).forEach((c) => { const l = LEADS.find((x) => x.id === c.lead_id); if (l) add("now", "claims", "🧾", "Reimbursements to check", { title: l.name, meta: about(l), detail: inr(c.amount) + " · " + String(c.head || "").replace(/^Reimbursement — /, "") + ((c.receipts || []).length ? " · 📎" : " · no slip"), tone: "warn", open: () => { teamPayView.tab = "claims"; openTeamPayFor(null); }, act: "Check" }); });
   if (d.refunds) ["ask", "waiting"].forEach((kind) => (d.refunds[kind] || []).forEach((x) => add(kind === "ask" ? "now" : "wait", "refunds", "↩", kind === "ask" ? "Refunds to note" : "Refunds on their way", { title: x.head, meta: x.leadName ? x.leadName + " · " + fmtDate(x.leadDate) : "General", detail: kind === "ask" ? inr(x.price) + " paid, refund not noted" : inr(x.amount) + " expected", tone: "warn", open: async () => { if (await openRefundModal(x.expenseId ? { expenseId: x.expenseId } : { sharedCostId: x.sharedCostId })) refreshDaily(); }, act: kind === "ask" ? "Enter refund" : "Received" })));
   if (d.teamPay) todayArtistsToPay(d.teamPay).forEach((r) => add("now", "artistpay", "💸", "Artists to pay", { title: r.title, meta: r.meta, detail: r.detail, tone: "danger", open: () => openTeamPayFor(r.artistId), act: "Pay" }));
@@ -18098,6 +18207,30 @@ const TEMPLATE_META = {
     description: "Sent when sharing a tech rider with an on-site contact (usually the sound manager).",
     placeholders: ["nameClause", "label", "experience", "date", "whereClause", "soundcheckClause", "eventTimeClause", "link"],
     default: "Hi{nameClause}, sharing the {label} for {experience} on {date}{whereClause}{soundcheckClause}{eventTimeClause}.\n\n📎 {label}: {link}\n\nPlease go through it and let us know if anything needs a change.\n\nTogether, Out Loud",
+  },
+  quote_page: {
+    label: "🔗 Quote — short message with the quote page",
+    description: "Sent from Quotation when \"Short message + quote page\" is chosen. {link} opens the client's quote page.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "link"],
+    default: "Hi {firstName}! Thank you for considering us for your event. 💛\n\nHere's your quotation for {experience}{dateClause}{cityClause}:\n{link}\n\nIt has the price, all the details and reviews from our clients. If you'd like us to hold the date, tap the button on the page, or simply reply here.\n\nWarmly,\nPrakriti & Ashwin\nTogether, Out Loud",
+  },
+  quote_page_shraddhanjali: {
+    label: "🔗 Quote — short message with the quote page (Shraddhanjali)",
+    description: "The same, in a quieter tone for a Shraddhanjali quote.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "link"],
+    default: "Namaste {firstName} 🙏\n\nHere are the details for {experience}{dateClause}{cityClause}:\n{link}\n\nPlease take your time. If you'd like us to hold the date, tap the button on the page, or simply reply here.\n\nWarm regards,\nPrakriti & Ashwin\nTogether, Out Loud",
+  },
+  quote_hold_reply: {
+    label: "🔗 Quote — reply to \"Hold my date\"",
+    description: "From Today → Replied to your quote, when a client taps Hold my date.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause"],
+    default: "Hi {firstName} 🙏 Thank you, we've seen that you'd like us to hold your date for {experience}{dateClause}{cityClause}.\n\nTo confirm it, we just need the advance. Shall we share the payment details, or would you like a quick call first?\n\nPrakriti & Ashwin\nTogether, Out Loud",
+  },
+  quote_ask_reply: {
+    label: "🔗 Quote — reply to other requests",
+    description: "From Today → Replied to your quote, when a client asks for the latest price or says they're still interested.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause"],
+    default: "Hi {firstName} 🙏 Thank you for your message about {experience}{dateClause}{cityClause}. We'll check it and send you the updated details shortly.\n\nPrakriti & Ashwin\nTogether, Out Loud",
   },
   ask_details: {
     label: "Client — ask for missing details",

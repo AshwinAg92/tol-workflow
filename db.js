@@ -749,6 +749,12 @@ async function setup() {
   // Lets a sent quote be tracked through to accepted/rejected instead of
   // just "sent and forgotten" — shown as a status dropdown in Quote history.
   await pool.query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'sent'`);
+  // The client's page for a quote: what it shows, when they opened it and whether they asked to hold the date.
+  await pool.query(`CREATE TABLE IF NOT EXISTS quote_pages (
+    token TEXT PRIMARY KEY, quote_id TEXT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE, data TEXT NOT NULL, card TEXT, created_at TEXT NOT NULL,
+    first_viewed_at TEXT, last_viewed_at TEXT, views INTEGER DEFAULT 0, hold_at TEXT, hold_kind TEXT, hold_pcs INTEGER, hold_note TEXT
+  )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS quote_pages_quote ON quote_pages(quote_id)`);
   await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS mime_type TEXT`);
   await pool.query(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS file_data BYTEA`);
   await pool.query(`ALTER TABLE documents ALTER COLUMN stored_name DROP NOT NULL`);

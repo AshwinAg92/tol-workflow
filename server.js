@@ -31,6 +31,7 @@ const crypto = require("crypto");
 const Agreement = require("./public/agreement.js");
 const FollowPlan = require("./public/followup-plan.js");
 const { studyDates } = require("./hot-dates");
+const QuotePage = require("./quote-page");
 const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const nodemailer = require("nodemailer");
@@ -1406,8 +1407,11 @@ app.get("/api/leads", requireAuth, async (req, res) => {
     });
   }
   const ready = await readinessByLead(rows).catch((err) => { console.error("Readiness failed (not fatal):", err.message); return {}; });
+  const pages = {}; // the latest quote's page: opened or not, and what they asked for
+  (await pool.query("SELECT DISTINCT ON (q.lead_id) q.lead_id, p.token, p.created_at, p.last_viewed_at, p.views, p.hold_at, p.hold_kind, p.hold_pcs, p.hold_note FROM quote_pages p JOIN quotes q ON q.id = p.quote_id ORDER BY q.lead_id, p.created_at DESC")).rows.forEach((p) => { pages[p.lead_id] = p; });
   const withReceived = rows.map((l) => ({
     ...l,
+    quote_page: !pages[l.id] ? null : canSeeMoney(req.user) ? pages[l.id] : { ...pages[l.id], token: null }, // the page shows our price
     ready: ready[l.id] || null,
     travel_clash: travelClashByLead[l.id] || null,
     travel_total: travelByLead[l.id]?.total || 0,
@@ -3514,10 +3518,11 @@ app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quota
     if (pcs) await pool.query("UPDATE leads SET pcs = $1 WHERE combo_group_id = $2 AND id <> $3 AND stage = ANY($4::text[]) AND (pcs IS NULL OR pcs::text = $5)", [pcs, lead.combo_group_id, lead.id, COMBO_OPEN, String(lead.pcs ?? "")]);
     await syncComboDates(req, lead, (await pool.query("SELECT * FROM leads WHERE id = $1", [lead.id])).rows[0]);
   }
+  const quoteId = uuid();
   await pool.query(`
     INSERT INTO quotes (id, lead_id, subject, body, amount, event_type, created_at)
     VALUES ($1, $2, $3, $4, $5, $6, $7)
-  `, [uuid(), lead.id, finalSubject, body, numericAmount, quoteEventType, new Date().toISOString()]);
+  `, [quoteId, lead.id, finalSubject, body, numericAmount, quoteEventType, new Date().toISOString()]);
 
   // WhatsApp click-to-chat needs just digits (country code + number, no + or spaces).
   const digitsOnly = waDigits(lead.whatsapp_number || lead.phone);
@@ -3532,6 +3537,7 @@ app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quota
     : { link: null, reason: "No email on file for this lead" };
 
   res.json({
+    quoteId,
     lead: (await pool.query("SELECT * FROM leads WHERE id = $1", [lead.id])).rows[0],
     whatsapp,
     mailto,
@@ -3540,6 +3546,88 @@ app.post("/api/leads/:id/quote", requireAuth, requireAnySection(["leads", "quota
 });
 
 // History of every quote ever sent, newest first — so Ashwin can see what's gone to whom.
+// ---------- The client's quotation page (/quote/:token) ----------
+const QUOTE_DAYS = 7; // how long a quote's price stands, as its terms say
+async function quoteExtras(types) {
+  const get = async (k) => ((await pool.query("SELECT value FROM site_content WHERE key = $1", [k])).rows[0] || {}).value || SITE_CONTENT_DEFAULTS[k];
+  const [contact, testimonials, reels] = await Promise.all([get("contact"), get("testimonials"), get("reels")]);
+  const hidden = new Set((reels.hidden || []).map(reelKey)), jam = types.some((t) => /jam/.test(t)), ph = types.some((t) => /pheras/.test(t));
+  const code = (u) => (String(u || "").match(/instagram\.com\/(?:[^/]+\/)?(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/i) || [])[1];
+  const picked = [...new Set([...(jam ? (reels.jam || []).slice(0, ph ? 1 : 2) : []), ...(ph ? (reels.pheras || []).slice(0, jam ? 1 : 2) : [])])].filter((u) => !hidden.has(reelKey(u))).map(code).filter(Boolean);
+  return { phone: contact.phone || contact.whatsapp, whatsapp: contact.whatsapp, reels: picked.map((c) => `https://www.instagram.com/reel/${c}/embed`),
+    reviews: (Array.isArray(testimonials) ? testimonials : []).map((t) => String(t.quote || "").trim()).filter((t) => t && t.length <= 320).slice(0, 3) };
+}
+const quoteValidTill = (iso) => fmtWall(FollowPlan.add(FollowPlan.ymd(iso), QUOTE_DAYS));
+async function loadQuotePage(token) {
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(String(token))) return null;
+  const p = (await pool.query("SELECT p.*, q.body, q.lead_id FROM quote_pages p JOIN quotes q ON q.id = p.quote_id WHERE p.token = $1", [token])).rows[0];
+  if (!p) return null;
+  const ids = await comboLeadIds(p.lead_id);
+  const leads = (await pool.query("SELECT id, name, stage, date, alt_date, city, slot, not_interested_reason FROM leads WHERE id = ANY($1) ORDER BY date", [ids])).rows;
+  const newest = (await pool.query("SELECT p.token FROM quote_pages p JOIN quotes q ON q.id = p.quote_id WHERE q.lead_id = ANY($1) ORDER BY p.created_at DESC LIMIT 1", [ids])).rows[0];
+  const today = FollowPlan.ymd(new Date().toISOString()), when = (l) => l.alt_date || l.date, open = leads.filter((l) => COMBO_OPEN.includes(l.stage));
+  let state = "open";
+  if (leads.some((l) => ["Confirmed", "Completed"].includes(l.stage)) && !open.length) state = "booked";
+  else if (!leads.length || leads.every((l) => when(l) && when(l) < today)) state = "past";
+  else {
+    for (const l of open.length ? open : leads) if (when(l) && (await dayAvailability(when(l), { city: l.city || "", slot: cleanSlot(l.slot), excludeId: l.id })).result === "booked") state = "taken";
+    if (state === "open" && !open.length) state = /^We turned down/i.test((leads[0] || {}).not_interested_reason || "") ? "taken" : "closed";
+    if (state === "open" && today > FollowPlan.add(FollowPlan.ymd(p.created_at), QUOTE_DAYS)) state = "expired";
+  }
+  return { ...p, data: JSON.parse(p.data), leads, open, state, newest: newest.token };
+}
+app.post("/api/quotes/page-preview", requireAuth, requireAnySection(["leads", "quotation"]), requireMoneyAccess, async (req, res) => {
+  const data = QuotePage.cleanData(req.body.data), now = new Date().toISOString();
+  res.json({ html: QuotePage.renderQuotePage({ data, body: String(req.body.body || ""), state: "preview", validTill: quoteValidTill(now), token: "preview", host: "", ...(await quoteExtras(data.types)) }) });
+});
+app.post("/api/quotes/:id/page", requireAuth, requireAnySection(["leads", "quotation"]), requireMoneyAccess, async (req, res) => {
+  if (!(await pool.query("SELECT 1 FROM quotes WHERE id = $1", [req.params.id])).rows[0]) return res.status(404).json({ error: "Quote not found" });
+  const data = QuotePage.cleanData(req.body.data), token = crypto.randomBytes(15).toString("base64url");
+  if (!data.options.length) return res.status(400).json({ error: "The quote needs a price" });
+  await pool.query("INSERT INTO quote_pages (token, quote_id, data, card, created_at) VALUES ($1,$2,$3,$4,$5)", [token, req.params.id, JSON.stringify(data), req.body.card ? String(req.body.card).slice(0, 100) : null, new Date().toISOString()]);
+  res.status(201).json({ token });
+});
+app.get("/quote/:token", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  const p = await loadQuotePage(req.params.token);
+  if (!p) return res.status(404).send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Together, Out Loud</title><body style="font-family:Georgia,serif;background:#FBF6EC;color:#3A2A1A;padding:40px 22px;text-align:center"><h2>This quotation link is no longer available</h2><p>Please ask Together, Out Loud for a fresh one.</p></body>`);
+  if (p.newest !== p.token) return res.redirect(`/quote/${encodeURIComponent(p.newest)}`); // an older link always shows the latest quote
+  res.send(QuotePage.renderQuotePage({ data: p.data, body: p.body, state: p.state, held: !!p.hold_at && !(p.state === "expired" && p.hold_kind === "hold"), validTill: quoteValidTill(p.created_at), token: p.token,
+    host: `https://${req.headers["x-forwarded-host"] || req.get("host")}`, card: p.card, ...(await quoteExtras(p.data.types)) }));
+});
+// Counted only when a real person has the page on screen: link previews don't run this, and our own team isn't counted.
+app.post("/quote/:token/seen", async (req, res) => {
+  if (!shareRateOk("qs:" + clientIp(req), 60)) return res.json({ ok: true });
+  const p = await loadQuotePage(req.params.token);
+  if (!p) return res.status(404).json({ error: "Not available" });
+  const now = new Date().toISOString(), gap = p.last_viewed_at ? Date.now() - Date.parse(p.last_viewed_at) : Infinity;
+  if ((await getSessionUser(req)) || gap < 30 * 60e3) return res.json({ ok: true });
+  await pool.query("UPDATE quote_pages SET first_viewed_at = COALESCE(first_viewed_at, $2), last_viewed_at = $2, views = COALESCE(views, 0) + 1 WHERE token = $1", [p.token, now]);
+  const name = (p.leads[0] || {}).name || "A client";
+  if (COMBO_OPEN.includes((p.open[0] || {}).stage) && gap > 864e5) {
+    notifyAdminOfClientActivity(`👀 ${name} ${p.views ? "opened your quote again" : "opened your quote"}`, p.lead_id, `${name} opened their quotation page`);
+    sendPushToAll(p.views ? "Quote opened again" : "Quote opened", `${name} is looking at your quote`, "/login", { adminOnly: true }).catch(() => {});
+  }
+  res.json({ ok: true });
+});
+app.post("/quote/:token/hold", async (req, res) => {
+  if (!shareRateOk("qh:" + clientIp(req) + ":" + req.params.token, 10)) return res.status(429).json({ error: "Too many tries. Please message us on WhatsApp." });
+  const p = await loadQuotePage(req.params.token);
+  if (!p) return res.status(404).json({ error: "This link is no longer available." });
+  if (!["open", "expired", "closed"].includes(p.state)) return res.status(409).json({ error: p.state === "taken" ? "This date has just been taken. Please message us for another date." : "Please message us on WhatsApp." });
+  const kind = { open: "hold", expired: "fresh", closed: "again" }[p.state], option = p.data.options.find((o) => String(o.pcs) === String(req.body.pcs)) || p.data.options.find((o) => o.main) || p.data.options[0];
+  const note = String(req.body.note || "").trim().slice(0, 500), name = (p.leads[0] || {}).name || "A client";
+  await pool.query("UPDATE quote_pages SET hold_at = $2, hold_kind = $3, hold_pcs = $4, hold_note = $5 WHERE token = $1", [p.token, new Date().toISOString(), kind, option.pcs, note || null]);
+  // They want it, so the enquiry moves up to Interested. The date itself is never held or booked from here.
+  if (p.open.length) await pool.query("UPDATE leads SET stage = 'Interested' WHERE id = ANY($1) AND stage IN ('New', 'Follow-up')", [p.open.map((l) => l.id)]);
+  const other = (await pool.query("SELECT name, stage FROM leads WHERE stage IN ('Tentative', 'Confirmed') AND date = ANY($1) AND NOT (id = ANY($2)) ORDER BY stage LIMIT 1", [p.leads.map((l) => l.alt_date || l.date), p.leads.map((l) => l.id)])).rows[0];
+  const text = `${name} ${kind === "hold" ? "wants you to hold the date" : kind === "fresh" ? "asked for the latest price" : "is still interested"}${option.pcs ? ` (${option.pcs} musicians)` : ""}${note ? `: "${note}"` : ""}${other && kind === "hold" ? `. Note: ${other.stage === "Confirmed" ? `you already have ${other.name}'s event that day` : `it is on tentative hold for ${other.name}`}` : ""}`;
+  notifyAdminOfClientActivity(`🙌 ${text}`, p.lead_id, text);
+  sendPushToAll(kind === "hold" ? "Hold my date" : "Quote reply", text, "/login", { adminOnly: true }).catch(() => {});
+  res.json({ ok: true });
+});
+
 app.get("/api/quotes", requireAuth, requireAnySection(["leads", "quotation"]), requireMoneyAccess, async (req, res) => {
   const { rows } = await pool.query(`
     SELECT quotes.*, leads.name AS lead_name, leads.phone AS lead_phone, leads.whatsapp_number AS lead_whatsapp, leads.email AS lead_email
@@ -8938,6 +9026,7 @@ async function moveComboMain(fromId, toId) {
   await pool.query("UPDATE leads SET is_combo_primary = 0, quote_amount = NULL, final_amount = NULL, advance = 0 WHERE id = $1", [fromId]);
   await pool.query("UPDATE payments SET lead_id = $2 WHERE lead_id = $1", [fromId, toId]);
   await pool.query("UPDATE client_pages SET lead_id = $2 WHERE lead_id = $1", [fromId, toId]);
+  await pool.query("UPDATE quotes SET lead_id = $2 WHERE lead_id = $1 AND id IN (SELECT quote_id FROM quote_pages)", [fromId, toId]);
   await pool.query("UPDATE travel_share_messages SET lead_id = $2 WHERE lead_id = $1", [fromId, toId]);
   await pool.query("UPDATE travel_share_files SET lead_id = $2 WHERE lead_id = $1", [fromId, toId]);
   if (from.client_requests && !to.client_requests) await pool.query("UPDATE leads SET client_requests = $2 WHERE id = $1", [toId, from.client_requests]);

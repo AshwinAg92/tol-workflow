@@ -103,4 +103,6 @@ module.exports = [
     body: "Every coming event now shows a score, such as 6 of 11 ready, and what's still needed: team, travel and the client's details. Tap 💬 Ask client to send one message asking only for what's missing. See all events together from the link at the bottom of Today." },
   { n: 49, date: "2027-01-02", for: ["admin", "manager"], title: "🤝 Which B2B partners to message",
     body: "B2B Contacts has a new button, 🤝 Who to message. It lists the partners due a message, those who have booked us first, with the message already written. Today suggests 3 a day. Mark when they reply, and every message stays in their History." },
+  { n: 50, date: "2027-01-02", for: ["admin", "manager"], title: "🔗 A quote page for clients",
+    body: "A quote can now go as a short message with a link. The page shows the price, other band sizes, terms, videos and reviews, with a Hold my date button. Each lead shows whether the client has opened it, and Today tells you who to call." },
 ];
