@@ -817,6 +817,18 @@ async function setup() {
     );
   `);
 
+  // Personal to-dos on the Today screen. Kept apart from `tasks` (which managers can see): only their owner ever gets them.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS todos (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      due_date TEXT,
+      done_at TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+
   // Content management for the public marketing site — lets the admin edit
   // FAQs, testimonials, press mentions, public team bios, cities performed,
   // service blurbs, hero banners, and stat overrides without touching code.

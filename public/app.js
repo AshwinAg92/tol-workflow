@@ -798,8 +798,7 @@ function tentativeTermsBlock(lead) {
 }
 
 const NAV = [
-  { id: "today", label: "Today" },
-  { id: "dashboard", label: "Dashboard" },
+  { id: "dashboard", label: "Today" }, // the home screen: the day's list, then calendar, alerts and figures
   { id: "leads", label: "Leads" },
   { id: "quotation", label: "Quotation" },
   { id: "accounts", label: "Accounts" },
@@ -822,7 +821,6 @@ const NAV = [
 // clusters (Overview / Pipeline / Operations / Admin) instead of one flat
 // list of ten equally-weighted items.
 const NAV_GROUPS = {
-  today: "Overview",
   dashboard: "Overview",
   leads: "Pipeline",
   quotation: "Pipeline",
@@ -848,7 +846,7 @@ const NAV_GROUPS = {
 // "settings", "website", and "travelcal" are admin/permission-gated directly
 // in renderNav and aren't something a manager can be granted piecemeal, so
 // they're excluded from the staff permission checklist.
-const PERMISSION_SECTIONS = NAV.filter((n) => n.id !== "today" && n.id !== "teampay" && n.id !== "dashboard" && n.id !== "settings" && n.id !== "website" && n.id !== "travelcal" && n.id !== "traveldesk" && n.id !== "panchang");
+const PERMISSION_SECTIONS = NAV.filter((n) => n.id !== "teampay" && n.id !== "dashboard" && n.id !== "settings" && n.id !== "website" && n.id !== "travelcal" && n.id !== "traveldesk" && n.id !== "panchang");
 
 // Fills a {placeholder} template with values — any placeholder with no matching value
 // is left as an empty string rather than showing the raw {token} in the sent message.
@@ -2293,12 +2291,12 @@ async function refreshTasks() {
 // account (via PATCH /api/my/nav-favorites) so it follows them across
 // devices, same as the sticky note.
 function isNavFavorite(id) {
-  return Array.isArray(CURRENT_USER?.navFavorites) && CURRENT_USER.navFavorites.includes(id);
+  return Array.isArray(CURRENT_USER?.navFavorites) && (CURRENT_USER.navFavorites.includes(id) || (id === "dashboard" && CURRENT_USER.navFavorites.includes("today"))); // Today and Dashboard used to be two screens
 }
 async function toggleNavFavorite(id) {
   if (!CURRENT_USER) return;
   const current = Array.isArray(CURRENT_USER.navFavorites) ? CURRENT_USER.navFavorites : [];
-  const next = current.includes(id) ? current.filter((f) => f !== id) : [...current, id];
+  const next = isNavFavorite(id) ? current.filter((f) => f !== id && !(id === "dashboard" && f === "today")) : [...current, id];
   CURRENT_USER.navFavorites = next; // optimistic — the sidebar should feel instant
   renderNav();
   try {
@@ -2362,7 +2360,6 @@ function renderNav() {
   nav.innerHTML = "";
   const perms = CURRENT_USER?.accessLevel === "staff" ? CURRENT_USER.permissions : null;
   let visibleNav = NAV.filter((n) => {
-    if (n.id === "today") return hasLeadsAccess() || canAssignTeam();
     if (n.id === "settings" || n.id === "website" || n.id === "ratings" || n.id === "social") return CURRENT_USER?.accessLevel === "admin";
     if (n.id === "travelcal" || n.id === "traveldesk") return canAssignTeam();
     if (n.id === "panchang") return hasLeadsAccess();
@@ -2653,7 +2650,7 @@ function renderLeadsBulkBar(main) {
 // leads one at a time, each pre-filled and ready, with the follow-up logged
 // automatically the moment you tap through — so it's one screen and one tap
 // per lead instead of hunting back through the whole list each time.
-function openBulkWhatsappFollowupModal(leadIds, main) {
+function openBulkWhatsappFollowupModal(leadIds, main, after) {
   const root = document.getElementById("modalRoot");
   const queue = leadIds.map((id) => LEADS.find((l) => l.id === id)).filter((l) => l && (l.whatsapp_number || l.phone));
   const skippedNoPhone = leadIds.length - queue.length;
@@ -2675,6 +2672,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
       const finish = () => {
         root.innerHTML = "";
         leadsSelected.clear();
+        if (after) return after();
         refreshLeads().then(() => renderLeadsLog(main, true));
       };
       root.querySelector("#closeModal").addEventListener("click", finish);
@@ -2710,6 +2708,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
     root.querySelector("#closeModal").addEventListener("click", () => {
       root.innerHTML = "";
       leadsSelected.clear();
+      if (after) return after();
       renderLeadsLog(main, true);
     });
     root.querySelector("#bulkWaSkipBtn").addEventListener("click", () => {
@@ -11429,7 +11428,7 @@ function wireRefundFields(root, p, { price, already }) {
     q("Box").style.display = v === "received" || v === "due" ? "block" : "none";
     q("DateW").style.visibility = v === "received" ? "visible" : "hidden"; q("AccW").style.display = v === "received" ? "block" : "none";
     q("Sum").style.color = n > cost ? "#A6432B" : "#1C7A80";
-    q("Sum").textContent = v === "none" ? `The full ${inr(cost)} stays as the expense.` : !v ? "It waits in Refunds to collect on the Dashboard until you enter it."
+    q("Sum").textContent = v === "none" ? `The full ${inr(cost)} stays as the expense.` : !v ? "It waits on the Today screen until you enter it."
       : n > cost ? `That's more than the ${inr(cost)} left on this payment.` : !n ? "" : v === "received" ? `${inr(price)} paid − ${inr(already + n)} refunded = ${inr(cost - n)} counted as expense.`
       : `It stays at ${inr(cost)} until the refund comes, then becomes ${inr(cost - n)}.`;
   };
@@ -12715,8 +12714,8 @@ function renderTodaysActivityCard(main, activity, flashIds = new Set()) {
 // ---------- Today ----------
 // One to-do list built entirely from LEADS. The server has already scoped that list and
 // stripped its money fields for this login, so a manager simply gets no payments section.
-const TODAY_ROWS_SHOWN = 5;
-let todayExpanded = {};
+const TODAY_ROWS_SHOWN = 4;
+let todayExpanded = {}, dailyTab = "now", dailyData = null, todoDraft = { title: "", due: "" };
 
 function leadContactCount(lead) {
   let list;
@@ -12743,7 +12742,7 @@ function todayPayments(todayStr, soon) {
     const received = group.reduce((s, l) => s + (l.received || 0), 0);
     const balance = quoted - received + group.reduce((s, l) => s + (l.reimbursement_due || 0), 0);
     if (balance <= 0) return;
-    const amount = `₹${balance.toLocaleString("en-IN")}`;
+    const amount = `₹${balance.toLocaleString("en-IN")}`, before = rows.length;
     if (group.every((l) => l.stage === "Completed")) rows.push({ lead, rank: 0, tone: "danger", detail: `${amount} balance after event` });
     else if (received === 0) rows.push({ lead, rank: 1, tone: "danger", detail: `No advance recorded · ${amount}` });
     else {
@@ -12752,26 +12751,9 @@ function todayPayments(todayStr, soon) {
       if (due && due < todayStr) rows.push({ lead, rank: 0, tone: "danger", detail: `${amount} overdue since ${fmtDate(due)}` });
       else if (due && due <= soon) rows.push({ lead, rank: 2, tone: "warn", detail: `${amount} due by ${fmtDate(due)}` });
     }
+    rows.slice(before).forEach((r) => { r.balance = balance; });
   });
   return rows.sort((a, b) => a.rank - b.rank || (a.lead.date || "").localeCompare(b.lead.date || ""));
-}
-
-function todayTeam(upcoming) {
-  return upcoming.flatMap((l) => {
-    const open = (l.team_total || 0) - (l.team_declined || 0);
-    const pending = open - (l.team_accepted || 0);
-    if (open <= 0) return [{ lead: l, detail: "No team allotted", tone: "danger" }];
-    if (pending > 0) return [{ lead: l, detail: `${pending} of ${open} yet to confirm`, tone: "warn" }];
-    const need = teamNeeded(l);
-    return open < need ? [{ lead: l, detail: `${open} of ${need} picked — ${need - open} more needed`, tone: "warn" }] : [];
-  });
-}
-
-function todayDetails(upcoming) {
-  return upcoming.flatMap((l) => {
-    const missing = [!l.event_time && "time", !l.venue && "venue", !leadContactCount(l) && "on-ground contact"].filter(Boolean);
-    return missing.length ? [{ lead: l, detail: `Missing ${missing.join(", ")}`, tone: "warn" }] : [];
-  });
 }
 
 // One row per artist we owe for events already done (or approved reimbursements).
@@ -12794,13 +12776,6 @@ function wrapUpChecks(w) {
   ];
 }
 
-function wrapUpRow(w) {
-  const checks = wrapUpChecks(w);
-  const done = checks.filter((c) => c.done).length;
-  const next = checks.find((c) => !c.done);
-  return { wrapup: w, title: w.name, meta: `${fmtDate(w.date)} · ${w.place}`, detail: next ? `${done}/4 · ${next.todo}` : "Ready to close", tone: next && next.key !== "feedback" ? "warn" : "ok" };
-}
-
 // Tickets we booked that may not be needed (event cancelled / someone on it not confirmed), whose cancellation window closes soon.
 function todayCancelWindows(list) {
   return list.map((l) => {
@@ -12811,146 +12786,194 @@ function todayCancelWindows(list) {
   }).filter(Boolean);
 }
 
-function todaySections(teamPay, wrapups, claims, cancelWins) {
-  const todayStr = todayYmd();
-  const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
-  const upcomingWithin = (n) => LEADS
-    .filter((l) => l.stage === "Confirmed" && l.date && l.date >= todayStr && l.date <= inDays(n))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  const planner = canAssignTeam();
-  const sections = [];
-  if (hasLeadsAccess()) sections.push({ id: "followups", icon: "💬", title: "Follow-ups due", clear: "Every lead has been followed up.", rows: todayFollowUps() });
-  if (hasLeadsAccess()) {
-    const sent = scSentToday(), list = secondChanceLeads().filter((x) => x.group !== "none"), rows = list.slice(0, Math.max(0, SC_DAILY - sent)).map((x) => ({ lead: x.lead, detail: "Date still free", tone: "warn" }));
-    if (list.length || sent) sections.push({ id: "secondchance", icon: "🌱", title: "Second chance", hint: `${list.length} closed enquiries to try again, ${SC_DAILY} a day`, clear: "Today's are done.", rows });
-  }
-  if (LEADS.some((l) => "final_amount" in l)) sections.push({ id: "payments", icon: "₹", title: "Payments to chase", clear: "No payments to chase.", rows: todayPayments(todayStr, inDays(14)) });
-  if (CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess()) {
-    const rows = LEADS.filter((l) => l.food_estimate > 0 && comboDates(l).every((d) => d.date < todayYmd()) && l.stage !== "Cancelled")
-      .map((l) => ({ lead: l, detail: `${inr(l.food_estimate)} is still an estimate`, tone: "warn" }));
-    if (rows.length) sections.push({ id: "food", icon: "🍽", title: "Enter food bills", clear: "", rows });
-  }
-  if (CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess()) {
-    const seen = new Set();
-    const rows = upcomingWithin(5).filter((l) => { const m = comboMain(l) || l; if (seen.has(m.id) || prepSent(m)) return false; seen.add(m.id); return true; })
-      .map((l) => ({ lead: l, detail: l.date === todayStr ? "Today — not sent" : "Not sent yet", tone: l.date <= inDays(1) ? "danger" : "warn" }));
-    sections.push({ id: "prep", icon: "🗓", title: "Send pre-event confirmation", hint: "next 5 days", clear: "Every client has had theirs.", rows });
-  }
-  if (teamPay) sections.push({ id: "artistpay", icon: "💸", title: "Artists to pay", clear: "Every artist is paid up.", rows: todayArtistsToPay(teamPay) });
-  if (cancelWins) sections.push({ id: "cancelwin", icon: "🎫", title: "Ticket cancellation closing", hint: "next 3 days", clear: "No cancellation windows closing.", rows: todayCancelWindows(cancelWins) });
-  if (claims) sections.push({ id: "claims", icon: "🧾", title: "Reimbursements to check", hint: "from artists", clear: "No claims waiting.", rows: claims.filter((c) => LEADS.some((l) => l.id === c.lead_id)).map((c) => ({ lead: LEADS.find((l) => l.id === c.lead_id), detail: `${inr(c.amount)} · ${String(c.head || "").replace(/^Reimbursement — /, "")}${(c.receipts || []).length ? " · 📎" : " · no slip"}`, tone: "warn" })) });
-  if (wrapups) sections.push({ id: "wrapup", icon: "✅", title: "Wrap-up", hint: "played events to close", clear: "Every played event is closed.", rows: wrapups.map(wrapUpRow) });
-  if (planner) sections.push({ id: "team", icon: "🎵", title: "Team not confirmed", hint: "next 60 days", clear: "Every upcoming event has its team.", rows: todayTeam(upcomingWithin(60)) });
-  if (planner || hasLeadsAccess()) sections.push({ id: "details", icon: "📍", title: "Event details missing", hint: "next 30 days", clear: "Upcoming events have their details.", rows: todayDetails(upcomingWithin(30)) });
-  return sections;
+// A date written inside a line ("book tickets 27 Feb", "advance by 12/2", "call tomorrow"), or "".
+function dateInText(text, today = todayYmd()) {
+  const t = String(text || "").toLowerCase(), MON = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+  if (/\btoday\b/.test(t)) return today;
+  if (/\btomorrow\b/.test(t)) return FollowPlan.add(today, 1);
+  const names = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?";
+  let m = new RegExp("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?" + names + "\\b\\.?,?(?:\\s*(\\d{4})\\b)?").exec(t), day, mon, year;
+  if (m) { day = +m[1]; mon = MON.indexOf(m[2]) + 1; year = m[3]; }
+  else if ((m = new RegExp("\\b" + names + "\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s*(\\d{4}))?").exec(t))) { day = +m[2]; mon = MON.indexOf(m[1]) + 1; year = m[3]; }
+  else if ((m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/.exec(t)) || (m = /\b(\d{1,2})-(\d{1,2})-(\d{4})\b/.exec(t))) { day = +m[1]; mon = +m[2]; year = m[3]; }
+  else return "";
+  const make = (y) => { const s = y + "-" + String(mon).padStart(2, "0") + "-" + String(day).padStart(2, "0"), d = new Date(s + "T00:00:00Z"); return !isNaN(d) && d.toISOString().slice(0, 10) === s ? s : ""; };
+  if (year) return make(year.length === 2 ? "20" + year : year);
+  const y = +today.slice(0, 4), s = make(y);
+  return s && s < FollowPlan.add(today, -30) ? make(y + 1) : s; // no year: the next one, unless it only just passed
 }
 
-function todayRowHtml(sectionId, row) {
-  if (row.gap) {
-    const g = row.gap;
-    return `<div class="today-row today-gap"><button class="today-gap-main" data-today-section="${sectionId}" data-lead-id="${escH(g.leadId)}"><span class="today-row-main"><b>${escH(row.title)}</b><span class="muted small">${escH(row.meta)} · ${escH(g.event)}</span></span><span class="today-row-tag today-tone-${row.tone}">${escH(row.detail)}</span></button>${g.kind === "ticket" ? "" : `<button class="btn-ghost today-gap-ok" data-gap-lead="${escH(g.leadId)}" data-gap-team="${escH(g.teamId)}" title="Lives nearby or makes their own way">No travel needed</button>`}</div>`;
-  }
-  if (!row.lead) {
-    return `<button class="today-row" data-today-section="${sectionId}" ${row.wrapup ? `data-lead-id="${escH(row.wrapup.leadId)}"` : `data-artist-id="${escH(row.artistId)}"`}>
-      <span class="today-row-main"><b>${escH(row.title)}</b><span class="muted small">${escH(row.meta)}</span></span>
-      <span class="today-row-tag today-tone-${row.tone}">${escH(row.detail)}</span>
-    </button>`;
-  }
-  const l = row.lead;
-  const whole = sectionId === "followups" && cardDates(l).length > 1;
-  const meta = [whole ? bookingLabel(l) : packageName(l.event_type), (l.city || "").trim(), l.date && !whole ? fmtDate(l.date) : ""].filter(Boolean).join(" · ");
-  return `<button class="today-row" data-today-section="${sectionId}" data-lead-id="${escH(l.id)}">
-    <span class="today-row-main"><b>${escH(l.name)}</b><span class="muted small">${escH(meta)}</span></span>
-    <span class="today-row-tag today-tone-${row.tone}">${escH(row.detail)}</span>
-  </button>`;
-}
-
-function todaySectionHtml(s) {
-  const expanded = todayExpanded[s.id];
-  const shown = expanded ? s.rows : s.rows.slice(0, TODAY_ROWS_SHOWN);
-  return `<div class="card today-section" id="today-${s.id}">
-    <div class="today-section-head"><b><span aria-hidden="true">${s.icon}</span> ${s.title}</b>${s.hint ? `<span class="muted small">${s.hint}</span>` : ""}<span class="today-count${s.rows.length ? "" : " today-count-clear"}">${s.rows.length || "✓"}</span></div>
-    ${s.rows.length ? shown.map((r) => todayRowHtml(s.id, r)).join("") : `<p class="muted small" style="margin:8px 0 0;">${s.clear}</p>`}
-    ${s.rows.length > TODAY_ROWS_SHOWN ? `<button class="btn-ghost today-more" data-today-more="${s.id}">${expanded ? "Show fewer" : `Show all ${s.rows.length}`}</button>` : ""}
-  </div>`;
-}
-
-// Saving inside a modal can clear a to-do, so redraw the list once the modal has closed.
-function refreshTodayAfterModal() {
-  const root = document.getElementById("modalRoot");
-  new MutationObserver((_, watcher) => {
-    if (root.children.length) return;
-    watcher.disconnect();
-    if (currentTab === "today") renderMain();
-  }).observe(root, { childList: true });
-}
-
-function openTodayRow(sectionId, leadId, artistId) {
-  if (sectionId === "artistpay") return openTeamPayFor(artistId);
-  if (sectionId === "claims") { teamPayView.tab = "claims"; return openTeamPayFor(null); }
-  if (sectionId === "wrapup") return openWrapUpModal(leadId);
-  const lead = LEADS.find((l) => l.id === leadId);
-  if (!lead) return;
-  if (sectionId === "secondchance") return openSecondChanceModal({ focus: lead.id, onClose: () => { if (currentTab === "today") renderMain(); } });
-  if (sectionId === "followups" || !canAssignTeam() && sectionId !== "payments") return jumpToLead(lead);
-  refreshTodayAfterModal();
-  if (sectionId === "payments") return openLeadPaymentsModal(lead.id);
-  if (sectionId === "prep") return openPrepModal(lead);
-  if (sectionId === "cancelwin" || sectionId === "travelgap") return openTravelPlanModal(lead.id);
-  teamWindowState = { leadId: lead.id, tab: sectionId === "details" ? "details" : sectionId === "claims" ? "money" : "team" };
-  openAssignTeamModal(lead.id);
-}
-
-async function renderToday(main) {
-  const canPayTeam = CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess();
-  const [, teamPay, wrapups, claims, cancelWins, gaps] = await Promise.all([
-    refreshLeads(),
-    canPayTeam ? api("/api/team-pay").catch(() => null) : null,
-    canPayTeam ? api("/api/wrapup").catch(() => null) : null,
-    canPayTeam ? api("/api/reimbursements/pending").catch(() => null) : null,
-    CURRENT_USER?.accessLevel === "admin" ? api("/api/travel-legs/cancel-windows").catch(() => null) : null,
-    canAssignTeam() ? api("/api/travel-gaps").catch(() => null) : null,
+const DAILY_TABS = [["now", "Do now", "Nothing needs you right now."], ["week", "This week", "Nothing else this week."], ["wait", "Waiting on others", "You're not waiting on anyone."], ["later", "Later", "Nothing further ahead."]];
+// Everything the day's list is made from. A part that can't be read is counted, so "all clear" is never said by mistake.
+async function loadDaily() {
+  const money = CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess(), planner = canAssignTeam();
+  const d = { failed: 0 }, get = (key, on, path) => (on ? api(path).then((r) => { d[key] = r; }).catch(() => { d.failed++; }) : null);
+  await Promise.all([
+    refreshLeads().catch(() => { d.failed++; }),
+    get("todos", true, "/api/my/todos"),
+    get("teamPay", money, "/api/team-pay"), get("wrapups", money, "/api/wrapup"), get("claims", money, "/api/reimbursements/pending"),
+    get("cancelWins", CURRENT_USER?.accessLevel === "admin", "/api/travel-legs/cancel-windows"),
+    get("refunds", canPriceTickets(), "/api/refunds"),
+    get("gaps", planner, "/api/travel-gaps"), get("desk", planner, "/api/travel-desk"), get("content", planner, "/api/content/open"),
   ]);
-  if (currentTab !== "today") return;
-  const sections = todaySections(teamPay, wrapups, claims, cancelWins);
-  if (gaps) sections.unshift({ id: "travelgap", icon: "🧳", title: "Travel not sorted", hint: "next 3 weeks", clear: "Everyone travelling has their journeys, and tickets leaving in the next 10 days are booked.", rows: gaps.map((g) => {
-    const days = Math.round((new Date((g.departs || g.date) + "T00:00:00") - new Date(todayYmd() + "T00:00:00")) / 864e5);
-    return { gap: g, lead: LEADS.find((l) => l.id === g.leadId), title: g.member, meta: `${g.city ? g.city + " · " : ""}${fmtDate(g.date)}${g.kind === "ticket" ? ` · leaves ${days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` : ""}`, detail: g.kind === "ticket" ? `${g.route} not booked${g.byClient ? " (client books)" : ""}` : g.text, tone: days <= (g.kind === "ticket" ? 3 : 7) ? "danger" : "warn" };
-  }).filter((r) => r.lead) });
-  const total = sections.reduce((s, x) => s + x.rows.length, 0);
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const firstName = String(CURRENT_USER?.name || CURRENT_USER?.username || "").split(" ")[0];
-  const dateText = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
-  const paint = () => {
-    main.innerHTML = `
-      <div class="view-head">
-        <div><h2>Today</h2><p class="muted">${escH(greeting)}, ${escH(firstName)}. ${dateText}.</p></div>
-        <div class="dash-head-actions"><button class="btn-ghost dash-head-btn" id="todayRefreshBtn" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div>
-      </div>
-      ${total === 0 ? `<div class="card today-clear"><div class="today-clear-icon" aria-hidden="true">🎉</div><b>All clear</b><p class="muted small">Nothing needs you right now.</p></div>` : `
-      <div class="today-stats">
-        ${sections.map((s) => `<button class="card dash-stat dash-stat-click" data-today-jump="${s.id}"><div class="muted">${s.title}</div><div class="mono big">${s.rows.length}</div></button>`).join("")}
-      </div>
-      <div class="today-grid">${sections.map(todaySectionHtml).join("")}</div>`}`;
-    main.querySelector("#todayRefreshBtn").addEventListener("click", () => renderMain());
-    main.querySelectorAll("[data-today-jump]").forEach((b) => b.addEventListener("click", () => {
-      main.querySelector(`#today-${b.dataset.todayJump}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }));
-    main.querySelectorAll("[data-today-more]").forEach((b) => b.addEventListener("click", () => {
-      todayExpanded[b.dataset.todayMore] = !todayExpanded[b.dataset.todayMore];
-      paint();
-    }));
-    main.querySelectorAll("button.today-row, .today-gap-main").forEach((b) => b.addEventListener("click", () => openTodayRow(b.dataset.todaySection, b.dataset.leadId, b.dataset.artistId)));
-    main.querySelectorAll(".today-gap-ok").forEach((b) => b.addEventListener("click", async () => {
-      const name = b.closest(".today-gap").querySelector("b").textContent;
-      if (!confirm(`${name} doesn't need travel for this event (lives nearby, or makes their own way)?\n\nYou can undo this in the event's travel plan.`)) return;
-      b.disabled = true;
-      try { await api("/api/travel-gaps/not-needed", { method: "POST", body: JSON.stringify({ leadId: b.dataset.gapLead, teamId: b.dataset.gapTeam }) }); renderMain(); }
-      catch (err) { b.disabled = false; alert(err.message); }
-    }));
+  return d;
+}
+
+// The whole list. Each item: when (now / week / wait / later), what it is, and what its button does.
+function dailyItems(d) {
+  const today = todayYmd(), items = [], planner = canAssignTeam(), admin = CURRENT_USER?.accessLevel === "admin", money = admin && hasAccountsAccess();
+  const daysTo = (x) => FollowPlan.between(today, x), inDays = (n) => (n < 0 ? (n === -1 ? "yesterday" : -n + " days ago") : n === 0 ? "today" : n === 1 ? "tomorrow" : "in " + n + " days");
+  const add = (when, g, icon, head, x) => items.push({ when, g, icon, head, ...x });
+  const about = (l, whole) => [whole && cardDates(l).length > 1 ? bookingLabel(l) : packageName(l.event_type), (l.city || "").trim(), l.date && !(whole && cardDates(l).length > 1) ? fmtDate(l.date) : ""].filter(Boolean).join(" · ");
+  const modal = (fn) => () => { refreshDailyAfterModal(); return fn(); };
+  const openOne = (l, tab) => (planner ? modal(() => { teamWindowState = { leadId: l.id, tab }; openAssignTeamModal(l.id); }) : () => jumpToLead(l));
+  const upcoming = LEADS.filter((l) => l.stage === "Confirmed" && l.date && l.date >= today).sort((x, y) => x.date.localeCompare(y.date));
+
+  (d.todos || []).forEach((t) => {
+    const n = t.due_date ? daysTo(t.due_date) : null;
+    add(t.done_at ? "now" : n === null ? "week" : n <= 0 ? "now" : n <= 7 ? "week" : "later", "todo", "📝", "My to-dos", { todo: t, done: !!t.done_at, title: t.title, meta: "", detail: t.done_at ? "Done" : n === null ? "No date" : n < 0 ? "Was due " + inDays(n) : n === 0 ? "Today" : fmtDate(t.due_date), tone: t.done_at ? "ok" : n !== null && n < 0 ? "danger" : "warn", open: () => openTodoModal(t) });
+  });
+  upcoming.filter((l) => l.date === today).forEach((l) => add("now", "event", "🎵", "Events today", { title: l.name, meta: about(l), detail: l.event_time ? fmtTimeHM(l.event_time) : "Time not set", tone: "ok", open: planner ? () => openEvent(l.id) : () => jumpToLead(l), act: "Open" }));
+  if (d.cancelWins) todayCancelWindows(d.cancelWins).forEach((r) => add("now", "cancelwin", "🎫", "Ticket cancellation closing", { title: r.lead.name, meta: about(r.lead), detail: r.detail, tone: "danger", open: modal(() => openTravelPlanModal(r.lead.id)), act: "Open travel" }));
+  (d.gaps || []).forEach((g) => {
+    if (!LEADS.some((l) => l.id === g.leadId)) return;
+    const n = daysTo(g.departs || g.date), ticket = g.kind === "ticket", soon = n <= (ticket ? 3 : 7);
+    add(soon ? "now" : ticket && g.byClient ? "wait" : "week", "travelgap", "🧳", "Travel not sorted", { title: g.member, meta: [g.event, g.city, fmtDate(g.date)].filter(Boolean).join(" · "), detail: ticket ? g.route + " not booked" + (g.byClient ? " (client books)" : "") + (g.departs ? ", leaves " + inDays(n) : "") : g.text, tone: soon ? "danger" : "warn", open: modal(() => openTravelPlanModal(g.leadId)), act: ticket ? "Open travel" : "Add travel",
+      side: ticket ? null : { label: "Not needed", run: async () => {
+        if (!confirm(g.member + " doesn't need travel for this event (lives nearby, or makes their own way)?\n\nYou can undo this in the event's travel plan.")) return false;
+        await api("/api/travel-gaps/not-needed", { method: "POST", body: JSON.stringify({ leadId: g.leadId, teamId: g.teamId }) });
+      } } });
+  });
+  if (money) {
+    const seen = new Set();
+    upcoming.filter((l) => daysTo(l.date) <= 5).forEach((l) => {
+      const m = comboMain(l) || l; if (seen.has(m.id) || prepSent(m)) return; seen.add(m.id);
+      const n = daysTo(l.date); add(n <= 1 ? "now" : "week", "prep", "🗓", "Send pre-event confirmation", { title: l.name, meta: about(l), detail: "Event is " + inDays(n), tone: n <= 1 ? "danger" : "warn", open: modal(() => openPrepModal(l)), act: "Send" });
+    });
+  }
+  if (planner) upcoming.filter((l) => daysTo(l.date) <= 60).forEach((l) => {
+    const n = daysTo(l.date), open = (l.team_total || 0) - (l.team_declined || 0), pending = open - (l.team_accepted || 0), need = Math.max(teamNeeded(l) || 0, 1);
+    const base = { title: l.name, meta: about(l), open: openOne(l, "team"), act: "Open team" };
+    if (open < need) add(n <= 14 ? "now" : n <= 30 ? "week" : "later", "team", "🎤", "Team to pick", { ...base, act: "Pick team", detail: open <= 0 ? "No team yet" : open + " of " + need + " picked", tone: n <= 14 ? "danger" : "warn" });
+    else if (pending > 0) add(n <= 3 ? "now" : "wait", "teamwait", "🎤", "Artists yet to confirm", { ...base, detail: pending + " of " + open + " yet to confirm", tone: n <= 3 ? "danger" : "warn" });
+  });
+  if (LEADS.some((l) => "final_amount" in l)) todayPayments(today, FollowPlan.add(today, 14)).forEach((r) => {
+    const l = r.lead, ago = l.payment_chased_at ? daysTo(l.payment_chased_at.slice(0, 10)) : null, waiting = ago !== null && ago > -7, canRemind = r.rank !== 1 && !!(l.whatsapp_number || l.phone); // the reminder asks for the balance, so not before an advance
+    add(waiting ? "wait" : r.rank === 2 ? "week" : "now", "payments", "₹", waiting ? "Payments, client reminded" : "Payments to chase", { title: l.name, meta: about(l), detail: r.detail + (waiting ? ", reminded " + inDays(ago) : ""), tone: waiting ? "warn" : r.tone, open: modal(() => openLeadPaymentsModal(l.id)), act: canRemind ? "💬 Remind" : "Open",
+      side: r.rank === 1 && !waiting ? { label: "Reminded", run: () => api("/api/leads/" + l.id + "/chased", { method: "POST" }) } : null,
+      run: canRemind ? async () => { const at = api("/api/leads/" + l.id + "/chased", { method: "POST" }); sendBalanceReminder(l, r.balance); await at; } : null });
+  });
+  if (hasLeadsAccess()) todayFollowUps().forEach((r) => add("now", "followups", "💬", "Follow-ups due", { title: r.lead.name, meta: about(r.lead, true), detail: "Next: " + followStep(r.lead)[1] + " · " + r.detail, tone: r.tone, lead: r.lead, open: () => jumpToLead(r.lead), act: r.lead.whatsapp_number || r.lead.phone ? "💬 Follow up" : "Open", run: r.lead.whatsapp_number || r.lead.phone ? () => { openBulkWhatsappFollowupModal([r.lead.id], null, refreshDaily); return false; } : null }));
+  (d.claims || []).forEach((c) => { const l = LEADS.find((x) => x.id === c.lead_id); if (l) add("now", "claims", "🧾", "Reimbursements to check", { title: l.name, meta: about(l), detail: inr(c.amount) + " · " + String(c.head || "").replace(/^Reimbursement — /, "") + ((c.receipts || []).length ? " · 📎" : " · no slip"), tone: "warn", open: () => { teamPayView.tab = "claims"; openTeamPayFor(null); }, act: "Check" }); });
+  if (d.refunds) ["ask", "waiting"].forEach((kind) => (d.refunds[kind] || []).forEach((x) => add(kind === "ask" ? "now" : "wait", "refunds", "↩", kind === "ask" ? "Refunds to note" : "Refunds on their way", { title: x.head, meta: x.leadName ? x.leadName + " · " + fmtDate(x.leadDate) : "General", detail: kind === "ask" ? inr(x.price) + " paid, refund not noted" : inr(x.amount) + " expected", tone: "warn", open: async () => { if (await openRefundModal(x.expenseId ? { expenseId: x.expenseId } : { sharedCostId: x.sharedCostId })) refreshDaily(); }, act: kind === "ask" ? "Enter refund" : "Received" })));
+  if (d.teamPay) todayArtistsToPay(d.teamPay).forEach((r) => add("now", "artistpay", "💸", "Artists to pay", { title: r.title, meta: r.meta, detail: r.detail, tone: "danger", open: () => openTeamPayFor(r.artistId), act: "Pay" }));
+  if (planner || hasLeadsAccess()) upcoming.filter((l) => daysTo(l.date) <= 30).forEach((l) => {
+    const missing = [!l.event_time && "start time", !l.venue && "venue", !leadContactCount(l) && "on-site contact"].filter(Boolean), n = daysTo(l.date);
+    if (missing.length) add(n <= 7 ? "now" : n <= 14 ? "week" : "later", "details", "📍", "Event details missing", { title: l.name, meta: about(l), detail: "No " + missing.join(", "), tone: n <= 7 ? "danger" : "warn", open: openOne(l, "details"), act: planner ? "Fill in" : "Open" });
+  });
+  if (money) LEADS.filter((l) => l.food_estimate > 0 && comboDates(l).every((x) => x.date < today) && l.stage !== "Cancelled").forEach((l) => add("week", "food", "🍽", "Enter food bills", { title: l.name, meta: about(l), detail: inr(l.food_estimate) + " is still an estimate", tone: "warn", open: modal(() => openLeadPaymentsModal(l.id)), act: "Enter bills" }));
+  // Money still open on a played event is already listed above, so only the rest of the wrap-up shows here.
+  (d.wrapups || []).forEach((w) => {
+    const c = Object.fromEntries(wrapUpChecks(w).map((x) => [x.key, x.done])), base = { title: w.name, meta: fmtDate(w.date) + " · " + w.place, open: () => openWrapUpModal(w.leadId) };
+    if (!c.thanks) add("week", "thanks", "🙏", "Clients to thank", { ...base, detail: "Thank-you not sent", tone: "warn", act: "Thank" });
+    else if (c.client && c.artists) add(c.feedback ? "week" : "wait", c.feedback ? "close" : "feedback", "✅", c.feedback ? "Ready to close" : "Feedback not in yet", { ...base, detail: c.feedback ? "All done" : "Asked " + (w.thankedAt ? inDays(daysTo(w.thankedAt.slice(0, 10))) : "already"), tone: "ok", act: c.feedback ? "Close event" : "Open" });
+  });
+  (d.content || []).forEach((x) => add("wait", "content", "📸", "Content to finish", { title: x.name || x.place, meta: fmtDate(x.date) + " · " + x.who, detail: "Still to do: " + x.todo.join(", "), tone: "warn", open: modal(() => openEventContentModal(LEADS.find((l) => l.id === x.leadId) || { id: x.leadId, name: x.name, date: x.date })), act: "Open",
+    side: { label: "Clear", run: async () => {
+      if (!confirm("Clear " + (x.name || x.place) + " from Content to finish?\n\nIt stops the reminders and leaves the content team's To do. You can still open its content from the event.")) return false;
+      await api("/api/content/" + x.leadId + "/clear", { method: "POST", body: JSON.stringify({ clear: true }) });
+    } } }));
+  if (hasLeadsAccess()) secondChanceLeads().filter((x) => x.group !== "none").slice(0, Math.max(0, SC_DAILY - scSentToday())).forEach(({ lead: l }) => add("week", "secondchance", "🌱", "Second chance, " + SC_DAILY + " a day", { title: l.name, meta: about(l, true), detail: "Date still free", tone: "ok", open: () => openSecondChanceModal({ focus: l.id, onClose: refreshDaily }), act: "💬 Write" }));
+  return items;
+}
+
+const refreshDaily = async () => { const d = await loadDaily(); dailyData = d; paintDaily(); };
+// Saving inside a window can clear an item, so the list is read again once the window has closed.
+function refreshDailyAfterModal() {
+  const root = document.getElementById("modalRoot");
+  new MutationObserver((_, watcher) => { if (root.children.length) return; watcher.disconnect(); refreshDaily(); }).observe(root, { childList: true });
+}
+
+function paintDaily() {
+  const box = document.getElementById("dailyBox");
+  if (!box) return;
+  if (!dailyData) { box.innerHTML = '<div class="card dl-card"><p class="muted" style="margin:0;">Getting your list…</p></div>'; return; }
+  const items = dailyItems(dailyData), count = (k) => items.filter((x) => x.when === k && !x.done).length;
+  const mine = items.filter((x) => x.when === dailyTab), groups = [];
+  mine.forEach((x) => { let g = groups.find((y) => y.id === x.g); if (!g) groups.push((g = { id: x.g, icon: x.icon, head: x.head, rows: [] })); g.rows.push(x); });
+  const far = (dailyData.desk?.events || []).filter((e) => !e.done).length;
+  const row = (x) => {
+    const i = items.indexOf(x);
+    return '<div class="dl-row' + (x.done ? " dl-done" : "") + '">' + (x.todo ? '<input type="checkbox" data-dl-tick="' + i + '"' + (x.done ? " checked" : "") + ' aria-label="Done: ' + escH(x.title) + '">' : "")
+      + '<button type="button" class="dl-main" data-dl-open="' + i + '"><b>' + escH(x.title) + "</b>" + (x.meta ? '<span class="muted small">' + escH(x.meta) + "</span>" : "") + '<span class="small dl-' + x.tone + '">' + escH(x.detail) + "</span></button>"
+      + (x.side ? '<button type="button" class="btn-ghost dl-btn" data-dl-side="' + i + '">' + x.side.label + "</button>" : "")
+      + (x.act ? '<button type="button" class="btn-ghost dl-btn dl-act" data-dl-act="' + i + '">' + x.act + "</button>" : "") + "</div>";
   };
-  paint();
+  box.innerHTML = '<div class="card dl-card"><div class="dl-tabs" role="group" aria-label="Show">' + DAILY_TABS.map(([k, t]) => '<button type="button" data-dl-tab="' + k + '" aria-pressed="' + (k === dailyTab) + '">' + t + ' <span class="dl-n">' + count(k) + "</span></button>").join("") + "</div>"
+    + '<form class="dl-add" id="dlAdd"><input id="dlTitle" maxlength="300" placeholder="Add a to-do, e.g. Book tickets 27 Feb" aria-label="New to-do" value="' + escH(todoDraft.title) + '"><input type="date" id="dlDue" data-no-clear aria-label="Due date" value="' + escH(todoDraft.due) + '"><button class="btn-primary">Add</button></form>'
+    + (dailyData.failed ? '<p class="small dl-danger" style="margin:8px 0 0;">Some of the list couldn\'t be read, so something may be missing. Tap Refresh to try again.</p>' : "")
+    + (groups.length ? groups.map((g) => {
+      const key = dailyTab + ":" + g.id, all = todayExpanded[key], ids = g.id === "followups" ? g.rows.filter((x) => x.run).map((x) => x.lead.id) : [];
+      return '<section class="dl-group"><div class="dl-head"><span aria-hidden="true">' + g.icon + "</span><b>" + g.head + '</b><span class="muted small">' + (g.rows.filter((x) => !x.done).length || "") + "</span>" + (ids.length > 1 ? '<button type="button" class="link-btn" data-dl-all>Go through all ' + ids.length + "</button>" : "") + "</div>"
+        + (all ? g.rows : g.rows.slice(0, TODAY_ROWS_SHOWN)).map(row).join("") + (g.rows.length > TODAY_ROWS_SHOWN ? '<button type="button" class="link-btn dl-more" data-dl-more="' + key + '">' + (all ? "Show fewer" : "Show all " + g.rows.length) + "</button>" : "") + "</section>";
+    }).join("") : '<p class="muted dl-empty">' + (dailyData.failed ? "Nothing else found." : DAILY_TABS.find((t) => t[0] === dailyTab)[2]) + "</p>")
+    + (dailyTab === "later" && far ? '<button type="button" class="link-btn dl-more" data-dl-desk>🧳 ' + far + " event" + (far === 1 ? "" : "s") + " in all still need travel: open Travel Desk</button>" : "") + "</div>";
+  const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => b.addEventListener("click", async () => { try { b.disabled = true; await fn(b); } catch (err) { alert(err.message); } b.disabled = false; }));
+  on("[data-dl-tab]", (b) => { dailyTab = b.dataset.dlTab; paintDaily(); });
+  on("[data-dl-more]", (b) => { todayExpanded[b.dataset.dlMore] = !todayExpanded[b.dataset.dlMore]; paintDaily(); });
+  on("[data-dl-open]", (b) => items[b.dataset.dlOpen].open());
+  on("[data-dl-act]", async (b) => { const x = items[b.dataset.dlAct]; if (!x.run) return x.open(); if ((await x.run()) !== false) await refreshDaily(); });
+  on("[data-dl-side]", async (b) => { if ((await items[b.dataset.dlSide].side.run()) !== false) await refreshDaily(); });
+  on("[data-dl-all]", () => openBulkWhatsappFollowupModal(items.filter((x) => x.g === "followups" && x.run).map((x) => x.lead.id), null, refreshDaily));
+  on("[data-dl-desk]", () => { currentTab = "traveldesk"; window.__deskSearch = ""; travelDeskTab = "arrange"; renderNav(); renderMain(); });
+  box.querySelectorAll("[data-dl-tick]").forEach((c) => c.addEventListener("change", async () => {
+    const t = items[c.dataset.dlTick].todo; c.disabled = true;
+    try { await api("/api/my/todos/" + t.id, { method: "PATCH", body: JSON.stringify({ done: c.checked }) }); await refreshDaily(); } catch (err) { c.checked = !c.checked; c.disabled = false; alert(err.message); }
+  }));
+  const title = box.querySelector("#dlTitle"), due = box.querySelector("#dlDue");
+  due.addEventListener("input", () => { todoDraft.due = due.value; todoDraft.picked = !!due.value; });
+  title.addEventListener("input", () => { todoDraft.title = title.value; if (!todoDraft.picked) due.value = todoDraft.due = dateInText(title.value); });
+  box.querySelector("#dlAdd").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!title.value.trim()) return title.focus();
+    const btn = e.submitter || box.querySelector("#dlAdd button"); btn.disabled = true;
+    try {
+      await api("/api/my/todos", { method: "POST", body: JSON.stringify({ items: [{ title: title.value, dueDate: due.value }] }) });
+      const n = due.value ? FollowPlan.between(todayYmd(), due.value) : 7;
+      todoDraft = { title: "", due: "" }; dailyTab = n <= 0 ? "now" : n <= 7 ? "week" : "later"; // show where it went
+      await refreshDaily();
+    } catch (err) { alert(err.message); btn.disabled = false; }
+  });
+}
+
+function openTodoModal(t) {
+  const root = document.getElementById("modalRoot"), close = () => { root.innerHTML = ""; };
+  root.innerHTML = '<div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:440px;"><div class="modal-head"><h3>To-do</h3><button class="icon-btn" aria-label="Close" id="closeModal">' + ICON_X + '</button></div><div class="modal-body modal-simple"><label class="field"><span>What needs doing</span><textarea id="tdTitle" rows="3" maxlength="300">' + escH(t.title) + '</textarea></label><label class="field"><span>By when (optional)</span><input type="date" id="tdDue" value="' + escH(t.due_date || "") + '"></label></div><div class="modal-foot"><button class="btn-ghost" id="tdDel" style="color:#A6432B;">Delete</button><button class="btn-primary" id="tdSave">Save</button></div></div></div>';
+  const go = async (fn) => { try { await fn(); close(); refreshDaily(); } catch (err) { alert(err.message); } };
+  root.querySelector("#closeModal").addEventListener("click", close);
+  root.querySelector("#tdSave").addEventListener("click", () => go(() => api("/api/my/todos/" + t.id, { method: "PATCH", body: JSON.stringify({ title: root.querySelector("#tdTitle").value, dueDate: root.querySelector("#tdDue").value }) })));
+  root.querySelector("#tdDel").addEventListener("click", () => { if (confirm("Delete this to-do?")) go(() => api("/api/my/todos/" + t.id, { method: "DELETE" })); });
+}
+
+// The sticky note's lines, each ready to become a dated to-do. Ticked lines leave the note; the rest stay as written.
+function openNoteToTodos(text, onDone) {
+  const lines = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return alert("Your sticky note is empty.");
+  const root = document.getElementById("modalRoot"), close = () => { root.innerHTML = ""; }, tidy = (l) => l.replace(/^(?:[-*•▪·]|\d{1,2}[.)])\s*/, "");
+  root.innerHTML = '<div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:620px;"><div class="modal-head"><h3>📌 Turn your note into to-dos</h3><button class="icon-btn" aria-label="Close" id="closeModal">' + ICON_X + '</button></div><div class="modal-body"><p class="muted small" style="margin:0 0 8px;">Ticked lines become to-dos and leave the note. The rest stay there. A date found in a line is filled in, so check it is the day you need to do it by.</p>'
+    + lines.map((l, i) => '<div class="nt-row"><input type="checkbox" data-nt="' + i + '"' + (/:$/.test(l) ? "" : " checked") + ' aria-label="Use this line"><input data-nt-title="' + i + '" maxlength="300" value="' + escH(tidy(l)) + '" aria-label="To-do"><input type="date" data-nt-due="' + i + '" data-no-clear value="' + dateInText(l) + '" aria-label="Due date"></div>').join("")
+    + '</div><div class="modal-foot"><button class="btn-ghost" id="ntCancel">Cancel</button><button class="btn-primary" id="ntSave"></button></div></div></div>';
+  const q = (s) => root.querySelector(s), picked = () => lines.map((l, i) => i).filter((i) => q('[data-nt="' + i + '"]').checked), label = () => { const n = picked().length; q("#ntSave").textContent = n ? "Make " + n + " to-do" + (n === 1 ? "" : "s") : "Tick a line first"; q("#ntSave").disabled = !n; };
+  label(); root.querySelectorAll("[data-nt]").forEach((c) => c.addEventListener("change", label));
+  q("#closeModal").addEventListener("click", close); q("#ntCancel").addEventListener("click", close);
+  q("#ntSave").addEventListener("click", async () => {
+    const use = picked().filter((i) => q('[data-nt-title="' + i + '"]').value.trim());
+    q("#ntSave").disabled = true;
+    try {
+      await api("/api/my/todos", { method: "POST", body: JSON.stringify({ items: use.map((i) => ({ title: q('[data-nt-title="' + i + '"]').value, dueDate: q('[data-nt-due="' + i + '"]').value })), fromNote: use.map((i) => lines[i]) }) });
+      close(); onDone();
+    } catch (err) { alert(err.message); label(); }
+  });
 }
 
 // ---------- Wrap-up ----------
@@ -14307,8 +14330,7 @@ function openArtistPayModal(artist, data, opts = {}) {
 async function renderDashboard(main) {
   const isAdmin = CURRENT_USER?.accessLevel === "admin";
   const canCoordinate = isAdmin || canAssignTeam();
-  const deskAsked = canAssignTeam() ? api("/api/travel-desk").catch(() => null) : Promise.resolve(null);
-  const fresh = refreshLeads().catch(() => {}); // the calendar draws from this list
+  const daily = loadDaily(); // also refreshes LEADS, which the calendar draws from
   const [data, announcements, teamNotifs, activity, stickyNote, websiteTraffic, travelLegs, adminNote, teamNotes] = await Promise.all([
     api("/api/dashboard"),
     api("/api/announcements"),
@@ -14320,38 +14342,12 @@ async function renderDashboard(main) {
     isAdmin ? Promise.resolve({ content: "" }) : api("/api/my/admin-note").catch(() => ({ content: "" })),
     isAdmin ? api("/api/admin/team-notes").catch(() => []) : Promise.resolve([]),
   ]);
-  fresh.then(() => setTimeout(() => drawRefundsBox("dashRefundsBox"), 0)).catch(() => {});
-  // Events already shot whose social media content isn't finished.
-  if (canCoordinate) api("/api/content/open").then(async (list) => {
-    await fresh; await new Promise((r) => setTimeout(r, 0)); // drawn once the page itself is
-    const box = document.getElementById("contentDueBox");
-    if (!box || !list.length) return;
-    box.innerHTML = `<div class="card" style="margin-bottom:16px; border-color:#1C7A80;">
-      <div class="section-label" style="margin-top:0;">📸 Content to finish (${list.length})</div>
-      ${list.map((x) => `<div style="display:flex; align-items:center; gap:6px; border-top:1px solid #EFE4D2;"><button type="button" class="dash-list-item" data-cn-open="${escH(x.leadId)}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex:1; min-width:0; text-align:left; background:none; border:0; padding:8px 0; cursor:pointer; font:inherit; color:inherit;">
-        <span><b>${escH(x.name || x.place)}</b> <span class="muted small">· ${fmtDate(x.date)} · ${escH(x.who)}</span><div class="small" style="color:#A6432B;">Still to do: ${escH(x.todo.join(", "))}</div></span><span class="muted">›</span></button><button type="button" class="btn-ghost" data-cn-clear="${escH(x.leadId)}" title="Clear from this list — no more reminders for it" style="font-size:12px; padding:4px 10px; flex-shrink:0;">✕ Clear</button></div>`).join("")}
-    </div>`;
-    box.querySelectorAll("[data-cn-clear]").forEach((b) => b.addEventListener("click", async () => {
-      const x = list.find((y) => y.leadId === b.dataset.cnClear);
-      if (!confirm(`Clear ${x.name || x.place} from Content to finish?\n\nIt stops the reminders and leaves the content team's To do. You can still open its content from the event.`)) return;
-      b.disabled = true;
-      try {
-        await api(`/api/content/${x.leadId}/clear`, { method: "POST", body: JSON.stringify({ clear: true }) });
-        list.splice(list.indexOf(x), 1);
-        const row = b.parentElement; row.style.transition = "opacity .25s"; row.style.opacity = "0";
-        setTimeout(() => { if (!list.length) box.innerHTML = ""; else { row.remove(); const lab = box.querySelector(".section-label"); if (lab) lab.textContent = `📸 Content to finish (${list.length})`; } }, 260);
-      } catch (err) { alert(err.message); b.disabled = false; }
-    }));
-    box.querySelectorAll("[data-cn-open]").forEach((b) => b.addEventListener("click", () => {
-      const x = list.find((y) => y.leadId === b.dataset.cnOpen);
-      openEventContentModal(LEADS.find((l) => l.id === x.leadId) || { id: x.leadId, name: x.name, date: x.date });
-    }));
-  }).catch(() => {});
-  const travelDeskSummary = await deskAsked;
-  await fresh;
+  dailyData = await daily;
+  if (currentTab !== "dashboard") return;
+  const hour = new Date().getHours(), hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   main.innerHTML = `
     <div class="view-head">
-      <div><h2>Dashboard</h2><p class="muted">The three things that matter today — click any card to see the list.</p></div>
+      <div><h2>Today</h2><p class="muted">${hello}, ${escH(String(CURRENT_USER?.name || CURRENT_USER?.username || "").split(" ")[0])}. ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}.</p></div>
       <div class="dash-head-actions" style="display:flex; gap:8px;">
         <button class="btn-ghost dash-head-btn" id="dashRefreshBtn" title="Refresh">🔄 <span class="btn-label">Refresh</span></button>
         ${CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost dash-head-btn" id="dashGcalSyncBtn" title="Push every Confirmed/Completed event (and Tentative ones as soft blocks) to Google Calendar">📅 <span class="btn-label">Sync Google Calendar</span></button>` : ""}
@@ -14359,47 +14355,8 @@ async function renderDashboard(main) {
       </div>
     </div>
     <div id="gcalSyncNote" class="small" style="display:none; margin:-6px 0 12px; padding:8px 12px; border-radius:8px;"></div>
-    ${travelDeskSummary && travelDeskSummary.needsAction > 0 ? `<div class="card" id="travelDeskCard" style="margin-bottom:16px; cursor:pointer; border-color:#C1602B; display:flex; justify-content:space-between; align-items:center; gap:10px;"><div><b>✈ ${travelDeskSummary.needsAction} event${travelDeskSummary.needsAction > 1 ? "s" : ""} need travel action</b><div class="muted small">${escH(travelDeskSummary.events.filter((e) => !e.done).slice(0, 2).map((e) => `${e.name}: ${e.next}`).join(" · "))}</div></div><span class="btn-ghost" style="font-size:12px; padding:3px 10px;">Open Travel Desk →</span></div>` : ""}
-    <div id="dashRefundsBox"></div>
-    ${canCoordinate ? `<div id="contentDueBox"></div>` : ""}
+    <div id="dailyBox"></div>
     ${CURRENT_USER?.isPerformer && !["performer", "admin"].includes(CURRENT_USER.accessLevel) && CURRENT_USER.teamId ? `<div id="myGigsBox"></div>` : ""}
-    <div class="card" id="dashCalCard" style="margin-bottom:16px;">
-      <div class="section-label">Calendar</div>
-      ${calendarGridMarkup()}
-    </div>
-    <div class="card" id="stickyNoteCard" style="margin-bottom:16px; background:#FBF3D9; border-color:#E8D488;">
-      <div class="section-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-        <span>📌 Sticky note</span>
-        <span class="muted small" id="stickyNoteStatus" style="font-weight:400;"></span>
-      </div>
-      <textarea id="stickyNoteInput" rows="3" placeholder="Jot something down for yourself…" style="width:100%; padding:8px 10px; border:1px solid #E0CE8A; border-radius:6px; font-family:inherit; font-size:16px; background:#FFFDF6; resize:vertical;">${stickyNote.content || ""}</textarea>
-    </div>
-    ${CURRENT_USER.accessLevel !== "admin" ? `
-    <div class="card" id="adminNoteCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
-      <div class="section-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-        <span>📝 Note for Admin</span>
-        <span style="display:flex; align-items:center; gap:8px;"><span class="muted small" id="adminNoteStatus" style="font-weight:400;"></span><button class="btn-ghost" id="adminNoteClear" style="font-size:12px; padding:3px 10px; text-transform:none; letter-spacing:0;" title="Remove the note and its replies">🗑 Clear</button></span>
-      </div>
-      <textarea id="adminNoteInput" rows="3" placeholder="Something you want Admin to know — no need to call or WhatsApp. It saves as you type." style="width:100%; padding:8px 10px; border:1px solid #9CCBCB; border-radius:6px; font-family:inherit; font-size:16px; background:#F7FCFC; resize:vertical;">${(adminNote.content || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</textarea>
-      <div id="adminNoteThread"></div>
-    </div>` : teamNotes.length ? `
-    <div class="card" id="teamNotesCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
-      <div class="section-label">📝 Notes from the team</div>
-      ${teamNotes.map((n) => `<div style="padding:8px 0; border-top:1px solid #CFE5E5;"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><span><b>${String(n.name).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b> <span class="muted small">· ${fmtDate((n.updatedAt || "").slice(0, 10))}</span></span><button class="btn-ghost" data-note-clear="${escH(n.userId)}" style="font-size:12px; padding:3px 10px;" title="Remove this note and its replies">🗑 Clear</button></div><div style="white-space:pre-wrap;">${String(n.content).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div><div data-note-user="${escH(n.userId)}"></div></div>`).join("")}
-    </div>` : ""}
-    <div class="card" id="pushNotifBanner" style="margin-bottom:16px; display:none;"></div>
-    ${!canCoordinate ? `
-      <div class="card" style="margin-bottom:16px;">
-        <div class="section-label">✉️ Message admin</div>
-        <p class="muted small" style="margin-top:-4px;">Not about a specific event? Send a quick note here instead.</p>
-        <div class="pm-thread" data-my-thread></div>
-        <textarea id="generalMsgInput" rows="2" placeholder="e.g. Running late today, can we talk about next month's schedule..." style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
-        <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
-          <button class="btn-primary" id="sendGeneralMsgBtn">Send</button>
-          <span class="muted small" id="generalMsgSentNote" style="display:none; color:#1C7A80;">Sent ✓</span>
-        </div>
-      </div>
-    ` : ""}
     ${teamNotifs.length > 0 ? `
       <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">
         <span>🔔 Notifications</span>
@@ -14436,6 +14393,43 @@ async function renderDashboard(main) {
         `).join("")}
       </div>
     ` : ""}
+    <div class="card" id="dashCalCard" style="margin-bottom:16px;">
+      <div class="section-label">Calendar</div>
+      ${calendarGridMarkup()}
+    </div>
+    <div class="card" id="stickyNoteCard" style="margin-bottom:16px; background:#FBF3D9; border-color:#E8D488;">
+      <div class="section-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <span>📌 Sticky note</span>
+        <span style="display:flex; align-items:center; gap:8px;"><span class="muted small" id="stickyNoteStatus" style="font-weight:400;"></span><button class="btn-ghost" id="noteToTodos" style="font-size:12px; padding:3px 10px;">Turn into to-dos</button></span>
+      </div>
+      <textarea id="stickyNoteInput" rows="3" placeholder="Jot something down for yourself…" style="width:100%; padding:8px 10px; border:1px solid #E0CE8A; border-radius:6px; font-family:inherit; font-size:16px; background:#FFFDF6; resize:vertical;">${stickyNote.content || ""}</textarea>
+    </div>
+    ${CURRENT_USER.accessLevel !== "admin" ? `
+    <div class="card" id="adminNoteCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
+      <div class="section-label" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <span>📝 Note for Admin</span>
+        <span style="display:flex; align-items:center; gap:8px;"><span class="muted small" id="adminNoteStatus" style="font-weight:400;"></span><button class="btn-ghost" id="adminNoteClear" style="font-size:12px; padding:3px 10px; text-transform:none; letter-spacing:0;" title="Remove the note and its replies">🗑 Clear</button></span>
+      </div>
+      <textarea id="adminNoteInput" rows="3" placeholder="Something you want Admin to know — no need to call or WhatsApp. It saves as you type." style="width:100%; padding:8px 10px; border:1px solid #9CCBCB; border-radius:6px; font-family:inherit; font-size:16px; background:#F7FCFC; resize:vertical;">${(adminNote.content || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")}</textarea>
+      <div id="adminNoteThread"></div>
+    </div>` : teamNotes.length ? `
+    <div class="card" id="teamNotesCard" style="margin-bottom:16px; background:#E8F3F3; border-color:#9CCBCB;">
+      <div class="section-label">📝 Notes from the team</div>
+      ${teamNotes.map((n) => `<div style="padding:8px 0; border-top:1px solid #CFE5E5;"><div style="display:flex; justify-content:space-between; align-items:center; gap:8px;"><span><b>${String(n.name).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b> <span class="muted small">· ${fmtDate((n.updatedAt || "").slice(0, 10))}</span></span><button class="btn-ghost" data-note-clear="${escH(n.userId)}" style="font-size:12px; padding:3px 10px;" title="Remove this note and its replies">🗑 Clear</button></div><div style="white-space:pre-wrap;">${String(n.content).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div><div data-note-user="${escH(n.userId)}"></div></div>`).join("")}
+    </div>` : ""}
+    <div class="card" id="pushNotifBanner" style="margin-bottom:16px; display:none;"></div>
+    ${!canCoordinate ? `
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-label">✉️ Message admin</div>
+        <p class="muted small" style="margin-top:-4px;">Not about a specific event? Send a quick note here instead.</p>
+        <div class="pm-thread" data-my-thread></div>
+        <textarea id="generalMsgInput" rows="2" placeholder="e.g. Running late today, can we talk about next month's schedule..." style="width:100%; padding:10px; border:1px solid #DDD5C4; border-radius:6px; font-family:inherit; font-size:16px;"></textarea>
+        <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+          <button class="btn-primary" id="sendGeneralMsgBtn">Send</button>
+          <span class="muted small" id="generalMsgSentNote" style="display:none; color:#1C7A80;">Sent ✓</span>
+        </div>
+      </div>
+    ` : ""}
     <div class="dash-stats">
       ${hasLeadsAccess() ? `
       <button class="card dash-stat dash-stat-click" id="statNew"><div class="muted">New queries</div><div class="mono big">${data.newLeadsCount}</div></button>
@@ -14445,34 +14439,6 @@ async function renderDashboard(main) {
       ` : ""}
       <button class="card dash-stat dash-stat-click" id="statUpcoming"><div class="muted">Upcoming events</div><div class="mono big" style="color:${STAGE_COLOR.Confirmed}">${data.upcomingEventsCount}</div></button>
     </div>
-    ${(() => {
-      const todayStr = todayYmd();
-      const eventsToday = data.upcomingEvents.filter((l) => l.date === todayStr);
-      const followUpsOverdue = (data.pendingFollowUps || []).filter(isDueToday);
-      if (eventsToday.length === 0 && followUpsOverdue.length === 0) return "";
-      return `
-      <div class="card" style="margin-bottom:16px; border-color:#C1602B;">
-        <div class="section-label">📅 Today</div>
-        ${eventsToday.length > 0 ? `
-          <div class="muted small" style="font-weight:600; margin-bottom:4px;">Events today</div>
-          ${eventsToday.map((l) => `
-            <div class="dash-list-item dash-list-item-click" data-lead-id="${l.id}">
-              <div>${l.name} — ${packageName(l.event_type)}</div>
-              <div class="muted">${l.city || ""}</div>
-            </div>
-          `).join("")}
-        ` : ""}
-        ${followUpsOverdue.length > 0 && hasLeadsAccess() ? `
-          <div class="muted small" style="font-weight:600; margin:${eventsToday.length > 0 ? "10px" : "0"} 0 4px;">Follow-ups overdue (${followUpsOverdue.length})</div>
-          ${followUpsOverdue.slice(0, 5).map((l) => `
-            <div class="dash-list-item dash-list-item-click" data-lead-id="${l.id}">
-              <div>${l.name} <span class="muted">— ${packageName(l.event_type)}</span></div>
-            </div>
-          `).join("")}
-        ` : ""}
-      </div>
-      `;
-    })()}
     ${isAdmin ? (() => {
       const hasTraffic = websiteTraffic && websiteTraffic.byDay && websiteTraffic.byDay.length > 0;
       if (websiteTraffic && websiteTraffic.notConnected) {
@@ -14631,6 +14597,17 @@ async function renderDashboard(main) {
       if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; saveNote(); }
     });
   }
+  main.querySelector("#noteToTodos").addEventListener("click", async () => {
+    const input = main.querySelector("#stickyNoteInput");
+    try { await api("/api/my/sticky-note", { method: "PUT", body: JSON.stringify({ content: input.value }) }); } catch (err) { return alert(err.message); } // what's on screen is what gets split
+    openNoteToTodos(input.value, async () => {
+      const note = await api("/api/my/sticky-note").catch(() => null);
+      if (note && document.getElementById("stickyNoteInput")) document.getElementById("stickyNoteInput").value = note.content;
+      await refreshDaily();
+      document.getElementById("dailyBox")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  paintDaily();
   wirePushNotifBanner(main.querySelector("#pushNotifBanner"));
   main.querySelectorAll("[data-resolve-cancel]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -14750,8 +14727,6 @@ async function renderDashboard(main) {
       if (label) label.textContent = origLabel;
     }
   });
-  const tdCard = main.querySelector("#travelDeskCard");
-  if (tdCard) tdCard.addEventListener("click", () => { currentTab = "traveldesk"; window.__deskSearch = ""; travelDeskTab = "arrange"; renderNav(); renderMain(); });
   main.querySelector("#dashRefreshBtn").addEventListener("click", async () => {
     const btn = main.querySelector("#dashRefreshBtn");
     btn.disabled = true;
@@ -19773,8 +19748,7 @@ function renderMain() {
     window.scrollTo(0, 0);
   }
   window._lastRenderedTab = currentTab;
-  if (currentTab === "today") renderToday(main);
-  else if (currentTab === "teampay") renderTeamPay(main);
+  if (currentTab === "teampay") renderTeamPay(main);
   else if (currentTab === "dashboard") renderDashboard(main);
   else if (currentTab === "leads") renderLeadsLog(main);
   else if (currentTab === "quotation") renderQuotation(main);
@@ -21387,7 +21361,7 @@ function wirePushNotifBanner(card) {
     if (document.hidden || todayYmd() === day) return;
     day = todayYmd(); calPicked = null;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-    if (CURRENT_USER && CURRENT_USER.accessLevel !== "performer" && !typing && !document.querySelector("#modalRoot")?.innerHTML && ["today", "dashboard", "calendar", "travelcal"].includes(currentTab)) renderMain();
+    if (CURRENT_USER && CURRENT_USER.accessLevel !== "performer" && !typing && !document.querySelector("#modalRoot")?.innerHTML && ["dashboard", "calendar", "travelcal"].includes(currentTab)) renderMain();
   };
   document.addEventListener("visibilitychange", check);
   setInterval(check, 60000);

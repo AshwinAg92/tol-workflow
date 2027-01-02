@@ -741,9 +741,6 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 .tp-entry-btns .btn-ghost, .tp-entry-btns .btn-primary { font-size:12.5px; padding:5px 12px; }
 .tp-edit-form { margin-top:8px; padding:12px; background:var(--cream); border-radius:10px; }
 .tp-edit-form input, .tp-edit-form select { width:100%; padding:9px 10px; border:1px solid var(--hairline); border-radius:8px; font:inherit; font-size:16px; background:#fff; box-sizing:border-box; margin:0 0 8px; }
-.today-gap { cursor:default; flex-wrap:wrap; gap:6px; }
-.today-gap-main { display:flex; justify-content:space-between; align-items:center; gap:12px; flex:1 1 260px; min-width:0; padding:0; background:none; border:0; font:inherit; color:inherit; text-align:left; cursor:pointer; }
-.today-gap-ok { flex-shrink:0; font-size:12px; padding:5px 10px; }
 .st-meals { display:flex; gap:10px; flex-wrap:wrap; padding-top:6px; }
 .st-meals .check-row { margin:0; font-size:13.5px; }
 .lg { width:100%; border-collapse:collapse; font-size:13px; }
@@ -1191,3 +1188,39 @@ body:has(#modalRoot .modal-overlay) .float-cal-launcher { display:none; }
 .sc-acts button { padding:6px 11px; font-size:13px; }
 .sc-tag { display:inline-block; font-size:11.5px; font-weight:600; padding:1px 8px; border-radius:9px; background:#DDF1E4; color:#17663A; }
 .sc-row textarea { width:100%; margin:10px 0 8px; padding:10px; border:1px solid #DDD5C4; border-radius:8px; font-family:inherit; font-size:16px; line-height:1.45; }
+
+/* Today: the day's list */
+.dl-card { margin-bottom:16px; }
+.dl-tabs { display:flex; gap:4px; padding:4px; border-radius:14px; background:#F4E6CF; }
+.dl-tabs button { flex:1 1 auto; font:inherit; font-size:14px; font-weight:600; padding:9px 10px; border:0; border-radius:11px; background:none; color:#6B4A33; cursor:pointer; white-space:nowrap; }
+.dl-tabs button[aria-pressed="true"] { background:#C1602B; color:#fff; }
+.dl-n { font-variant-numeric:tabular-nums; opacity:.85; margin-left:2px; }
+.dl-add { display:flex; gap:8px; margin:12px 0 0; }
+.dl-add input, .nt-row input:not([type=checkbox]) { font:inherit; font-size:16px; padding:9px 11px; border:1px solid #E3D3B8; border-radius:10px; background:#FFFDF8; color:#2B2420; min-width:0; }
+.dl-add #dlTitle, .nt-row [data-nt-title] { flex:1 1 auto; }
+.dl-add #dlDue, .nt-row [data-nt-due] { flex:0 0 150px; }
+.dl-group { margin-top:18px; }
+.dl-head { display:flex; align-items:center; gap:7px; padding-bottom:5px; border-bottom:1px solid #EAD9BE; }
+.dl-head .link-btn { margin-left:auto; }
+.dl-row { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid #F3E8D5; }
+.dl-row:last-child { border-bottom:0; }
+.dl-row input[type=checkbox], .nt-row input[type=checkbox] { width:20px; height:20px; flex:none; accent-color:#1C7A80; margin:0 2px; }
+.dl-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:1px; text-align:left; font:inherit; color:inherit; background:none; border:0; padding:6px; border-radius:8px; cursor:pointer; overflow-wrap:anywhere; }
+.dl-main:hover { background:#F7F1E5; }
+.dl-btn { flex:none; font-size:13px; padding:7px 12px; white-space:nowrap; }
+.dl-act { color:#8F4519; font-weight:600; border-color:#E0B48F; }
+.dl-danger { color:#A6432B; } .dl-warn { color:#8A5A1F; } .dl-ok { color:#17663A; }
+.dl-done b { text-decoration:line-through; color:#8A6A54; }
+.dl-more { display:block; margin-top:6px; }
+.dl-empty { margin:22px 0 10px; text-align:center; }
+.dl-card .link-btn { font:inherit; font-size:13px; font-weight:600; color:#8F4519; background:none; border:0; padding:6px; cursor:pointer; }
+.nt-row { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #F3E8D5; }
+@media (max-width:640px) {
+  .dl-tabs button { flex:1 1 0; min-width:0; font-size:12.5px; line-height:1.2; padding:8px 4px; white-space:normal; }
+  .dl-n { display:block; margin:0 0 1px; font-size:17px; }
+  .dl-tabs button { display:flex; flex-direction:column-reverse; align-items:center; justify-content:flex-end; }
+  .dl-add, .nt-row { flex-wrap:wrap; }
+  .dl-add #dlTitle { flex:1 1 100%; } .dl-add #dlDue { flex:1 1 0; width:0; }
+  .nt-row [data-nt-title] { flex:1 1 calc(100% - 40px); } .nt-row [data-nt-due] { flex:0 1 180px; width:180px; margin-left:34px; }
+  .dl-row { flex-wrap:wrap; } .dl-main { flex:1 1 60%; }
+}

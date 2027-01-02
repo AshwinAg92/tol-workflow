@@ -10898,6 +10898,48 @@ app.put("/api/my/sticky-note", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- To-dos — personal, on the Today screen; every route only touches the signed-in person's own ----------
+const todoDate = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || "")) ? String(x) : null);
+app.get("/api/my/todos", requireAuth, async (req, res) => {
+  const since = new Date(Date.now() - 86400e3).toISOString(); // ticked ones stay a day, so a slip can be undone
+  res.json((await pool.query("SELECT id, title, due_date, done_at FROM todos WHERE user_id = $1 AND (done_at IS NULL OR done_at > $2) ORDER BY due_date ASC NULLS LAST, created_at ASC", [req.user.id, since])).rows);
+});
+// Adds one or more. `fromNote`: these lines came from the sticky note, and leave it in the same step.
+app.post("/api/my/todos", requireAuth, async (req, res) => {
+  const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 100)
+    .map((i) => ({ title: String(i?.title || "").trim().slice(0, 300), due: todoDate(i?.dueDate) })).filter((i) => i.title);
+  if (!items.length) return res.status(400).json({ error: "Write what needs doing first." });
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const now = Date.now();
+    for (const [n, i] of items.entries()) await db.query("INSERT INTO todos (id, user_id, title, due_date, created_at) VALUES ($1, $2, $3, $4, $5)", [uuid(), req.user.id, i.title, i.due, new Date(now + n).toISOString()]);
+    if (Array.isArray(req.body.fromNote) && req.body.fromNote.length) {
+      const note = (await db.query("SELECT content FROM sticky_notes WHERE user_id = $1 FOR UPDATE", [req.user.id])).rows[0];
+      const lines = String(note?.content || "").split("\n");
+      req.body.fromNote.forEach((l) => { const at = lines.findIndex((x) => x.trim() === String(l).trim()); if (at >= 0) lines.splice(at, 1); });
+      await db.query("UPDATE sticky_notes SET content = $2, updated_at = $3 WHERE user_id = $1", [req.user.id, lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), new Date().toISOString()]);
+    }
+    await db.query("COMMIT");
+  } catch (err) { await db.query("ROLLBACK").catch(() => {}); throw err; } finally { db.release(); }
+  res.status(201).json({ ok: true, added: items.length });
+});
+app.patch("/api/my/todos/:id", requireAuth, async (req, res) => {
+  const b = req.body, set = [], vals = [req.params.id, req.user.id];
+  const put = (col, val) => { vals.push(val); set.push(`${col} = $${vals.length}`); };
+  if (b.title !== undefined) { const t = String(b.title).trim().slice(0, 300); if (!t) return res.status(400).json({ error: "Write what needs doing first." }); put("title", t); }
+  if (b.dueDate !== undefined) put("due_date", todoDate(b.dueDate));
+  if (b.done !== undefined) put("done_at", b.done ? new Date().toISOString() : null);
+  if (!set.length) return res.status(400).json({ error: "Nothing to update" });
+  const r = await pool.query(`UPDATE todos SET ${set.join(", ")} WHERE id = $1 AND user_id = $2`, vals);
+  if (!r.rowCount) return res.status(404).json({ error: "That to-do is gone." });
+  res.json({ ok: true });
+});
+app.delete("/api/my/todos/:id", requireAuth, async (req, res) => {
+  await pool.query("DELETE FROM todos WHERE id = $1 AND user_id = $2", [req.params.id, req.user.id]);
+  res.status(204).end();
+});
+
 // ---------- Tech rider (5 / 6 / 7 pcs) from the editable template in Settings → 🎛 Tech rider ----------
 const riderDoc = require("./rider-doc");
 const riderEvent = require("./rider-event");
