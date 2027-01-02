@@ -11503,7 +11503,7 @@ async function renderTravelDesk(main) {
   const TABS = [["upcoming", "Upcoming"], ["travelled", "Travelled"], ["cancelled", "Cancelled"], ["arrange", "To arrange"]];
   const tripHaystack = (l) => [l.lead_name, l.lead_city, l.label, l.from_city, l.to_city, l.booking_ref, l.preferred_service, l.mode === "stay" ? "hotel stay" : l.mode, ...(l.members || []).map((m) => m.name), ...[l.departure_at, l.arrival_at].map(tripDay).filter(Boolean).flatMap((x) => [x, fmtDate(x)])].join(" ").toLowerCase();
   main.innerHTML = head + `<div class="td-head"><div class="td-tabs" role="tablist">${TABS.map(([id, t]) => `<button role="tab" data-td-tab="${id}">${t} <span></span></button>`).join("")}</div></div>
-    <input type="search" id="deskSearch" placeholder="🔍 Search by name, city, PNR or date…" value="${escH(window.__deskSearch || "")}" autocomplete="off" style="width:100%; max-width:420px; margin:12px 0;" />
+    <input type="search" class="td-search" id="deskSearch" placeholder="🔍 Search by name, city, PNR or date…" value="${escH(window.__deskSearch || "")}" autocomplete="off" />
     <div id="deskList"></div>`;
   const paintDesk = () => {
     const q = String(window.__deskSearch || "").trim().toLowerCase();
