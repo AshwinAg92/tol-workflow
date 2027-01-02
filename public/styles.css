@@ -387,11 +387,27 @@ select.stage-select { width:auto; padding:4px 6px; font-size:12px; border-radius
 .fare-split .btn-ghost { margin-top:6px; font-size:12px; padding:4px 10px; color:var(--danger); }
 .ev-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap:8px; }
 .ev-grid .btn-ghost { text-align:left; }
-.tw-tabs { display:flex; gap:4px; position:sticky; top:0; z-index:2; background:#fff; margin:-6px -18px 12px; padding:8px 18px; border-bottom:1px solid var(--hairline); overflow-x:auto; }
-.tw-tab { flex:1 0 auto; background:none; border:none; border-bottom:2.5px solid transparent; padding:9px 10px; font:inherit; font-size:13.5px; font-weight:600; color:var(--muted); cursor:pointer; white-space:nowrap; }
-.tw-tab-on { color:var(--terracotta); border-bottom-color:var(--terracotta); }
-@media (max-width: 420px) { .tw-tabs { gap:0; padding:6px 10px; margin:-6px -14px 12px; } .tw-tab { padding:9px 7px; font-size:13px; } }
-.modal-body .tw-hidden { display:none !important; }
+.ev-sec { border:1px solid var(--hairline); border-radius:12px; background:#fff; margin-bottom:10px; }
+.ev-sec-head { display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; background:none; border:0; border-radius:12px; font:inherit; color:var(--ink); text-align:left; cursor:pointer; }
+.ev-sec-head:hover { background:#FFFBF4; }
+.ev-sec-head:focus-visible { outline:2px solid #C1602B; outline-offset:-2px; }
+.ev-sec-ic { flex:none; width:24px; text-align:center; font-size:18px; color:#C1602B; }
+.ev-sec-t { flex:1; min-width:0; }
+.ev-sec-t b { display:block; font-size:15px; }
+.ev-sec-t span { display:block; font-size:13px; color:#7A5D49; line-height:1.4; overflow-wrap:anywhere; }
+.ev-sec-t span.ok { color:#17663A; } .ev-sec-t span.warn { color:#8A5410; font-weight:600; }
+.ev-sec-v { flex:none; font-size:18px; line-height:1; color:#7A5D49; transition:transform .2s ease; }
+.ev-sec-head[aria-expanded="true"] .ev-sec-v { transform:rotate(180deg); }
+.ev-sec-body { padding:4px 12px 12px; } .ev-sec-body[hidden] { display:none; }
+.ev-sec-body > :last-child { margin-bottom:0 !important; }
+.ev-sec-body > .card { border:0; box-shadow:none; border-radius:0; padding:8px 2px !important; margin:0 !important; background:none; }
+.ev-sec-body > .card + .card { border-top:1px solid var(--hairline); padding-top:12px !important; }
+.ev-dates { margin:8px 0 2px; }
+@media (max-width:760px) { .ev-quick { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin-right:-14px; padding-right:14px; } .ev-quick > * { flex:none; } }
+.ev-quick .btn-ghost { padding:7px 11px; }
+[data-event-page] .ev-sticky { padding:6px 10px 8px; } [data-event-page] .ev-sticky textarea { min-height:0; }
+[data-event-page] .ready-row { padding:4px 0 0; }
+[data-event-page] .modal-body { padding-top:12px; }
 .lp-due { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:-6px 0 14px; }
 .lp-due input { width:auto; flex:1 1 140px; }
 .wu-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
@@ -1139,7 +1155,7 @@ button.cal-dayrow { cursor:pointer; } .cal-dayrow.away { border-left-color:#1C7A
 /* ---------- iPhone-style feel: soft motion, frosted bars, press feedback (no layout or size changes) ---------- */
 html { -webkit-tap-highlight-color:transparent; }
 button, a, summary, label, select { touch-action:manipulation; }
-.btn-primary, .btn-ghost, .icon-btn, .nav-item, .tw-tab, .tp-chip, button.cal-dayrow, .send-rate-card-btn {
+.btn-primary, .btn-ghost, .icon-btn, .nav-item, .tp-chip, button.cal-dayrow, .send-rate-card-btn {
   transition:transform .2s cubic-bezier(.2,.8,.2,1), background-color .2s ease, border-color .2s ease, box-shadow .2s ease, filter .2s ease, color .2s ease, opacity .2s ease;
 }
 .btn-primary:active:not(:disabled), .btn-ghost:active:not(:disabled), .icon-btn:active, .nav-item:active, .tp-chip:active, button.cal-dayrow:active { transform:scale(.96); }
@@ -1171,7 +1187,6 @@ body:has(#modalRoot .modal-overlay) .float-cal-launcher { display:none; }
 /* Frosted glass where the browser can do it; plain colours stay as they were elsewhere. */
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
   .modal-overlay { background:rgba(30,22,15,.32); -webkit-backdrop-filter:blur(6px) saturate(140%); backdrop-filter:blur(6px) saturate(140%); }
-  .tw-tabs { background:rgba(255,255,255,.8); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
   .modal-foot { position:sticky; bottom:0; z-index:2; background:rgba(255,255,255,.82); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
   #saveNote.busy, #saveNote.info { background:rgba(70,56,44,.82); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); }
   #saveNote.ok { background:rgba(27,127,75,.9); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); }

@@ -119,3 +119,11 @@ details[open] > summary .tv-more { transform:rotate(180deg); }
   .tv-kinds { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin:0 -4px; padding:0 4px; max-width:100%; }
   .tv-kinds button { padding:8px 13px; }
 }
+.tv-p.gone { background:#F7E4DF; color:#A6432B; }
+/* The same lines inside a narrower window (an event's Travel section), laid out as on a phone. */
+.tv-fit .tv-row:first-child { border-top:0; }
+.tv-fit .tv-line { grid-template-columns:46px 22px minmax(0,1fr) auto; padding:9px 12px; gap:5px 8px; align-items:start; position:relative; }
+.tv-fit .tv-who { grid-column:3 / -1; padding-right:20px; } .tv-fit .tv-who:empty { display:none; }
+.tv-fit .tv-end { grid-column:4; grid-row:1; flex-direction:column; align-items:flex-end; }
+.tv-fit .tv-more { position:absolute; right:12px; bottom:9px; }
+.tv-fit .tv-open { padding-left:12px; }

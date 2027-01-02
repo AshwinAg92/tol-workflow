@@ -5283,7 +5283,7 @@ function eventCrewIds(lead, legsAll, assignments) {
 // The travel picture for an event, grouped the way you book it: one line per journey (date + sector),
 // with every traveller's name together, then the nights away grouped by date and city.
 function eventTravelHtml(lead, legsAll, assignments, opts = {}) {
-  return `<div class="ev-travel" data-lead-id="${lead.id}">${eventTravelInner(lead, legsAll, assignments, opts)}</div>`;
+  return `<div class="ev-travel" data-lead-id="${lead.id}"${opts.slim ? ' data-slim="1"' : ""}>${eventTravelInner(lead, legsAll, assignments, opts)}</div>`;
 }
 // Takes people who left an event off its journeys and stays (every date of a combo), after asking.
 // Returns true when something changed.
@@ -5318,7 +5318,9 @@ document.addEventListener("click", async (e) => {
   try {
     if (await takeOffTravel(lead, btn.dataset.ids.split(","))) {
       const [legs, ctx] = await Promise.all([api("/api/travel-legs"), api("/api/travel-context")]);
-      box.outerHTML = eventTravelHtml(lead, legs, ctx.assignments || []);
+      const wrap = box.parentElement, slim = !!box.dataset.slim;
+      box.outerHTML = eventTravelHtml(lead, legs, ctx.assignments || [], { slim });
+      if (slim) wireEventTrips(wrap, lead, legs);
     }
   } catch (err) { alert(err.message); }
   btn.disabled = false;
@@ -5402,6 +5404,10 @@ function eventTravelInner(lead, legsAll, assignments, opts = {}) {
   const nights = nightList.map((g) => `<div class="small" style="padding:4px 0;">🌙 <b>${dayShort(g.date)}</b> · <b>${esc(g.city)}</b> — ${esc(g.names.join(", "))}${g.date === lead.date && !g.home && !g.unknown ? ` <span class="muted">(event night)</span>` : ""}</div>`).join("");
 
   const head = (t) => `<div class="muted small" style="margin:10px 0 2px; font-weight:600; text-transform:uppercase; letter-spacing:.04em;">${t}</div>`;
+  if (opts.slim) {
+    const rows = eventTrips(lead, legsAll).map((l) => tripRowHtml({ ...l, members: (l.members || []).map((m) => ({ ...m, off: offIds.includes(m.teamId) })) }, tripEnd(l) && tripEnd(l) < todayYmd() && !l.noHotel && !l.fromDetails ? "travelled" : "upcoming")).join("");
+    return `${rows ? `<div class="tv-trip tv-fit">${rows}</div>` : '<p class="muted small">No journeys yet. Tap Manage travel to add one.</p>'}${flags}${rows && nights ? `<details class="small" style="margin-top:8px;"><summary class="muted" style="cursor:pointer;">Who sleeps where, night by night</summary>${nights}</details>` : ""}`;
+  }
   return `${head("Journeys")}${journeys || `<p class="muted small">No journeys logged yet.</p>`}${flags}${head("Night stay")}${nights || `<p class="muted small">—</p>`}`;
 }
 
@@ -7861,7 +7867,9 @@ let teamWindowState = { leadId: null, tab: "team" };
 // Team members list: stays open, with its search text, while picking people for one event.
 // groups = which "Add people" drop-downs are open ("artist" / "support" / "employee"); inst = the instrument picked under Artists.
 let teamListMemo = { leadId: null, groups: null, inst: "", search: "" };
-const TEAM_WINDOW_TABS = [["details", "Overview"], ["team", "Team"], ["travel", "Travel"], ["money", "Money"], ["files", "Messages"]];
+// The event window is one page: who and what's missing on top, then these sections. Each shows its state in a line and opens in place.
+const EVENT_SECTIONS = [["details", "📋", "Event details & contacts"], ["team", "👥", "Team"], ["travel", "✈", "Travel"], ["money", "💰", "Money"], ["files", "🔗", "Client page, rider & messages"]];
+let evOpen = { leadId: null, ids: [] }; // the sections left open, kept while the window redraws
 
 const isBookedEvent = (l) => l.stage === "Confirmed" || l.stage === "Completed";
 // How many people a booking needs. Band size not filled in yet: assume the usual 5-piece band,
@@ -7901,11 +7909,8 @@ function readyCardHtml(l) {
   const r = readiness(l);
   if (!r) return "";
   const canAsk = r.ask.length && (l.whatsapp_number || l.phone || CURRENT_USER?.accessLevel === "admin"), asked = l.details_asked_at ? FollowPlan.between(FollowPlan.ymd(l.details_asked_at), todayYmd()) : null;
-  const can = { team: canAssignTeam(), travel: canAssignTeam(), advance: true };
   return `<div class="card ev-card ready-card" data-tab="details"><div class="ready-top"><b>${r.all ? "✅ Ready" : `${r.done} of ${r.total} ready`}</b><div class="ready-bar" aria-hidden="true"><i class="${readyTone(r, l)}" style="width:${Math.round((r.done / r.total) * 100)}%"></i></div></div>
-    ${r.left.filter((x) => !x.ask).map((x) => `<div class="ready-row"><span>${x.label} <span class="muted small">${escH(x.note)}</span></span>${can[x.id] ? `<button type="button" class="btn-ghost" data-ready-go="${x.id}">${{ team: "Open team", travel: "Open travel", advance: "Payments" }[x.id]}</button>` : ""}</div>`).join("")}
-    ${r.ask.length ? `<div class="ready-row"><span>From the client: <b>${escH(r.ask.map((x) => x.short).join(", "))}</b>${asked !== null ? ` <span class="muted small">asked ${asked <= 0 ? "today" : asked === 1 ? "yesterday" : asked + " days ago"}</span>` : ""}</span>${canAsk ? '<button type="button" class="btn-primary" data-ready-go="ask">💬 Ask client</button>' : ""}</div>` : ""}
-    ${r.done ? `<details class="small"><summary class="muted">Done (${r.done})</summary>${r.list.filter((x) => x.ok).map((x) => `<div>✓ ${x.label}</div>`).join("")}</details>` : ""}</div>`;
+    ${r.ask.length ? `<div class="ready-row"><span>From the client: <b>${escH(r.ask.map((x) => x.short).join(", "))}</b>${asked !== null ? ` <span class="muted small">asked ${asked <= 0 ? "today" : asked === 1 ? "yesterday" : asked + " days ago"}</span>` : ""}</span>${canAsk ? '<button type="button" class="btn-primary" data-ready-go="ask">💬 Ask client</button>' : ""}</div>` : ""}</div>`;
 }
 // One message asking only for what's missing. Admins send the short form; a manager's message asks for a reply instead,
 // as the link also opens the client's page with the amounts.
@@ -7956,6 +7961,7 @@ function openEvent(leadId, tab = "details") {
   if (!lead) return;
   if ((lead.stage === "Confirmed" || lead.stage === "Completed") && canAssignTeam()) {
     teamWindowState = { leadId, tab };
+    evOpen = { leadId: null, ids: [] };
     return openAssignTeamModal(leadId);
   }
   if (hasLeadsAccess()) return openLeadDetailModal(lead);
@@ -8049,21 +8055,22 @@ function eventHubHtml(lead) {
   const facts = [packageName(lead.event_type), occasionLabel(lead), lead.guest_range ? `${lead.guest_range} guests` : "", lead.pcs ? `${lead.pcs} pcs` : ""].filter(Boolean).join(" · ");
   const overview = `
     <div class="card ev-card" data-tab="details">
-      <div class="ev-head"><b>${escH(lead.name)}</b>${hasLeadsAccess() ? `<select class="ev-stage" data-ev-stage title="Change the event's stage" style="color:${STAGE_COLOR[lead.stage]};">${stageOptionsFor(lead).map((st) => `<option value="${st}" ${st === lead.stage ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="tag" style="color:${STAGE_COLOR[lead.stage]};">${lead.stage}</span>`}</div>
+      <div class="ev-head"><b>${[lead.date ? fmtDate(lead.date) : "Date not set", escH(lead.city || ""), lead.stage === "Confirmed" ? Trips.inDays(lead.date) : ""].filter(Boolean).join(" · ")}</b>${hasLeadsAccess() ? `<select class="ev-stage" data-ev-stage title="Change the event's stage" style="color:${STAGE_COLOR[lead.stage]};">${stageOptionsFor(lead).map((st) => `<option value="${st}" ${st === lead.stage ? "selected" : ""}>${st}</option>`).join("")}</select>` : `<span class="tag" style="color:${STAGE_COLOR[lead.stage]};">${lead.stage}</span>`}</div>
       <div class="muted small">${escH(facts)}${slotOf(lead) ? ` · ${slotLabel(lead)}` : ""}</div>
+      ${(() => { const on = comboDates(lead).filter(isBookedEvent); return on.length > 1 ? `<div class="tv-kinds ev-dates" role="group" aria-label="Dates of this booking">${on.map((d) => `<button type="button" data-ev-date="${d.id}" aria-pressed="${d.id === lead.id}">${escH(packageName(d.event_type))} · ${fmtDate(d.date)}</button>`).join("")}</div>` : ""; })()}
       ${sameDayBoxHtml(lead)}
-      ${lead.phone || lead.email ? `<div class="ev-actions">
-        ${lead.phone ? `<a class="btn-ghost" href="tel:${lead.phone.replace(/\s+/g, "")}">📞 ${escH(lead.phone)}</a>` : ""}
+      <div class="ev-actions ev-quick">
+        ${lead.phone ? `<a class="btn-ghost" href="tel:${lead.phone.replace(/\s+/g, "")}">📞 Call</a>` : ""}
         ${phone ? `<button class="btn-ghost" type="button" data-ev="wa">💬 WhatsApp</button>` : ""}
         ${lead.email ? `<a class="btn-ghost" href="mailto:${escH(lead.email)}" data-lead-emails="${escH(lead.id)}">✉️ Email</a>` : ""}
-      </div>` : ""}
-      ${hasLeadsAccess() ? `<div class="ev-sticky"><div class="ev-sticky-head"><span>📌 Sticky note</span><span class="muted small" id="evNoteStatus"></span></div><textarea id="evNoteInput" rows="2" placeholder="Jot anything down — only your team sees this…">${escH(lead.notes || "")}</textarea>${CURRENT_USER?.accessLevel === "admin" ? `<div class="ev-talk" data-talk hidden></div>` : ""}</div>` : lead.notes ? `<div class="ev-note">📌 ${escH(lead.notes)}</div>` : ""}
-      ${hasLeadsAccess() ? `<div class="ev-actions">
-        <button class="btn-ghost" type="button" data-ev="detail">🕘 Full details &amp; history</button>
-        ${(lead.stage === "Confirmed" || lead.stage === "Completed") ? `<button class="btn-ghost" type="button" data-ev="content">📁 Photo links &amp; content</button>` : ""}
-        ${(lead.stage === "Confirmed" || lead.stage === "Completed" || lead.stage === "Tentative") && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client event page</button>` : ""}
+        ${hasLeadsAccess() ? `
+        ${(lead.stage === "Confirmed" || lead.stage === "Completed" || lead.stage === "Tentative") && CURRENT_USER?.accessLevel === "admin" ? `<button class="btn-ghost" type="button" data-ev="clientpage">🔗 Client page</button>` : ""}
+        <button class="btn-ghost" type="button" data-ev="rider">🎛 Tech rider</button>
         ${lead.stage !== "Completed" ? `<button class="btn-ghost" type="button" data-ev="edit">✎ Edit event</button>` : ""}
-      </div>` : ""}
+        <button class="btn-ghost" type="button" data-ev="detail">🕘 History</button>
+        ` : ""}
+      </div>
+      ${hasLeadsAccess() ? `<div class="ev-sticky"><div class="ev-sticky-head"><span>📌 Sticky note</span><span class="muted small" id="evNoteStatus"></span></div><textarea id="evNoteInput" rows="${Math.min(4, Math.max(1, Math.ceil(String(lead.notes || "").length / 60), String(lead.notes || "").split("\n").length))}" placeholder="Only your team sees this">${escH(lead.notes || "")}</textarea>${CURRENT_USER?.accessLevel === "admin" ? `<div class="ev-talk" data-talk hidden></div>` : ""}</div>` : lead.notes ? `<div class="ev-note">📌 ${escH(lead.notes)}</div>` : ""}
     </div>`;
   let money = "";
   if (hasAccountsAccess() && "final_amount" in lead) {
@@ -8105,10 +8112,9 @@ function eventHubHtml(lead) {
   ].filter(Boolean);
   const files = `
     <div class="card ev-card" data-tab="files">
-      <div class="section-label" style="margin-top:0;">Messages &amp; files</div>
       <div class="ev-grid">${fileButtons.join("")}</div>
     </div>`;
-  return readyCardHtml(lead) + overview + money + files;
+  return overview + readyCardHtml(lead) + money + files;
 }
 
 // Each button opens its own window; closing it comes back here on the same tab.
@@ -8193,9 +8199,13 @@ function wireEventHub(root, lead) {
     } catch (err) { alert(err.message); }
   });
   root.querySelectorAll("[data-ready-go]").forEach((b) => b.addEventListener("click", () => {
-    const go = b.dataset.readyGo;
-    if (go === "team") { teamWindowState = { leadId: lead.id, tab: "team" }; return openAssignTeamModal(lead.id); }
-    open(() => (go === "travel" ? openTravelPlanModal(lead.id) : go === "advance" ? openLeadPaymentsModal(lead.id) : openAskDetailsModal(lead.id)))();
+    open(() => openAskDetailsModal(lead.id))();
+  }));
+  root.querySelectorAll("[data-ev-date]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.evDate === lead.id) return;
+    teamWindowState = { leadId: b.dataset.evDate, tab: "details" };
+    evOpen = { leadId: b.dataset.evDate, ids: evOpen.ids };
+    openAssignTeamModal(b.dataset.evDate);
   }));
   on("edit", open(() => openEditLeadModal(lead.id)));
   on("payments", open(() => openLeadPaymentsModal(lead.id)));
@@ -8503,12 +8513,14 @@ async function openEventContentModal(lead) {
   draw();
 }
 
-function tabTeamWindow(root, leadId, justAdded) {
+function layoutEventPage(root, leadId, sums, { justAdded, prevScroll }) {
   const body = root.querySelector(".modal-body");
   if (!body) return;
   let current = "details";
+  const top = [], parts = {};
   [...body.children].forEach((el) => {
     const text = el.textContent || "";
+    if (el.dataset.tab === "details") return top.push(el); // the readiness and who-it-is cards are always in view
     let tab;
     if (el.dataset.tab) tab = el.dataset.tab;
     else if (el.querySelector("#noTravelBtn, #openTravelShareBtn, #assignOpenTravelBtn")) tab = "travel";
@@ -8517,21 +8529,57 @@ function tabTeamWindow(root, leadId, justAdded) {
       if (el.classList.contains("card") && /Lineup for this event/.test(text)) current = "team";
       tab = current;
     }
-    el.dataset.tab = tab;
+    (parts[tab] ||= []).push(el);
   });
   if (teamWindowState.leadId !== leadId) teamWindowState = { leadId, tab: "team" };
   if (justAdded) teamWindowState.tab = "team";
-  const present = TEAM_WINDOW_TABS.filter(([id]) => body.querySelector(`[data-tab="${id}"]`));
-  if (!present.some(([id]) => id === teamWindowState.tab)) teamWindowState.tab = present[0][0];
-  const bar = el(`<div class="tw-tabs" role="tablist">${present.map(([id, label]) => `<button type="button" role="tab" class="tw-tab" data-tw="${id}">${id === "money" && !hasAccountsAccess() ? "Expenses" : label}</button>`).join("")}</div>`);
-  body.prepend(bar);
-  const show = (id) => {
-    teamWindowState.tab = id;
-    bar.querySelectorAll(".tw-tab").forEach((b) => { const on = b.dataset.tw === id; b.classList.toggle("tw-tab-on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
-    body.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("tw-hidden", x.dataset.tab !== id));
-  };
-  bar.querySelectorAll(".tw-tab").forEach((b) => b.addEventListener("click", () => show(b.dataset.tw)));
-  show(teamWindowState.tab);
+  const same = evOpen.leadId === leadId, want = teamWindowState.tab;
+  if (!same) evOpen = { leadId, ids: [] };
+  if (want !== "details" && !evOpen.ids.includes(want)) evOpen.ids.push(want);
+  teamWindowState.tab = "details"; // used once: a section closed by hand stays closed on the next redraw
+  EVENT_SECTIONS.filter(([id]) => parts[id]).forEach(([id, icon, label]) => {
+    const s = sums[id] || { text: "" }, on = evOpen.ids.includes(id);
+    const sec = el(`<section class="ev-sec" data-sec="${id}"><button type="button" class="ev-sec-head" aria-expanded="${on}" aria-controls="evSec_${id}">
+      <span class="ev-sec-ic" aria-hidden="true">${icon}</span><span class="ev-sec-t"><b>${id === "money" && !hasAccountsAccess() ? "Expenses" : label}</b><span class="${s.tone || ""}">${s.text}</span>${s.more ? `<span>${s.more}</span>` : ""}</span><span class="ev-sec-v" aria-hidden="true">⌄</span></button>
+      <div class="ev-sec-body" id="evSec_${id}"${on ? "" : " hidden"}></div></section>`);
+    sec.querySelector(".ev-sec-body").append(...parts[id]);
+    sec.querySelector(".ev-sec-head").addEventListener("click", (e) => {
+      const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+      e.currentTarget.setAttribute("aria-expanded", String(open));
+      sec.querySelector(".ev-sec-body").hidden = !open;
+      evOpen.ids = open ? [...evOpen.ids, id] : evOpen.ids.filter((x) => x !== id);
+    });
+    body.append(sec);
+  });
+  const card = root.querySelector(".modal-card");
+  if (same) card.scrollTop = prevScroll || 0;
+  else if (want !== "details") requestAnimationFrame(() => { const sec = root.querySelector(`[data-sec="${want}"]`); if (sec) card.scrollTop = sec.offsetTop - 8; });
+}
+// The one line each section shows while closed. tone: ok / warn.
+function eventSectionSums(lead, { assignments, trips, teamPayData, expenses, claims, canMoney }) {
+  const first = (n) => String(n || "").split(" ")[0], out = {};
+  let people = []; try { people = (JSON.parse(lead.contacts || "[]") || []).filter((c) => c.name || c.phone); } catch { /* none */ }
+  if (!people.length) people = [lead.sound_manager_name || lead.sound_manager_phone, lead.coordinator_name || lead.coordinator_phone].filter(Boolean);
+  const miss = [lead.venue ? "" : "venue", lead.event_time ? "" : "start time", people.length ? "" : "contacts"].filter(Boolean);
+  const have = [lead.venue ? escH(lead.venue) : "", lead.event_time ? `starts ${fmtTimeHM(lead.event_time)}` : "", people.length ? `${people.length} contact${people.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
+  out.details = miss.length ? { text: `Not set: ${miss.join(", ")}`, tone: "warn", more: have } : { text: have };
+  const on = assignments.filter((a) => a.status !== "declined"), yes = on.filter((a) => a.status === "accepted"), wait = on.length - yes.length;
+  const need = teamNeeded(lead, on.filter((a) => isCrewNotBand(a.team_id)).length), pick = Math.max(0, need - on.length);
+  const names = (l) => l.map((a) => escH(first(TEAM.find((m) => m.id === a.team_id)?.name || "Someone"))).join(", ");
+  out.team = !on.length ? { text: "Nobody picked yet", tone: "warn" }
+    : { text: [`${yes.length} of ${Math.max(need, on.length)} confirmed`, wait ? `${wait} waiting` : "", pick ? `${pick} still to pick` : ""].filter(Boolean).join(" · "), tone: wait || pick ? "warn" : "ok", more: names(on) };
+  const real = trips.filter((t) => !t.noHotel && !t.fromDetails), ok = real.filter(tripIsBooked).length, next = real.find((t) => t.mode !== "stay" && (!tripEnd(t) || tripEnd(t) >= todayYmd()));
+  out.travel = lead.no_travel ? { text: "No travel needed", tone: "ok" } : !real.length ? { text: "Nothing planned yet", tone: lead.stage === "Confirmed" ? "warn" : "" }
+    : { text: [ok === real.length ? "All booked" : `${ok} of ${real.length} booked`, trips.some((t) => t.noHotel) ? "hotel not added" : ""].filter(Boolean).join(" · "), tone: ok === real.length && !trips.some((t) => t.noHotel) ? "ok" : "warn",
+        more: next ? `${tripIcon(next)} ${escH(tripRoute(next))}${tripDay(next.departure_at) ? " · " + fmtDate(tripDay(next.departure_at)) : ""}` : "" };
+  if (canMoney) {
+    const m = eventMoney(lead), due = teamPayData ? teamPayData.artists.flatMap((a) => a.items).filter((i) => i.leadId === lead.id && !i.paid).reduce((t, i) => t + (i.left ?? i.amount), 0) : 0;
+    const bills = expenses.filter((e) => e.category !== "reimbursement" && !e.paid).reduce((t, e) => t + netSpent(e), 0);
+    out.money = { text: m.balance > 0 ? `${m.received ? "" : "No advance yet · "}${inr(m.balance)} to come from the client` : m.balance < 0 ? `${inr(-m.balance)} to return to the client` : "Client has paid in full", tone: m.balance === 0 ? "ok" : m.received ? "" : "warn",
+      more: [due ? `${inr(due)} to pay the team` : "", bills ? `${inr(bills)} of other costs to pay` : "", claims ? `${claims} claim${claims > 1 ? "s" : ""} to approve` : ""].filter(Boolean).join(" · ") };
+  } else out.money = { text: claims ? `${claims} claim${claims > 1 ? "s" : ""}` : "Add a claim" };
+  out.files = { text: lead.stage === "Completed" ? (lead.thanked_at ? "Client thanked" : "Thank-you not sent yet") : "Confirmation, documents, photos and chat", tone: lead.stage === "Completed" ? (lead.thanked_at ? "ok" : "warn") : "" };
+  return out;
 }
 
 // Someone just added to an out-of-town event with no journey there: offer to add their travel now.
@@ -8547,7 +8595,7 @@ async function offerTravelFor(leadId, teamIds) {
 }
 async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   // Re-opening after each save used to jump back to the top; remember where we were.
-  const _prevCard = document.querySelector("#modalRoot .modal-card");
+  const _prevCard = document.querySelector("#modalRoot .modal-card[data-event-page]");
   const _prevScroll = _prevCard ? _prevCard.scrollTop : 0;
   const lead = LEADS.find((l) => l.id === leadId);
   const isAdmin = CURRENT_USER?.accessLevel === "admin";
@@ -8697,7 +8745,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   const root = document.getElementById("modalRoot");
   root.innerHTML = `
     <div class="modal-overlay" id="overlay">
-      <div class="modal-card" style="width:680px; max-width:96vw;">
+      <div class="modal-card" data-event-page style="width:760px; max-width:96vw;">
         <div class="modal-head"><h3>${escH(lead.name)}${lead.occasion ? ` <span class="muted" style="font-weight:400; font-size:14px;">— ${occasionLabel(lead)}</span>` : ""}</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
         <div class="modal-body">
           ${eventHubHtml(lead)}
@@ -8734,9 +8782,7 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             })()}
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
               <button class="btn-ghost" id="openMapsBtn" style="font-size:12px; padding:4px 10px;">📍 Open in Maps</button>
-              ${isAdmin && (lead.stage === "Confirmed" || lead.stage === "Completed")
-                ? `<button class="btn-ghost" id="evClientPageBtn" style="font-size:12px; padding:4px 10px;">🔗 Client event page</button>`
-                : `<button class="btn-ghost" id="shareEventSummaryBtn" style="font-size:12px; padding:4px 10px;">📤 Share event summary</button>`}
+              <button class="btn-ghost" id="shareEventSummaryBtn" style="font-size:12px; padding:4px 10px;">📤 Share event summary</button>
             </div>
           </div>
           <div class="card" style="margin-bottom:12px; padding:10px 14px;">
@@ -8772,8 +8818,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
             };
             const travelCard = assignments.length || travelLegsAll.some((l) => l.lead_id === leadId) ? `
             <div class="card" style="margin:8px 0; padding:12px 14px;">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;"><div style="font-weight:700;">\u2708 Travel plan for this event</div><button class="btn-ghost" id="assignOpenTravelBtn" style="font-size:12px; padding:3px 10px;">Manage travel</button></div>
-              ${eventTravelHtml(lead, travelLegsAll, travelCtx.assignments || assignments.map((a) => ({ lead_id: leadId, team_id: a.team_id, status: a.status })))}
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;"><div style="font-weight:700;">Travel plan</div><button class="btn-ghost" id="assignOpenTravelBtn" style="font-size:12px; padding:3px 10px;">Manage travel</button></div>
+              ${eventTravelHtml(lead, travelLegsAll, travelCtx.assignments || assignments.map((a) => ({ lead_id: leadId, team_id: a.team_id, status: a.status })), { slim: true })}
             </div>` : "";
                 const rowHtml = (m) => {
                 // Someone who declined isn't on the line-up: they're back under "Add people", tagged, to ask again.
@@ -8993,7 +9039,8 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
   root.querySelector("#closeModal").addEventListener("click", close);
   root.querySelector("#cancelModal").addEventListener("click", close);
   root.querySelector("#overlay").addEventListener("click", (e) => { if (e.target.id === "overlay") close(); });
-  tabTeamWindow(root, leadId, !!autoCheckTeamId);
+  layoutEventPage(root, leadId, eventSectionSums(lead, { assignments, trips: eventTrips(lead, travelLegsAll), teamPayData, expenses: otherExpenses, claims: isAdmin ? adminPending.length : leadReimbursements.length, canMoney: hasAccountsAccess() && "final_amount" in lead }), { justAdded: !!autoCheckTeamId, prevScroll: _prevScroll });
+  wireEventTrips(root, lead, travelLegsAll);
   wireEventHub(root, lead);
   root.querySelector("#openChatBtn").addEventListener("click", () => openEventChat(leadId, lead.name));
   // --- On-site contacts: call / WhatsApp / send rider ---
@@ -9045,12 +9092,6 @@ async function openAssignTeamModal(leadId, autoCheckTeamId = null) {
     const q = [lead.venue, lead.city].filter(Boolean).join(", ");
     if (!q) return alert("No venue or city on this event yet.");
     window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, "_blank", "noopener");
-  });
-  // Client event page from the Overview; closing it comes back to this event.
-  root.querySelector("#evClientPageBtn")?.addEventListener("click", () => {
-    root.innerHTML = "";
-    whenModalCloses(() => { teamWindowState = { leadId, tab: "details" }; openAssignTeamModal(leadId); });
-    openClientPageModal(leadId);
   });
   root.querySelector("#shareEventSummaryBtn")?.addEventListener("click", () => {
     const lines = [
@@ -11576,13 +11617,14 @@ const tripIsBooked = (l) => (l.status || "not_booked") !== "not_booked";
 const TRIP_BOOKER = { tol: "TOL", other: "Someone else", artist: "The artist" };
 // Travellers by first name (the full one when two share it), each marked booked or still to book.
 function tripPeopleHtml(l, tab) {
-  const on = l.members || [], first = (n) => String(n || "").split(" ")[0];
-  if (!on.length) return `<span class="tv-p${tab === "upcoming" ? " no" : ""}">No one added yet</span>`;
+  const on = (l.members || []).filter((m) => !m.off), first = (n) => String(n || "").split(" ")[0];
+  const gone = (l.members || []).filter((m) => m.off).map((m) => `<span class="tv-p gone" title="${escH(m.name)} is not on the line-up"><s>${escH(first(m.name))}</s> not on the line-up</span>`).join("");
+  if (!on.length) return gone || `<span class="tv-p${tab === "upcoming" ? " no" : ""}">No one added yet</span>`;
   const isIn = (m) => tripIsBooked(l) || m.booked, n = (m) => escH(on.filter((x) => first(x.name) === first(m.name)).length > 1 ? m.name : first(m.name));
   const chip = (m, cls, tick) => `<span class="tv-p ${cls}" title="${escH(m.name)}">${tick}${n(m)}</span>`;
-  if (tab !== "upcoming") return on.map((m) => chip(m, "", "")).join("");
+  if (tab !== "upcoming") return on.map((m) => chip(m, "", "")).join("") + gone;
   const left = on.filter((m) => !isIn(m));
-  return on.filter(isIn).map((m) => chip(m, "yes", "✓ ")).join("") + (left.length ? `<span class="tv-lab">Still to book:</span>` + left.map((m) => chip(m, "no", "")).join("") : "");
+  return on.filter(isIn).map((m) => chip(m, "yes", "✓ ")).join("") + (left.length ? `<span class="tv-lab">Still to book:</span>` + left.map((m) => chip(m, "no", "")).join("") : "") + gone;
 }
 function tripRowHtml(l, tab) {
   const day = tripDay(l.departure_at), back = tripDay(l.arrival_at), stay = l.mode === "stay", rt = tripRt(l), lead = tripLead(l);
@@ -11616,6 +11658,38 @@ function tripRowHtml(l, tab) {
     more: more + (acts ? `<div class="td-acts">${acts}</div>` : ""),
     note: [tab === "cancelled" && l.cancelled_at ? `Cancelled ${fmtDate(istDay(l.cancelled_at))}${l.cancelled_by ? " by " + escH(l.cancelled_by) : ""}${l.cancelled_reason ? " · " + escH(l.cancelled_reason) : ""}` : "",
       stillBooked ? `⚠ The ticket was booked. Cancel it with the airline, railway or hotel, then tap Mark cancelled.${cancelText(l) ? " " + escH(cancelText(l)) : ""}` : ""].filter(Boolean).join("<br>") });
+}
+const byTripDay = (a, b) => (tripDay(a.departure_at) || "9999").localeCompare(tripDay(b.departure_at) || "9999") || (a.mode === "stay") - (b.mode === "stay") || String(a.departure_time || "").localeCompare(String(b.departure_time || ""));
+// A hotel not entered as a stay: the one named in the event's contacts, or a reminder when people travel and none is set.
+function hotelLine(e, mine) {
+  const dates = comboDates(e), ids = new Set(dates.map((x) => x.id)), today = todayYmd();
+  if (mine.some((l) => l.mode === "stay")) return null;
+  const h = Agreement.logistics(Agreement.gather(dates)).hotel, base = { lead_id: e.id, lead_name: e.name, lead_city: e.city, mode: "stay", departure_at: e.date, members: [] };
+  if (h && h.name) return { ...base, id: "h" + e.id, fromDetails: true, preferred_service: h.name, address: h.address, phone: h.phone };
+  const own = mine.filter((l) => ids.has(l.lead_id)).sort(byTripDay), into = own.filter((l) => !String(l.leg_type || "").startsWith("return"));
+  if (!own.some((l) => !tripEnd(l) || tripEnd(l) >= today)) return null;
+  return { ...base, id: "n" + e.id, noHotel: Agreement.inc(comboMain(e) || e).includes("hotel") ? "TOL arranges the hotel for this event. Add it once booked." : "The client arranges the hotel for this event. Add it once they share it.", nearLeg: (into[into.length - 1] || own[0]).id };
+}
+// One event's journeys and hotels (every date of a combo) as the Travel Desk shows them, for the event window.
+function eventTrips(lead, legs) {
+  const ids = new Set(comboDates(lead).map((x) => x.id).concat(lead.id)), mine = legs.filter((l) => ids.has(l.lead_id) || ids.has(l.to_lead_id));
+  const gap = lead.stage === "Confirmed" && lead.date >= todayYmd() && !lead.no_travel ? hotelLine(lead, mine) : null;
+  return [...mine, ...(gap ? [gap] : [])].sort(byTripDay);
+}
+function wireEventTrips(root, lead, legs) {
+  const on = (k, fn) => root.querySelectorAll(`.ev-travel [${k}]`).forEach((b) => b.addEventListener("click", () => fn(b)));
+  const again = () => { teamWindowState = { leadId: lead.id, tab: "travel" }; openAssignTeamModal(lead.id); };
+  // Opens the travel plan on that journey; closing it comes back here.
+  const plan = async (sel) => {
+    const mr = document.getElementById("modalRoot");
+    mr.innerHTML = "";
+    whenModalCloses(() => { if (!mr.children.length) again(); });
+    await openTravelPlanModal(lead.id);
+    document.querySelector("#modalRoot " + sel)?.click();
+  };
+  on("data-td-edit", (b) => plan(`[data-edit-leg="${b.dataset.tdEdit}"]`));
+  on("data-td-hotel", (b) => plan(`[data-next-stay="${b.dataset.leg}"]`));
+  on("data-td-cancel", async (b) => { if (await openCancelTrip(legs.find((l) => l.id === b.dataset.tdCancel))) again(); });
 }
 // The trips of one tab, gathered under the event they're for (a combo's dates are one event).
 function tripGroups(list, tab) {
@@ -11854,12 +11928,8 @@ async function renderTravelDesk(main) {
   for (const e of LEADS.filter((x) => x.stage === "Confirmed" && x.date >= today && !x.no_travel)) {
     const key = e.combo_group_id || e.id; if (seenEvents.has(key)) continue; seenEvents.add(key);
     const dates = comboDates(e), ids = new Set(dates.map((x) => x.id)), mine = live.filter((l) => ids.has(l.lead_id) || ids.has(l.to_lead_id));
-    if (mine.some((l) => l.mode === "stay")) continue;
-    const h = Agreement.logistics(Agreement.gather(dates)).hotel, base = { lead_id: e.id, lead_name: e.name, lead_city: e.city, mode: "stay", departure_at: e.date, members: [] };
-    if (h && h.name) { trips.upcoming.push({ ...base, id: "h" + e.id, fromDetails: true, preferred_service: h.name, address: h.address, phone: h.phone }); continue; }
-    const own = mine.filter((l) => ids.has(l.lead_id)).sort(byDay), into = own.filter((l) => !String(l.leg_type || "").startsWith("return"));
-    if (!own.some((l) => !tripEnd(l) || tripEnd(l) >= today)) continue;
-    trips.upcoming.push({ ...base, id: "n" + e.id, noHotel: Agreement.inc(comboMain(e)).includes("hotel") ? "TOL arranges the hotel for this event. Add it once booked." : "The client arranges the hotel for this event. Add it once they share it.", nearLeg: (into[into.length - 1] || own[0]).id });
+    const x = hotelLine(e, mine);
+    if (x) trips.upcoming.push(x);
   }
   const chip = (text, ok) => `<span class="small" style="display:inline-block; border-radius:10px; padding:2px 9px; margin:2px 4px 2px 0; background:${ok ? "#E4F1F1" : "#FBEFD9"}; color:${ok ? "#1C7A80" : "#9A5E12"}; white-space:nowrap;">${text}</span>`;
   const row = (e) => `<div class="card" style="margin-bottom:10px; padding:12px 14px; ${e.urgent ? "border-color:#C0462B;" : ""}">

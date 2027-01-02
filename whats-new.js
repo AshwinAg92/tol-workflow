@@ -109,4 +109,6 @@ module.exports = [
     body: "Each lead is now one slim line with its date, status and what's needed next. Tap it for everything else. The 💬 button shows on leads that need a message. Search also finds cities and phone numbers, and Select lets you message several leads." },
   { n: 52, date: "2027-01-02", for: ["admin", "manager"], title: "☰ A shorter menu",
     body: "The menu now has a few main sections, with the rest under More. Related screens are tabs at the top of the page: Quotation and B2B Contacts are in Leads, for example. Tap ☆ on any screen's tab or in More to pin it to the menu." },
+  { n: 53, date: "2027-01-02", for: ["admin", "manager"], title: "📄 One page for each event",
+    body: "Opening an event now shows everything on one page instead of tabs. Each section has a line saying how it stands, and opens when you tap it. Travel uses the same slim lines as the Travel Desk. A combo has buttons at the top to switch between its dates." },
 ];
