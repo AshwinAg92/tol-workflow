@@ -503,6 +503,10 @@ async function setup() {
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_followup_at TEXT`);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS followup_count INTEGER DEFAULT 0`);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS snooze_until TEXT`);
+  // Second chance: closed enquiries written to again (when, how often, and "don't ask again").
+  await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS second_chance_at TEXT`);
+  await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS second_chance_count INTEGER DEFAULT 0`);
+  await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS second_chance_off INTEGER DEFAULT 0`);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS state TEXT`);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS rate_type TEXT`);
   await pool.query(`ALTER TABLE leads ADD COLUMN IF NOT EXISTS rate_note TEXT`);

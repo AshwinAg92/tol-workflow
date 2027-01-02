@@ -162,7 +162,103 @@ function isDueToday(lead) {
   const lastDate = cardDates(lead).slice(-1)[0].date; // a combo stays open until its last date
   if (lastDate && lastDate < todayStr && lead.stage !== "Tentative") return false;
   if (lead.snooze_until && lead.snooze_until > todayStr) return false;
-  return !lead.last_followup_at || daysSince(lead.last_followup_at) >= 3 || !!quoteExpiry(lead);
+  if (FollowPlan.isDue(lead, todayStr)) return true;
+  // A quote about to lapse is a reason to write, unless they've already heard from us since.
+  return !!quoteExpiry(lead) && daysSince(lead.last_followup_at) >= 3 && FollowPlan.between(FollowPlan.ymd(lead.last_quoted_at), FollowPlan.ymd(lead.last_followup_at) || "2000-01-01") < 5;
+}
+// Is this enquiry's date still free: nothing confirmed or held, not blocked, and the team isn't travelling?
+const isDateFree = (lead) => cardDates(lead).every((d) => d.date && !dateClashes(d).some((o) => ["Confirmed", "Tentative"].includes(o.stage)) && !blockedOn(d.date) && !travelClashText(d));
+// Each follow-up says something different. "Your date is free" only goes out while it is, and the goodbye note only as the last one before closing.
+const FOLLOW_STEPS = [["followup", "Checking in"], ["followup_video", "Video"], ["followup_reviews", "Reviews"], ["followup_date_open", "Date still free"], ["followup_options", "Other options"]];
+function followStep(lead) {
+  if (lead.stage === "Tentative") return ["tentative_followup", "Held date"];
+  const n = lead.followup_count || 0, limit = parseInt(MESSAGE_TEMPLATES.auto_close_followup_threshold, 10) || 5;
+  const last = ["New", "Follow-up"].includes(lead.stage) && (MESSAGE_TEMPLATES.auto_close_after_followups ?? "true") !== "false" && n === limit - 1 && n > 0;
+  const step = last ? FOLLOW_STEPS[4] : (n < 4 && FOLLOW_STEPS[n]) || FOLLOW_STEPS[0];
+  return step[0] === "followup_date_open" && !isDateFree(lead) ? FOLLOW_STEPS[0] : step;
+}
+function followVars(lead) {
+  const types = cardDates(lead).map((d) => d.event_type), city = String(lead.city || "").trim();
+  return { firstName: leadFirstName(lead) || "there", experience: bookingLabel(lead), dateClause: bookingDateClause(lead), cityClause: city ? ` in ${city}` : "",
+    videoLink: types.every((t) => t === "pheras") ? "https://www.togetheroutloud.in/musical-pheras" : types.some((t) => t === "jam" || t === "pheras" || t === "jam_pheras_both") ? "https://www.togetheroutloud.in/bhajan-jamming" : "https://www.instagram.com/togetheroutloudclub",
+    reviewsLink: "https://www.togetheroutloud.in/reviews" };
+}
+const followText = (lead) => tplText(followStep(lead)[0], followVars(lead));
+
+// ---------- Second chance: closed enquiries whose date is still ahead and still free ----------
+const SC_GROUPS = [["quiet", "No reply"], ["budget", "Budget too high"], ["none", "No reason saved"]];
+function scGroup(l) {
+  const r = String(l.not_interested_reason || "").trim();
+  return !r ? "none" : /^(No response|Went cold)/.test(r) ? "quiet" : /budget/i.test(r) ? "budget" : "";
+}
+const scTouched = (l) => [l.last_followup_at, l.second_chance_at, l.last_quoted_at, l.created_at].filter(Boolean).sort().pop();
+// Everyone who can be written to now: twice at most, 10 days after the last contact and 3 weeks between the two.
+function secondChanceLeads() {
+  const ph = (l) => phoneDigits(l.whatsapp_number || l.phone || ""), today = todayYmd(), from = FollowPlan.add(today, 10), cards = leadCards(LEADS);
+  const active = new Set(cards.filter((l) => OPEN_STAGES.includes(l.stage) || (l.stage === "Confirmed")).map(ph).filter(Boolean));
+  const state = (l) => String(l.state || "").trim().toLowerCase(), home = new Set(cards.filter((l) => ["Confirmed", "Completed"].includes(l.stage)).map(state).filter(Boolean));
+  const seen = new Set();
+  return cards.filter((l) => l.stage === "Not Interested" && !l.second_chance_off && (l.second_chance_count || 0) < 2 && scGroup(l) && ph(l) && !active.has(ph(l))
+      && cardDates(l).every((d) => d.date && d.date >= from) && daysSince(scTouched(l)) >= (l.second_chance_count ? 21 : 10) && isDateFree(l))
+    .map((l) => ({ lead: l, group: scGroup(l), home: home.has(state(l)) }))
+    .sort((a, b) => b.home - a.home || a.lead.date.localeCompare(b.lead.date))
+    .filter((x) => !seen.has(ph(x.lead)) && seen.add(ph(x.lead)));
+}
+const scSentToday = () => leadCards(LEADS).filter((l) => l.second_chance_at && FollowPlan.ymd(l.second_chance_at) === todayYmd()).length;
+const SC_DAILY = 5; // how many Today suggests each day
+function scText(l) { return tplText(scGroup(l) === "budget" ? "second_chance_budget" : "second_chance", followVars(l)); }
+function openSecondChanceModal({ focus, onClose } = {}) {
+  const root = document.getElementById("modalRoot");
+  let done = false, tab = focus ? scGroup(LEADS.find((l) => l.id === focus) || {}) || "quiet" : "quiet", open = focus || null, shown = 25;
+  const close = () => { done = true; root.innerHTML = ""; if (onClose) onClose(); };
+  const put = (rows) => rows.forEach((r) => Object.assign(LEADS.find((l) => l.id === r.id) || {}, r));
+  const act = async (l, action) => put((await api(`/api/leads/${l.id}/second-chance`, { method: "POST", body: JSON.stringify({ action }) })).leads);
+  function draw() {
+    if (done) return;
+    const all = secondChanceLeads(), sent = leadCards(LEADS).filter((l) => l.stage === "Not Interested" && l.second_chance_at && !l.second_chance_off).sort((a, b) => b.second_chance_at.localeCompare(a.second_chance_at));
+    const rows = tab === "sent" ? sent.map((lead) => ({ lead })) : all.filter((x) => x.group === tab), today = scSentToday();
+    const keep = root.querySelector(".modal-body")?.scrollTop || 0;
+    root.innerHTML = `<div class="modal-overlay" id="overlay"><div class="modal-card" style="max-width:720px;">
+      <div class="modal-head"><h3>🌱 Second chance</h3><button class="icon-btn" aria-label="Close" id="closeModal">${ICON_X}</button></div>
+      <div class="modal-body">
+        <p class="muted small" style="margin:0 0 10px;">Closed enquiries whose date is still ahead and still free with you. Each person can be written to twice, three weeks apart.${today ? ` <b>${today} sent today.</b>` : ""} Keep it to about 20 a day, so WhatsApp doesn't take it for spam.</p>
+        <div class="tv-kinds" role="group" aria-label="Show">${[...SC_GROUPS.map(([k, t]) => [k, t, all.filter((x) => x.group === k).length]), ["sent", "Sent", sent.length]].map(([k, t, n]) => `<button type="button" data-sc-tab="${k}" aria-pressed="${k === tab}">${t} ${n}</button>`).join("")}</div>
+        ${tab === "none" ? `<p class="muted small" style="margin:10px 0 0;">No reason was saved for these, so some may have said no. Check the lead before you write.</p>` : ""}
+        <div class="sc-list">${rows.slice(0, shown).map(({ lead: l, home }) => {
+          const on = open === l.id, left = FollowPlan.between(todayYmd(), l.date);
+          return `<div class="sc-row"><div class="sc-line"><div class="sc-main"><b>${escH(l.name)}</b>${home ? ` <span class="sc-tag">We've played in ${escH(String(l.state).trim())}</span>` : ""}
+            <div class="muted small">${escH([bookingLabel(l), String(l.city || "").trim(), cardDates(l).length > 1 ? "" : fmtDate(l.date), `in ${left} days`].filter(Boolean).join(" · "))}</div>
+            <div class="muted small">${tab === "sent" ? `Sent ${timeAgo(l.second_chance_at)}${l.second_chance_count > 1 ? " · second message" : ""}` : `Last contact ${timeAgo(scTouched(l))}${l.second_chance_count ? " · one message sent" : ""}`}</div></div>
+            <div class="sc-acts">${tab === "sent" ? `<button class="btn-primary" data-sc-yes="${l.id}">They replied</button><button class="btn-ghost" data-sc-undo="${l.id}">Not sent</button>` : `<button class="${on ? "btn-ghost" : "btn-primary"}" data-sc-open="${l.id}">${on ? "Close" : "💬 Write"}</button>`}<button class="btn-ghost" data-sc-off="${l.id}" title="Don't suggest this person again">Don't ask</button></div></div>
+            ${on && tab !== "sent" ? `<textarea id="scMsg" rows="9" aria-label="Message to ${escH(l.name)}">${escH(scText(l))}</textarea><button class="btn-primary" data-sc-send="${l.id}" style="width:100%;">Open WhatsApp</button>` : ""}</div>`;
+        }).join("") || `<p class="muted" style="margin:16px 0;">${tab === "sent" ? "Nothing sent yet." : "No one to write to here right now."}</p>`}</div>
+        ${rows.length > shown ? `<button class="btn-ghost" id="scMore" style="display:block; margin:12px auto 0;">Show more (${rows.length - shown})</button>` : ""}
+      </div></div></div>`;
+    root.querySelector(".modal-body").scrollTop = keep;
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener("click", async () => { try { b.disabled = true; await fn(b); } catch (err) { alert(err.message); } draw(); }));
+    const find = (id) => LEADS.find((l) => l.id === id);
+    root.querySelector("#closeModal").addEventListener("click", close);
+    root.querySelector("#scMore")?.addEventListener("click", () => { shown += 25; draw(); });
+    on("[data-sc-tab]", (b) => { tab = b.dataset.scTab; open = null; shown = 25; });
+    on("[data-sc-open]", (b) => { open = open === b.dataset.scOpen ? null : b.dataset.scOpen; });
+    on("[data-sc-undo]", (b) => act(find(b.dataset.scUndo), "undo"));
+    on("[data-sc-off]", async (b) => { const l = find(b.dataset.scOff); if (confirm(`Stop suggesting ${l.name}? The enquiry stays in Leads under Not Interested.`)) await act(l, "off"); });
+    on("[data-sc-yes]", async (b) => {
+      const l = find(b.dataset.scYes);
+      await api(`/api/leads/${l.id}`, { method: "PATCH", body: JSON.stringify({ stage: "Interested", notInterestedReason: null, logFollowup: false }) });
+      await refreshLeads(); close(); jumpToLead(find(l.id) || l);
+      alert(`${l.name} is back in your open leads as Interested.`);
+    });
+    on("[data-sc-send]", async (b) => {
+      const l = find(b.dataset.scSend), list = rows.map((x) => x.lead.id), msg = root.querySelector("#scMsg").value.trim();
+      if (!msg) throw new Error("Write a message first.");
+      const saved = act(l, "sent"); // saved even while WhatsApp opens over the CRM
+      goWhatsApp(`https://wa.me/${phoneDigits(l.whatsapp_number || l.phone)}?text=${encodeURIComponent(msg)}`);
+      await saved;
+      open = list[list.indexOf(l.id) + 1] || null; // the next person is ready when you come back
+    });
+  }
+  draw();
 }
 // A combo quote's dates on one line: "19 Jun 2027 (Bhajan Jamming) & 20 Jun 2027 (Musical Pheras)".
 const quoteDaysText = (days) => joinAnd(days.map((d) => `${d.date} (${d.format})`));
@@ -2586,14 +2682,7 @@ function openBulkWhatsappFollowupModal(leadIds, main) {
       return;
     }
     const lead = queue[index];
-    const firstName = leadFirstName(lead) || "there";
-    const key = lead.stage === "Tentative" ? "tentative_followup" : "followup";
-    const tpl = MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default;
-    const msg = fillTemplate(tpl, {
-      firstName,
-      experience: bookingLabel(lead),
-      dateClause: bookingDateClause(lead),
-    });
+    const msg = followText(lead);
     root.innerHTML = `
       <div class="modal-overlay" id="overlay" data-no-back>
         <div class="modal-card" style="max-width:420px;">
@@ -2947,6 +3036,7 @@ async function renderLeadsLog(main, skipRefresh) {
         ${(() => { const n = leadCards(LEADS).filter((l) => OPEN_STAGES.includes(l.stage) && cardSome(l, (d) => d.date && d.date >= todayStr && dateClashes(d).length > 0)).length; return `<button class="btn-ghost${leadsClashOnly ? " filter-chip-active" : ""}" id="leadsClashToggle" style="${leadsClashOnly ? "background:#C1602B; color:#fff; border-color:#C1602B;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}">⚠️ Same-date clashes${n ? ` (${n})` : ""}</button>`; })()}
         ${hasAccountsAccess() ? (() => { const n = leadCards(LEADS).filter((l) => cardSome(l, noAdvance)).length; return `<button class="btn-ghost${leadsNoAdvanceOnly ? " filter-chip-active" : ""}" id="leadsNoAdvanceToggle" style="${leadsNoAdvanceOnly ? "background:#B6752C; color:#fff; border-color:#B6752C;" : n ? "color:#8A5A1F; border-color:#E8C48A;" : ""}" title="Confirmed events that are still to happen and have no payment received yet.">💰 No advance${n ? ` (${n})` : ""}</button>`; })() : ""}
         ${(() => { const n = leadCards(LEADS).filter(isDueToday).length; return `<button class="btn-ghost${leadsDueOnly ? " filter-chip-active" : ""}" id="leadsDueToggle" style="${leadsDueOnly ? "background:#1C7A80; color:#fff; border-color:#1C7A80;" : ""}" title="Open leads never followed up, quiet for 3+ days, or with a quote about to lapse. Snoozed leads are left out.">\uD83D\uDCDE Today's follow-ups${n ? ` (${n})` : ""}</button>`; })()}
+        ${(() => { const n = hasLeadsAccess() ? secondChanceLeads().length : 0; return n ? `<button class="btn-ghost" id="secondChanceBtn" title="Closed enquiries whose date is still free">🌱 Second chance (${n})</button>` : ""; })()}
         ${(leadsSearch || leadsOnlyId || leadsCityFilter || leadsDateFilter || leadsQuoteDateFilter || leadsStageFilter !== "all" || leadsB2bOnly || leadsClashOnly || leadsDueOnly || leadsNoAdvanceOnly) ? `<button class="btn-ghost" id="clearAllFilters">Clear filters</button>` : ""}
       </div>
     </div>
@@ -2957,6 +3047,7 @@ async function renderLeadsLog(main, skipRefresh) {
     <div id="leadsRows"></div>
   `;
 
+  main.querySelector("#secondChanceBtn")?.addEventListener("click", () => openSecondChanceModal({ onClose: () => { if (currentTab === "leads") renderLeadsLog(main, true); } }));
   main.querySelector("#leadsFiltersToggle").addEventListener("click", () => { leadsFiltersOpen = !leadsFiltersOpen; renderLeadsLog(main, true); });
   main.querySelector("#leadsSearchInput").addEventListener("input", (e) => {
     const cursorPos = e.target.selectionStart;
@@ -3178,26 +3269,24 @@ async function renderLeadsLog(main, skipRefresh) {
             const todayStr = todayYmd();
             const tomorrowStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
             const isSnoozed = !!l.snooze_until && l.snooze_until > todayStr;
-            const days = daysSince(l.last_followup_at);
-            const overdue = !isSnoozed && days >= 3;
+            const due = FollowPlan.nextDue(l, todayStr), overdue = !isSnoozed && !!l.last_followup_at && due < todayStr;
             const label = isSnoozed
               ? `Snoozed until ${fmtDate(l.snooze_until)}`
               : !l.last_followup_at
-              ? "Not yet followed up"
+              ? (due > todayStr ? "Quote sent" : "Not yet followed up")
               : `Last followed up ${timeAgo(l.last_followup_at)}${overdue ? " — overdue" : ""}`;
-            const color = isSnoozed ? "#5C7A5A" : !l.last_followup_at || overdue ? "#B6752C" : "#5C7A5A";
-            const icon = isSnoozed ? "💤" : !l.last_followup_at || overdue ? "⏳" : "✓";
+            const waiting = isSnoozed || due > todayStr;
+            const color = waiting ? "#5C7A5A" : "#B6752C";
+            const icon = isSnoozed ? "💤" : waiting ? "✓" : "⏳";
             // The N-follow-up auto-close only ever applies at New/Follow-up —
             // once a lead progresses further it's clearly engaged, so no
             // countdown applies (and none should be shown) past that point.
             const autoCloseOn = (MESSAGE_TEMPLATES.auto_close_after_followups ?? "true") !== "false";
-            const autoCloseThreshold = parseInt(MESSAGE_TEMPLATES.auto_close_followup_threshold, 10) || 3;
+            const autoCloseThreshold = parseInt(MESSAGE_TEMPLATES.auto_close_followup_threshold, 10) || 5;
             const countsTowardAutoClose = autoCloseOn && ["New", "Follow-up"].includes(l.stage);
             const count = l.followup_count || 0;
-            const nearAutoClose = countsTowardAutoClose && count >= autoCloseThreshold - 1;
-            const counterText = count > 0
-              ? ` <span class="muted" style="${nearAutoClose ? "color:#A6432B;" : ""}">(${count}${countsTowardAutoClose ? `/${autoCloseThreshold}` : ""}${nearAutoClose ? " — one more with no response auto-closes this" : ""})</span>`
-              : "";
+            const lastDone = countsTowardAutoClose && count >= autoCloseThreshold;
+            const counterText = `${count > 0 ? ` <span class="muted">(${count}${countsTowardAutoClose ? `/${autoCloseThreshold}` : ""})</span>` : ""}${isSnoozed ? "" : lastDone ? ` <span class="muted">Closes ${due > todayStr ? "on " + fmtDate(due) : "today"} if there's no reply</span>` : ` <span class="muted">Next: ${followStep(l)[1]}${due > todayStr ? " on " + fmtDate(due) : ""}</span>`}`;
             return `<div class="small" style="margin-top:6px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span style="color:${color};">${icon} ${label}</span>${counterText}
               <a href="#" class="mark-followup-link lead-extra" data-lead-id="${l.id}" style="font-size:12px; color:#8A5FA8; text-decoration:underline;" title="Use this if you contacted them by phone or in person instead of the WhatsApp button.">mark followed up now</a>
@@ -3358,23 +3447,15 @@ async function renderLeadsLog(main, skipRefresh) {
       doFollowup(lead);
     });
     async function doFollowup(lead) {
-      const firstName = leadFirstName(lead) || "there";
-      const key = lead.stage === "Tentative" ? "tentative_followup" : "followup";
-      const tpl = MESSAGE_TEMPLATES[key] || TEMPLATE_META[key].default;
-      const msg = fillTemplate(tpl, {
-        firstName,
-        experience: bookingLabel(lead),
-        dateClause: bookingDateClause(lead),
-      });
+      if (lead.stage === "Not Interested" && secondChanceLeads().some((x) => x.lead.id === lead.id)) return openSecondChanceModal({ focus: lead.id, onClose: () => renderLeadsLog(main, true) });
+      const msg = followText(lead);
       const digitsOnly = phoneDigits(lead.whatsapp_number || lead.phone || "");
       if (digitsOnly) goWhatsApp(`https://wa.me/${digitsOnly}?text=${encodeURIComponent(msg)}`);
       try {
         const updated = await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
-        const wasNotInterested = lead.stage !== "Not Interested" && updated.stage === "Not Interested";
         cardDates(lead).forEach((d) => Object.assign(d, { last_followup_at: updated.last_followup_at, followup_count: updated.followup_count, stage: updated.stage, not_interested_reason: updated.not_interested_reason }));
         lead.notes = updated.notes;
         renderLeadsLog(main, true);
-        if (wasNotInterested) alert(`${lead.name} has been moved to Not Interested — it reached the follow-up limit with no response.`);
       } catch (err) { /* WhatsApp already opened; tracker just won't update this once */ }
     }
   });
@@ -3386,11 +3467,9 @@ async function renderLeadsLog(main, skipRefresh) {
       if (!lead) return;
       try {
         const updated = await api(`/api/leads/${lead.id}`, { method: "PATCH", body: JSON.stringify({ logFollowup: true }) });
-        const wasNotInterested = lead.stage !== "Not Interested" && updated.stage === "Not Interested";
         cardDates(lead).forEach((d) => Object.assign(d, { last_followup_at: updated.last_followup_at, followup_count: updated.followup_count, stage: updated.stage, not_interested_reason: updated.not_interested_reason }));
         lead.notes = updated.notes;
         renderLeadsLog(main, true);
-        if (wasNotInterested) alert(`${lead.name} has been moved to Not Interested — it reached the follow-up limit with no response.`);
       } catch (err) {
         alert("Couldn't save — check your connection and try again.");
       }
@@ -12649,7 +12728,7 @@ function leadContactCount(lead) {
 function todayFollowUps() {
   return leadCards(LEADS).filter(isDueToday)
     .sort((a, b) => (a.last_followup_at || "").localeCompare(b.last_followup_at || "") || (a.created_at || "").localeCompare(b.created_at || ""))
-    .map((l) => ({ lead: l, detail: quoteExpiry(l)?.text || (l.last_followup_at ? `Last followed up ${timeAgo(l.last_followup_at)}` : "Never followed up"), tone: l.last_followup_at ? "warn" : "danger" }));
+    .map((l) => ({ lead: l, detail: (quoteExpiry(l) && !FollowPlan.isDue(l, todayYmd()) ? quoteExpiry(l).text : "") || (l.last_followup_at ? `Last followed up ${timeAgo(l.last_followup_at)}` : "Never followed up"), tone: l.last_followup_at ? "warn" : "danger" }));
 }
 
 // Combos carry their money on the primary event, so each group counts as one booking.
@@ -12741,6 +12820,10 @@ function todaySections(teamPay, wrapups, claims, cancelWins) {
   const planner = canAssignTeam();
   const sections = [];
   if (hasLeadsAccess()) sections.push({ id: "followups", icon: "💬", title: "Follow-ups due", clear: "Every lead has been followed up.", rows: todayFollowUps() });
+  if (hasLeadsAccess()) {
+    const sent = scSentToday(), list = secondChanceLeads().filter((x) => x.group !== "none"), rows = list.slice(0, Math.max(0, SC_DAILY - sent)).map((x) => ({ lead: x.lead, detail: "Date still free", tone: "warn" }));
+    if (list.length || sent) sections.push({ id: "secondchance", icon: "🌱", title: "Second chance", hint: `${list.length} closed enquiries to try again, ${SC_DAILY} a day`, clear: "Today's are done.", rows });
+  }
   if (LEADS.some((l) => "final_amount" in l)) sections.push({ id: "payments", icon: "₹", title: "Payments to chase", clear: "No payments to chase.", rows: todayPayments(todayStr, inDays(14)) });
   if (CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess()) {
     const rows = LEADS.filter((l) => l.food_estimate > 0 && comboDates(l).every((d) => d.date < todayYmd()) && l.stage !== "Cancelled")
@@ -12808,6 +12891,7 @@ function openTodayRow(sectionId, leadId, artistId) {
   if (sectionId === "wrapup") return openWrapUpModal(leadId);
   const lead = LEADS.find((l) => l.id === leadId);
   if (!lead) return;
+  if (sectionId === "secondchance") return openSecondChanceModal({ focus: lead.id, onClose: () => { if (currentTab === "today") renderMain(); } });
   if (sectionId === "followups" || !canAssignTeam() && sectionId !== "payments") return jumpToLead(lead);
   refreshTodayAfterModal();
   if (sectionId === "payments") return openLeadPaymentsModal(lead.id);
@@ -14364,7 +14448,7 @@ async function renderDashboard(main) {
     ${(() => {
       const todayStr = todayYmd();
       const eventsToday = data.upcomingEvents.filter((l) => l.date === todayStr);
-      const followUpsOverdue = (data.pendingFollowUps || []).filter((l) => !l.last_followup_at || daysSince(l.last_followup_at) >= 3);
+      const followUpsOverdue = (data.pendingFollowUps || []).filter(isDueToday);
       if (eventsToday.length === 0 && followUpsOverdue.length === 0) return "";
       return `
       <div class="card" style="margin-bottom:16px; border-color:#C1602B;">
@@ -17572,10 +17656,46 @@ const TEMPLATE_META = {
     default: "Hi {name}, this is {sender} from Together, Out Loud. Could you please share the Google Drive link with the photos and videos from {place} on {date}? Thank you!",
   },
   followup: {
-    label: "Follow-up message",
-    description: "Sent from the Leads tab's \"💬 Follow up\" button, for New/Follow-up leads.",
+    label: "Follow-up 1 — checking in",
+    description: "The first message from the \"💬 Follow up\" button. Each follow-up after it uses the next message below.",
     placeholders: ["firstName", "experience", "dateClause"],
     default: "Hi {firstName}, just following up on your enquiry with Together, Out Loud for {experience}{dateClause}. Let us know if you have any questions or would like to go ahead — happy to help!\n\n📷 instagram.com/togetheroutloudclub | 🌐 togetheroutloud.in",
+  },
+  followup_video: {
+    label: "Follow-up 2 — video",
+    description: "The second \"💬 Follow up\". {videoLink} is the page for their experience on your website, with its videos.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "videoLink"],
+    default: "Hi {firstName} 🙏 A short look at what a {experience} evening with us feels like:\n\n{videoLink}\n\nDo share it with your family. If you have any questions about your event{dateClause}, just reply here.\n\nTogether, Out Loud",
+  },
+  followup_reviews: {
+    label: "Follow-up 3 — reviews",
+    description: "The third \"💬 Follow up\". {reviewsLink} opens the reviews on your website.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "reviewsLink"],
+    default: "Hi {firstName} 🙏 Choosing who to trust with a special day isn't easy, so here is what families we've performed for have to say:\n\n{reviewsLink}\n\nIf you'd like to talk it through for your event{dateClause}, tell us a good time and we'll call.\n\nTogether, Out Loud",
+  },
+  followup_date_open: {
+    label: "Follow-up 4 — date still free",
+    description: "The fourth \"💬 Follow up\". Only used while their date really is free; otherwise the first message is used.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause"],
+    default: "Hi {firstName} 🙏 A quick note: we're still free for your {experience}{dateClause}{cityClause}. We can only promise the date once it's booked, so if you're still considering it, let us know and we'll tell you how to hold it.\n\nTogether, Out Loud",
+  },
+  followup_options: {
+    label: "Follow-up 5 — other options",
+    description: "The fifth and last \"💬 Follow up\" before the lead waits for a reply and then closes.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause"],
+    default: "Hi {firstName} 🙏 We don't want to keep messaging you, so this is our last note about your {experience}{dateClause}.\n\nIf the budget or the band size was the concern, tell us what would suit you and we'll see what we can do. And if your plans have changed, no problem at all.\n\nTogether, Out Loud",
+  },
+  second_chance: {
+    label: "🌱 Second chance — no reply",
+    description: "Opens from Leads → 🌱 Second chance, for closed enquiries that never replied and whose date is still free.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "videoLink", "reviewsLink"],
+    default: "Hi {firstName} 🙏 This is Together, Out Loud. You had asked us about a {experience}{dateClause}{cityClause}.\n\nWe're still free for it, so we thought we'd check with you once more. Have you finalised your plans, or can we help with anything?\n\nHere's a look at our evenings: {videoLink}",
+  },
+  second_chance_budget: {
+    label: "🌱 Second chance — budget",
+    description: "Same place, for closed enquiries where the reason was Budget too high.",
+    placeholders: ["firstName", "experience", "dateClause", "cityClause", "videoLink", "reviewsLink"],
+    default: "Hi {firstName} 🙏 This is Together, Out Loud. You had asked us about a {experience}{dateClause}{cityClause}, and the budget was a concern at the time.\n\nWe're still free for it. If you're still looking, tell us the budget you have in mind and we'll let you know honestly what we can do, perhaps with a smaller band.",
   },
   tentative_followup: {
     label: "Tentative client follow-up",
@@ -18956,9 +19076,9 @@ async function renderSettings(main) {
       </label>
       <div style="display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13.5px;">
         <span>Follow-ups before auto-close:</span>
-        <input type="number" id="autoCloseThresholdInput" min="1" max="20" value="${parseInt(MESSAGE_TEMPLATES.auto_close_followup_threshold, 10) || 3}" style="width:56px; padding:4px 6px; border:1px solid #DDD5C4; border-radius:5px; font-family:inherit; font-size:13.5px; text-align:center;" />
+        <input type="number" id="autoCloseThresholdInput" min="1" max="20" value="${parseInt(MESSAGE_TEMPLATES.auto_close_followup_threshold, 10) || 5}" style="width:56px; padding:4px 6px; border:1px solid #DDD5C4; border-radius:5px; font-family:inherit; font-size:13.5px; text-align:center;" />
       </div>
-      <p class="muted small" style="margin-top:6px; margin-bottom:0;">Only applies to leads still sitting at New/Follow-up — once a lead has progressed (Interested, Tentative, etc.) it's never auto-closed. Turn the checkbox off to always leave the decision to you.</p>
+      <p class="muted small" style="margin-top:6px; margin-bottom:0;">Follow-ups are spaced by how far away the event is: a few days apart when it's near, up to a month apart when it's months away. After the last one the lead waits once more for a reply before it closes, and it can come back under 🌱 Second chance. Only applies to leads still sitting at New/Follow-up — once a lead has progressed (Interested, Tentative, etc.) it's never auto-closed. Turn the checkbox off to always leave the decision to you.</p>
       <span class="muted small" id="autoCloseSaveStatus"></span>
     </div>
 
@@ -19213,7 +19333,7 @@ async function renderSettings(main) {
   });
   main.querySelector("#autoCloseThresholdInput").addEventListener("change", async (e) => {
     const status = main.querySelector("#autoCloseSaveStatus");
-    const prev = MESSAGE_TEMPLATES.auto_close_followup_threshold || "3";
+    const prev = MESSAGE_TEMPLATES.auto_close_followup_threshold || "5";
     let value = parseInt(e.target.value, 10);
     if (!Number.isInteger(value) || value < 1) value = 1;
     if (value > 20) value = 20;

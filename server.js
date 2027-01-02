@@ -29,6 +29,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const Agreement = require("./public/agreement.js");
+const FollowPlan = require("./public/followup-plan.js");
 const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const nodemailer = require("nodemailer");
@@ -465,7 +466,7 @@ app.use("/api", (req, res, next) => {
 // app.js and index.html change on every deploy but have no cache-busting
 // filename (no hash in the URL), so browsers were caching stale copies for
 // days — this forces a fresh fetch every time, ending that recurring issue.
-app.use(["/app.js", "/phone.js", "/save-feedback.js", "/agreement.js", "/trips.js", "/trips.css", "/feel.css", "/social-hub.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
+app.use(["/app.js", "/phone.js", "/save-feedback.js", "/agreement.js", "/followup-plan.js", "/trips.js", "/trips.css", "/feel.css", "/social-hub.js", "/index.html", "/home.html", "/styles.css"], (req, res, next) => {
   // "no-cache" = always ask the server, but reply 304 (no body) when unchanged — still never stale, far less to download.
   res.setHeader("Cache-Control", "no-cache, must-revalidate");
   next();
@@ -664,6 +665,7 @@ app.get("/login", (req, res) => {
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "home.html"));
 });
+app.get("/reviews", (req, res) => res.redirect("/#testimonialsSection")); // short link used in follow-up messages
 app.get("/musical-pheras", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "musical-pheras.html"));
 });
@@ -3232,42 +3234,12 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
   // logFollowup is a trigger, not a raw field — the timestamp is always set
   // server-side (never trust a client-supplied clock) so "last followed up"
   // stays accurate regardless of who's clicking it or from where.
-  let autoMovedToNotInterested = false;
-  let autoMovedThreshold = 3;
+  // The lead stays open after its last follow-up, so the client has time to reply; closeQuietLeads() closes it later.
   if (hasLeads && req.body.logFollowup === true) {
     values.push(new Date().toISOString());
     updates.push(`last_followup_at = $${values.length}`);
-    const newFollowupCount = (lead.followup_count || 0) + 1;
-    values.push(newFollowupCount);
+    values.push((lead.followup_count || 0) + 1);
     updates.push(`followup_count = $${values.length}`);
-    // After N follow-ups with no reply, and only while the lead is still
-    // sitting at New/Follow-up (i.e. never actually engaged), auto-close it
-    // out as Not Interested so it stops cluttering the active pipeline.
-    // Deliberately does NOT apply once a lead has progressed further
-    // (Interested/Tentative etc.) — "we'll let you know" leads are still
-    // warm and shouldn't get auto-declined just for going quiet a while.
-    // Both the on/off switch and N are admin-togglable from Settings
-    // (on, N=3 by default, matching prior hardcoded behavior).
-    const [autoCloseSetting, autoCloseThresholdSetting] = await Promise.all([
-      pool.query("SELECT template FROM message_templates WHERE key = 'auto_close_after_followups'"),
-      pool.query("SELECT template FROM message_templates WHERE key = 'auto_close_followup_threshold'"),
-    ]);
-    const autoCloseEnabled = autoCloseSetting.rows[0] ? autoCloseSetting.rows[0].template === "true" : true;
-    const parsedThreshold = parseInt(autoCloseThresholdSetting.rows[0]?.template, 10);
-    const autoCloseThreshold = Number.isInteger(parsedThreshold) && parsedThreshold > 0 ? parsedThreshold : 3;
-    if (autoCloseEnabled && newFollowupCount >= autoCloseThreshold && req.body.stage === undefined && ["New", "Follow-up"].includes(lead.stage)) {
-      autoMovedToNotInterested = true;
-      autoMovedThreshold = autoCloseThreshold;
-      values.push("Not Interested");
-      updates.push(`stage = $${values.length}`);
-      const autoNote = `[Auto] Moved to Not Interested — ${autoCloseThreshold} follow-up${autoCloseThreshold === 1 ? "" : "s"} sent with no response (as of ${todayIST()}).`;
-      values.push(lead.notes ? `${autoNote}\n${lead.notes}` : autoNote);
-      updates.push(`notes = $${values.length}`);
-      if (!lead.not_interested_reason) {
-        values.push("No response after follow-ups");
-        updates.push(`not_interested_reason = $${values.length}`);
-      }
-    }
   }
   // Any deliberate stage change is a fresh read on the lead, so restart the
   // no-response counter — it shouldn't carry over from a previous phase.
@@ -3327,8 +3299,6 @@ app.patch("/api/leads/:id", requireAuth, async (req, res) => {
     }
   } else if (req.body.advance !== undefined && Number(req.body.advance) !== Number(lead.advance || 0)) {
     logActivity(req, `Payment recorded for ${lead.name}: ₹${Number(req.body.advance).toLocaleString("en-IN")} received`, lead.id);
-  } else if (autoMovedToNotInterested) {
-    logActivity(req, `${lead.name}: ${lead.stage} → Not Interested (auto — ${autoMovedThreshold} follow-up${autoMovedThreshold === 1 ? "" : "s"}, no response)`, lead.id);
   }
 });
 
@@ -11273,6 +11243,34 @@ async function sendDayBeforeReminders() {
   } catch (err) { console.error("sendDayBeforeReminders failed (not fatal):", err.message); }
 }
 
+// Closes enquiries that had all their follow-ups and stayed quiet for the last waiting time (Settings → Follow-up behavior).
+async function closeQuietLeads() {
+  try {
+    const set = Object.fromEntries((await pool.query("SELECT key, template FROM message_templates WHERE key IN ('auto_close_after_followups','auto_close_followup_threshold')")).rows.map((r) => [r.key, r.template]));
+    if (set.auto_close_after_followups !== undefined && set.auto_close_after_followups !== "true") return;
+    const n = parseInt(set.auto_close_followup_threshold, 10), limit = Number.isInteger(n) && n > 0 ? n : 5, today = todayIST();
+    const { rows } = await pool.query("SELECT * FROM leads WHERE stage IN ('New','Follow-up') AND COALESCE(followup_count,0) >= $1", [limit]);
+    for (const l of rows.filter((x) => FollowPlan.shouldClose(x, limit, today))) {
+      const note = `[Auto] Moved to Not Interested — ${l.followup_count} follow-ups sent with no response (as of ${today}).`;
+      await pool.query("UPDATE leads SET stage = 'Not Interested', not_interested_reason = COALESCE(NULLIF(not_interested_reason,''), 'No response after follow-ups'), notes = $2 WHERE id = $1 AND stage IN ('New','Follow-up')", [l.id, l.notes ? `${note}\n${l.notes}` : note]);
+      logActivity({ user: null }, `${l.name}: ${l.stage} → Not Interested (auto — no response after ${l.followup_count} follow-ups)`, l.id);
+    }
+  } catch (err) { console.error("closeQuietLeads failed:", err.message); }
+}
+
+// Second chance: writing again to a closed enquiry whose date is still free. The lead stays closed until they reply.
+app.post("/api/leads/:id/second-chance", requireAuth, async (req, res) => {
+  if (!userHasSection(req.user, "leads")) return res.status(403).json({ error: "You don't have access to leads" });
+  const SET = { sent: "second_chance_at = $2, second_chance_count = COALESCE(second_chance_count,0) + 1", undo: "second_chance_count = GREATEST(COALESCE(second_chance_count,0) - 1, 0), second_chance_at = CASE WHEN COALESCE(second_chance_count,0) > 1 THEN second_chance_at END", off: "second_chance_off = 1", on: "second_chance_off = 0" }[req.body.action];
+  if (!SET) return res.status(400).json({ error: "Nothing to update" });
+  const lead = (await pool.query("SELECT * FROM leads WHERE id = $1", [req.params.id])).rows[0];
+  if (!lead) return res.status(404).json({ error: "Lead not found" });
+  if (lead.stage !== "Not Interested") return res.status(409).json({ error: "This enquiry is open again, so follow it up from Leads." });
+  const { rows } = await pool.query(`UPDATE leads SET ${SET} WHERE (id = $1 OR (combo_group_id IS NOT NULL AND combo_group_id = (SELECT combo_group_id FROM leads WHERE id = $1))) AND stage = 'Not Interested' RETURNING id, second_chance_at, second_chance_count, second_chance_off`, req.body.action === "sent" ? [lead.id, new Date().toISOString()] : [lead.id]);
+  if (req.body.action === "sent") logActivity(req, `Second-chance message sent to ${lead.name}`, lead.id);
+  res.json({ leads: rows });
+});
+
 async function autoCloseNearDateLeads() {
   try {
     const cutoff = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
@@ -11529,6 +11527,8 @@ ready.then(async () => {
   setInterval(autoCompletePastEvents, 60 * 60 * 1000);
   autoCloseNearDateLeads();
   setInterval(autoCloseNearDateLeads, 60 * 60 * 1000);
+  closeQuietLeads();
+  setInterval(closeQuietLeads, 60 * 60 * 1000);
   sendDayBeforeReminders();
   setInterval(sendDayBeforeReminders, 30 * 60 * 1000);
   upgradeOldTravelAlerts().catch((e) => console.error("Upgrading old travel alerts failed (not fatal):", e.message));

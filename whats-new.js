@@ -93,4 +93,6 @@ module.exports = [
     body: "Each event now has one card with its journeys and hotel in date order. Names show who is booked and who is still to book, and the label says who has to book it. Tap a line for details, Edit or Cancel. Use To book, Flights, Trains, Road or Hotels to filter." },
   { n: 44, date: "2027-01-02", for: ["artist", "social"], title: "🧳 Your trips, event by event",
     body: "The Travel tab now groups your journeys and hotel under the event they are for, with the event date and place on top." },
+  { n: 45, date: "2027-01-02", for: ["admin", "manager"], title: "🌱 Second chance for closed enquiries",
+    body: "Leads → 🌱 Second chance lists closed enquiries whose date is still ahead and still free, with a message ready for each. Today suggests 5 a day. Follow-ups are now spaced by how far away the event is, each one says something different, and a lead waits for a reply before it closes." },
 ];

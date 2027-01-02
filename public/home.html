@@ -1398,6 +1398,8 @@
   fetch('/api/public/site-content/testimonials').then((r) => r.json()).then((items) => {
     if (!Array.isArray(items) || !items.length) return;
     document.getElementById('testimonialsSection').classList.remove('hidden');
+    // Opened from a "what our clients say" link: go there once the reviews are in, and again when the page above has settled.
+    if (location.hash === '#testimonialsSection') [200, 1500].forEach((ms) => setTimeout(() => document.getElementById('testimonialsSection').scrollIntoView(), ms));
     document.getElementById('navTestimonialsLink').style.display = '';
     document.getElementById('mobileNavTestimonialsLink').style.display = '';
     const isInstagram = (url) => /instagram\.com\/(reel|p|tv)\//.test(url || '');
