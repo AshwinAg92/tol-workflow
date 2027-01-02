@@ -89,4 +89,8 @@ module.exports = [
     body: "Cancel a paid trip and enter the refund: received, expected or none. ₹22,000 paid and ₹15,000 back counts as a ₹7,000 expense, and the refund shows in the account it came into. Expected refunds wait in Refunds to collect on the Dashboard. If a manager cancels a trip or a whole event is called off, its paid tickets appear there too. You can also tap Refund on any paid expense." },
   { n: 42, date: "2027-01-01", for: ["admin", "manager"], title: "✓ Select everyone on a journey",
     body: "When you add or edit travel, tap Select everyone to tick the whole line-up at once. Tap it again to clear." },
+  { n: 43, date: "2027-01-02", for: ["admin", "manager"], title: "🧳 Travel Desk, event by event",
+    body: "Each event now has one card with its journeys and hotel in date order. Names show who is booked and who is still to book, and the label says who has to book it. Tap a line for details, Edit or Cancel. Use To book, Flights, Trains, Road or Hotels to filter." },
+  { n: 44, date: "2027-01-02", for: ["artist", "social"], title: "🧳 Your trips, event by event",
+    body: "The Travel tab now groups your journeys and hotel under the event they are for, with the event date and place on top." },
 ];

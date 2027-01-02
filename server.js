@@ -9576,17 +9576,17 @@ async function buildArtistPortal(p) {
 // cancelled ones — taken off by us, or whose event was called off. Place only, never the client's name or our reason.
 async function artistTrips(p, events) {
   const seen = new Set(), trips = [];
-  for (const e of events) for (const l of e.travel) { if (!seen.has(l.id)) { seen.add(l.id); trips.push({ ...l, place: e.place, leadId: e.leadId }); } }
+  for (const e of events) for (const l of e.travel) { if (!seen.has(l.id)) { seen.add(l.id); trips.push({ ...l, place: e.place, leadId: e.leadId, eventDate: e.date, experience: e.experience }); } }
   const day = (v) => (v ? String(v).slice(0, 10) : null);
   const off = (await pool.query(`SELECT tl.id, tl.mode, tl.from_city, tl.to_city, tl.departure_at, tl.arrival_at, tl.departure_time, tl.arrival_time, tl.booking_ref, tl.preferred_service, tl.travel_class, tl.return_ticket,
-      tl.cancelled_at, l.venue, l.city, l.stage FROM travel_legs tl LEFT JOIN leads l ON l.id = COALESCE(tl.cancelled_lead_id, tl.lead_id)
+      tl.cancelled_at, l.venue, l.city, l.stage, l.date AS event_date, l.event_type FROM travel_legs tl LEFT JOIN leads l ON l.id = COALESCE(tl.cancelled_lead_id, tl.lead_id)
     WHERE (tl.cancelled_at IS NOT NULL AND tl.cancelled_was->'members' @> $2::jsonb
         OR tl.cancelled_at IS NULL AND l.stage = 'Cancelled' AND EXISTS (SELECT 1 FROM travel_leg_members m WHERE m.leg_id = tl.id AND m.team_id = $1))
       AND NOT EXISTS (SELECT 1 FROM event_assignments ea WHERE ea.lead_id = l.id AND ea.team_id = $1 AND ea.status = 'declined')
     ORDER BY tl.departure_at DESC NULLS LAST LIMIT 60`, [p.member.id, JSON.stringify([{ teamId: p.member.id }])])).rows;
   for (const l of off) if (!seen.has(l.id)) trips.push({
     id: l.id, mode: l.mode, from: l.from_city, to: l.to_city, departureAt: day(l.departure_at), arrivalAt: day(l.arrival_at), departureTime: l.departure_time, arrivalTime: l.arrival_time,
-    ref: l.booking_ref, service: l.preferred_service, travelClass: l.travel_class, returnTicket: l.arrival_at ? parseJson(l.return_ticket) : null, tickets: [], place: l.venue || l.city ? placeOf(l) : "", cancelled: true, eventOff: !l.cancelled_at || l.stage === "Cancelled",
+    ref: l.booking_ref, service: l.preferred_service, travelClass: l.travel_class, returnTicket: l.arrival_at ? parseJson(l.return_ticket) : null, tickets: [], place: l.venue || l.city ? placeOf(l) : "", eventDate: l.event_date || null, experience: l.event_type ? packageName(l.event_type) : "", cancelled: true, eventOff: !l.cancelled_at || l.stage === "Cancelled",
   });
   return trips;
 }
