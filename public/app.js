@@ -2411,7 +2411,8 @@ function renderNav() {
     if (n.id === "teampay") return CURRENT_USER?.accessLevel === "admin" && hasAccountsAccess();
     return n.id === "dashboard" || !Array.isArray(perms) || perms.includes(n.id);
   });
-  if (CURRENT_USER?.isPerformer && CURRENT_USER.accessLevel !== "performer") visibleNav.push({ id: "myevents", label: "My Events" });
+  // Admins see every event on Today, so their own gigs need no screen of their own.
+  if (CURRENT_USER?.isPerformer && !["performer", "admin"].includes(CURRENT_USER.accessLevel)) visibleNav.push({ id: "myevents", label: "My Events" });
   // Personal tools for any non-admin login that's tied to a team member: their own
   // revenue (fees) and a private cash tracker. Neither shows company money.
   if (CURRENT_USER && CURRENT_USER.accessLevel !== "admin" && CURRENT_USER.teamId) visibleNav.push({ id: "myrevenue", label: "My Revenue" }, { id: "mycash", label: "My Cash" });
@@ -20267,7 +20268,7 @@ async function handleLogout() {
   window.location.reload();
 }
 
-// ---------- My Events (for a Staff/Admin account that's also flagged as a performer) ----------
+// ---------- My Events (for a staff login that's also flagged as a performer) ----------
 // ---------- My Revenue — a team member's own fees, past and upcoming ----------
 async function renderMyRevenue(main) {
   main.innerHTML = `<div class="view-head"><div><h2>My Revenue</h2><p class="muted">Your own fees for every event — past and upcoming.</p></div></div><p class="muted">Loading…</p>`;
@@ -20394,7 +20395,7 @@ async function renderMyEvents(main, startTab = "upcoming") {
   performerEmbedded = true;
   const title = startTab === "money" ? "My Revenue" : "My Events";
   main.innerHTML = `
-    <div class="view-head"><div><h2>${title}</h2><p class="muted">${startTab === "money" ? "Your fees, payments and ledger." : "Your own gigs — open one for travel, tickets and the line-up. What needs you is on the Dashboard."}</p></div>
+    <div class="view-head"><div><h2>${title}</h2><p class="muted">${startTab === "money" ? "Your fees, payments and ledger." : "Your own gigs — open one for travel, tickets and the line-up. What needs you is on Today."}</p></div>
       <div class="dash-head-actions"><button class="btn-ghost dash-head-btn" id="myevRefresh" title="Refresh">🔄 <span class="btn-label">Refresh</span></button></div></div>
     <div class="performer-embedded"><div class="performer-tabs" id="performerTabs"></div><div class="performer-body" id="performerBody"><p class="muted">Loading your events…</p></div></div>`;
   main.querySelector("#myevRefresh").addEventListener("click", () => reloadPerformer());
