@@ -49,7 +49,18 @@
   .nav-links a{border-bottom:2px solid transparent; padding-bottom:2px;}
   .nav-links a:hover{border-color:var(--marigold);}
   .nav-cta{background:var(--terracotta); color:var(--cream); padding:10px 20px; border-radius:999px; font-family:'Space Grotesk'; font-weight:700; font-size:13.5px;}
-  @media (max-width: 860px){ .nav-links{display:none;} }
+  .nav-links a[aria-current]{border-color:var(--terracotta);}
+  .nav-right{display:flex; align-items:center; gap:8px;}
+  .menu-btn,.menu-x{background:none; border:0; cursor:pointer; line-height:1; width:44px; height:44px; font-size:25px; display:none;}
+  .menu-shade{position:fixed; inset:0; background:rgba(43,36,32,.45); z-index:60; opacity:0; visibility:hidden; transition:opacity .25s, visibility .25s;}
+  .menu{position:fixed; top:0; right:0; bottom:0; width:min(290px, 84vw); background:var(--paper); z-index:61; padding:12px 22px calc(22px + env(safe-area-inset-bottom)); overflow-y:auto; overscroll-behavior:contain; transform:translateX(100%); visibility:hidden; transition:transform .25s ease, visibility .25s;}
+  .menu a{display:block; padding:13px 2px; border-bottom:1px solid var(--hairline); font-family:'Space Grotesk'; font-weight:600; font-size:17px;}
+  .menu a[aria-current]{color:var(--terracotta);}
+  .menu-x{display:block; margin:0 -10px 4px auto; font-size:20px;}
+  body.menu-open{overflow:hidden;} body.menu-open .menu{transform:none; visibility:visible; transition:transform .25s ease;} body.menu-open .menu-shade{opacity:1; visibility:visible;}
+  @media (max-width: 980px){ .nav-links{display:none;} .menu-btn{display:block;} nav{padding:12px 10px 12px 18px;} }
+  @media (max-width: 350px){ .brand span{display:none;} }
+  @media (prefers-reduced-motion: reduce){ .menu,.menu-shade{transition:none;} }
 
   /* hero */
   .hero{background:radial-gradient(ellipse at 50% 100%, #6B2A12 0%, #3A1A0C 45%, var(--night) 80%); color:var(--cream); padding:108px 0 56px; text-align:center;}
@@ -110,8 +121,23 @@
 
 <nav id="nav" class="on-dark">
   <a class="brand" href="/"><img src="/logo.png?v=3" alt="" /><span>Together, Out Loud</span></a>
-  <a class="nav-cta" href="/lead-form.html?experience=jam">Enquire</a>
+  <div class="nav-links"><a href="/">Home</a><a href="/#about">About Us</a><a href="/#experiences">What We Do</a><a href="/bhajan-jamming" aria-current="page">Bhajan Jamming</a><a href="/musical-pheras">Musical Pheras</a><a href="/#gallerySection">Gallery</a><a href="/#contact">Contact Us</a></div>
+  <div class="nav-right">
+    <a class="nav-cta" href="/lead-form.html?experience=jam">Enquire</a>
+    <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="menu">☰</button>
+  </div>
 </nav>
+<div class="menu-shade" id="menuShade"></div>
+<div class="menu" id="menu" role="dialog" aria-label="Menu">
+  <button class="menu-x" id="menuX" aria-label="Close menu">✕</button>
+  <a href="/">Home</a>
+  <a href="/#about">About Us</a>
+  <a href="/#experiences">What We Do</a>
+  <a href="/bhajan-jamming" aria-current="page">Bhajan Jamming</a>
+  <a href="/musical-pheras">Musical Pheras</a>
+  <a href="/#gallerySection">Gallery</a>
+  <a href="/#contact">Contact Us</a>
+</div>
 
 <header class="hero" id="top">
   <div class="wrap">
@@ -193,6 +219,15 @@
   function get(u) { return fetch(u).then(function (r) { return r.json(); }); }
   var nav = $("nav");
   window.addEventListener("scroll", function () { nav.classList.toggle("scrolled", window.scrollY > 60); }, { passive: true });
+
+  function menu(open) {
+    document.body.classList.toggle("menu-open", open); $("menuBtn").setAttribute("aria-expanded", open);
+    $(open ? "menuX" : "menuBtn").focus({ preventScroll: true });
+  }
+  $("menuBtn").addEventListener("click", function () { menu(true); });
+  $("menuX").addEventListener("click", function () { menu(false); });
+  $("menuShade").addEventListener("click", function () { menu(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.body.classList.contains("menu-open")) menu(false); });
 
   // WhatsApp number: CRM → Website → Contact numbers
   get("/api/public/site-content/contact").then(function (c) {
